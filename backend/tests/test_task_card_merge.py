@@ -98,3 +98,134 @@ async def test_every_event_route_resolves_a_card(client):
         payload = resp.json()
         rows = payload if isinstance(payload, list) else [payload]
         assert any(r.get("title") == "Long run" for r in rows), f"{method} {path}: {payload}"
+
+
+# ----------------------------------------------------------------- write side
+
+import pytest_asyncio  # noqa: E402
+
+
+@pytest_asyncio.fixture
+async def seeded_tag_ids(client) -> list[int]:
+    ids = []
+    for name, color in (("A", "#AA5566"), ("B", "#5566AA")):
+        resp = await client.post("/api/tags", json={"name": name, "color": color})
+        assert resp.status_code == 201, resp.text
+        ids.append(resp.json()["id"])
+    return ids
+
+
+async def test_editing_a_cards_title_renames_its_task(client):
+    card = await _card(client, "Run")
+    await client.patch(f"/api/events/{card['id']}", json={"title": "Tempo run"})
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["name"] == "Tempo run"
+
+
+async def test_editing_a_cards_notes_edits_its_task(client):
+    card = await _card(client)
+    await client.patch(f"/api/events/{card['id']}", json={"notes": "keep HR < 150"})
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["notes"] == "keep HR < 150"
+
+
+async def test_completing_a_card_writes_only_the_task(client, session):
+    from app.models import Event
+
+    card = await _card(client)
+    await client.post(f"/api/events/{card['id']}/complete")
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["status"] == "done"
+    row = await session.get(Event, card["id"])
+    await session.refresh(row)
+    assert row.completed_at is None  # the card row holds no copy
+    assert row.effective_completed_at is not None
+
+
+async def test_uncompleting_a_card_reopens_its_task(client):
+    card = await _card(client)
+    await client.post(f"/api/events/{card['id']}/complete")
+    await client.post(f"/api/events/{card['id']}/uncomplete")
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["status"] == "todo"
+    assert (await client.get(f"/api/events/{card['id']}")).json()["completed_at"] is None
+
+
+async def test_task_card_creation_puts_notes_on_the_task(client, session):
+    from app.models import Event
+
+    resp = await client.post(
+        "/api/events",
+        json={
+            "title": "Run",
+            "kind": "task",
+            "notes": "easy pace",
+            "start_at": "2026-08-03T09:00:00",
+            "end_at": "2026-08-03T10:00:00",
+            "tag_ids": [],
+        },
+    )
+    card = resp.json()
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["notes"] == "easy pace"
+    row = await session.get(Event, card["id"])
+    await session.refresh(row)
+    assert (row.title, row.notes) == ("", "")
+
+
+async def test_card_for_an_existing_task_appends_notes(client):
+    task = (
+        await client.post("/api/tasks", json={"name": "Run", "notes": "plan A", "tag_ids": []})
+    ).json()
+    await client.post(
+        "/api/events",
+        json={
+            "kind": "task",
+            "task_id": task["id"],
+            "notes": "plan B",
+            "start_at": "2026-08-03T09:00:00",
+            "end_at": "2026-08-03T10:00:00",
+            "tag_ids": [],
+        },
+    )
+    assert (await client.get(f"/api/tasks/{task['id']}")).json()["notes"] == "plan A\n\nplan B"
+
+
+async def test_editing_a_cards_tags_edits_the_card_not_the_task(client, seeded_tag_ids):
+    card = await _card(client)
+    await client.patch(f"/api/events/{card['id']}", json={"tag_ids": [seeded_tag_ids[0]]})
+    assert (await client.get(f"/api/events/{card['id']}")).json()["tag_ids"] == [seeded_tag_ids[0]]
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["tag_ids"] == []
+
+
+async def test_changing_a_tasks_tags_does_not_change_an_existing_cards_tags(client, seeded_tag_ids):
+    """Pins the Task Board anti-goal: recategorising a task must not rewrite logged time."""
+    card = await _card(client)
+    await client.patch(f"/api/tasks/{card['task_id']}", json={"tag_ids": [seeded_tag_ids[0]]})
+    assert (await client.get(f"/api/events/{card['id']}")).json()["tag_ids"] == []
+
+
+async def test_completing_an_archived_tasks_card_shows_done_but_stays_archived(client):
+    """Ruling: completion never un-archives, but the card must not silently ignore
+    "Mark done" — the archived task records when it was finished."""
+    card = await _card(client)
+    await client.delete(f"/api/tasks/{card['task_id']}")  # archive
+    await client.post(f"/api/events/{card['id']}/complete")
+    task = (await client.get(f"/api/tasks/{card['task_id']}")).json()
+    assert task["status"] == "archived"
+    assert (await client.get(f"/api/events/{card['id']}")).json()["completed_at"] is not None
+
+
+async def test_card_for_an_existing_task_keeps_the_tasks_name(client):
+    """Ruling: scheduling an existing to-do never renames it."""
+    task = (await client.post("/api/tasks", json={"name": "Run", "tag_ids": []})).json()
+    card = (
+        await client.post(
+            "/api/events",
+            json={
+                "kind": "task",
+                "task_id": task["id"],
+                "title": "Something else",
+                "start_at": "2026-08-03T09:00:00",
+                "end_at": "2026-08-03T10:00:00",
+                "tag_ids": [],
+            },
+        )
+    ).json()
+    assert card["title"] == "Run"
+    assert (await client.get(f"/api/tasks/{task['id']}")).json()["name"] == "Run"

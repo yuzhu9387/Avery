@@ -55,6 +55,16 @@ async def get_event(session: AsyncSession, event_id: int, user_id: int) -> Event
     return (await session.scalars(stmt)).first()
 
 
+def _append_notes(existing: str, extra: str) -> str:
+    """Combine notes without losing either side. The task-card migration applies
+    the same rule in SQL, so a card's notes land on its task identically either way."""
+    if not existing:
+        return extra
+    if not extra or extra == existing:
+        return existing
+    return f"{existing}\n\n{extra}"
+
+
 async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -> Event:
     tag_ids = list(data.tag_ids)
     # Validate explicit tag ids before create_by_name can commit a new Task —
@@ -95,6 +105,13 @@ async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -
     # here: the schema requires task_id or task_name, and task_id resolves to a
     # real task above.
     title = data.title or data.task_name or (task.name if task is not None else "")
+    notes = data.notes
+    if data.kind == EventKind.TASK and task is not None:
+        # A card is the task's placement; what the to-do *is* lives on the task, so
+        # the card row keeps no copy to drift. A minted task was already named from
+        # the title above; an existing task keeps its own name.
+        task.notes = _append_notes(task.notes, data.notes)
+        title, notes = "", ""
 
     event = Event(
         user_id=user_id,
@@ -106,7 +123,7 @@ async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -
         kind=data.kind,
         source=data.source,
         routine_block_id=data.routine_block_id,
-        notes=data.notes,
+        notes=notes,
     )
     session.add(event)
     await session.commit()
@@ -178,6 +195,15 @@ async def update_event(
     elif "tag_ids" in fields:
         await assert_tags_exist(session, fields["tag_ids"], user_id)
 
+    if event.is_card and event.task is not None:
+        # A card's title and notes ARE its task's: write them there, never onto the
+        # card row. Times and tags stay on the event (tags record what the logged
+        # time counted as).
+        if "title" in fields:
+            event.task.name = fields.pop("title")
+        if "notes" in fields:
+            event.task.notes = fields.pop("notes")
+
     # Push back only when a provider-owned field actually changed. Tags, notes and
     # completion are Avery's own; pushing on those would round-trip to Google for
     # nothing — and fail the whole edit if Google hiccups on an edit it never needed.
@@ -242,6 +268,19 @@ async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> 
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
+    if event.is_card and event.task is not None:
+        # A card's completion IS its task's; the card row keeps no copy. Idempotent:
+        # an already-finished task keeps its original timestamp. An archived task
+        # stays archived (completion must not un-archive it) but still records when
+        # it was finished, so the card shows done rather than ignoring the click.
+        task = event.task
+        if task.completed_at is None:
+            task.completed_at = datetime.now()
+        if task.status != TaskStatus.ARCHIVED:
+            task.status = TaskStatus.DONE
+        await session.commit()
+        await session.refresh(event)
+        return event
     if event.completed_at is None:
         event.completed_at = datetime.now()
     if event.task_id is not None:
@@ -259,6 +298,16 @@ async def uncomplete_event(session: AsyncSession, event_id: int, user_id: int) -
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
+    if event.is_card and event.task is not None:
+        # Mirror of complete_event: reopen a done task; an archived one only loses
+        # its finish stamp and stays out of the active list.
+        task = event.task
+        task.completed_at = None
+        if task.status == TaskStatus.DONE:
+            task.status = TaskStatus.TODO
+        await session.commit()
+        await session.refresh(event)
+        return event
     event.completed_at = None
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
