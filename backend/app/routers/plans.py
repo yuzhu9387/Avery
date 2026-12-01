@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.deps import get_current_user
+from app.deps import get_agent_scope, get_current_user
 from app.models import Plan, User
+from app.models.event import EventSource
 from app.schemas.plan import (
     CheckinIn,
     CheckinOut,
@@ -17,7 +18,9 @@ from app.schemas.plan import (
     PlanDetail,
     PlanOut,
     PlanUpdate,
+    ScheduleIn,
 )
+from app.services import plan_calendar
 from app.services import plans as service
 from app.services import tags as tag_service
 
@@ -89,6 +92,28 @@ async def update_plan(
     if plan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "plan not found")
     return await service.plan_payload(session, plan)
+
+
+@router.post("/{plan_id}/schedule", response_model=PlanDetail)
+async def schedule_plan(
+    plan_id: int,
+    data: ScheduleIn,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+    agent_scope: str | None = Depends(get_agent_scope),
+):
+    plan = await _plan_or_404(session, plan_id, user)
+    # Cards made on an agent token say so, like every other agent-made event.
+    source = EventSource.AGENT if agent_scope is not None else EventSource.MANUAL
+    try:
+        await plan_calendar.schedule(session, plan, data, source)
+    except service.PlanClosed:
+        raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
+    except service.InvalidPlan as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    except plan_calendar.MissingTime as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    return await service.plan_payload(session, plan, detail=True)
 
 
 # ---------------------------------------------------------------------- items

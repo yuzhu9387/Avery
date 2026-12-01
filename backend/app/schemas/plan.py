@@ -241,3 +241,16 @@ class ProgressOut(BaseModel):
 
 PlanOut.model_rebuild()
 PlanDetail.model_rebuild()
+
+
+class ScheduleIn(BaseModel):
+    phase_id: str | None = None
+    item_ids: list[int] | None = None
+    default_start_time: time | None = None
+    default_minutes: int | None = Field(default=None, ge=1, le=1440)
+
+    @model_validator(mode="after")
+    def one_scope(self) -> "ScheduleIn":
+        if self.phase_id is not None and self.item_ids is not None:
+            raise ValueError("give phase_id or item_ids, not both")
+        return self
