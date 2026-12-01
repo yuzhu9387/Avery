@@ -3,7 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Task
+from app.models import Event, RoutineSkip, Task
 from app.models.event import EventKind, EventSource
 from app.services import calendar_links, google_calendar
 from app.models.task import TaskStatus
@@ -53,6 +53,13 @@ async def get_event(session: AsyncSession, event_id: int, user_id: int) -> Event
     """Another user's event is indistinguishable from no event at all."""
     stmt = select(Event).where(Event.id == event_id, Event.user_id == user_id)
     return (await session.scalars(stmt)).first()
+
+
+def _detach_if_routine(event: Event) -> None:
+    """A routine occurrence changed on its own keeps its source and block, but
+    applying a routine change must now leave it exactly as the user left it."""
+    if event.source == EventSource.ROUTINE:
+        event.routine_detached = True
 
 
 def _append_notes(existing: str, extra: str) -> str:
@@ -217,6 +224,7 @@ async def update_event(
         )
     for key, value in fields.items():
         setattr(event, key, value)
+    _detach_if_routine(event)
     await session.commit()
     await session.refresh(event)
     return event
@@ -235,6 +243,7 @@ async def move_event(
     )
     event.start_at = new_start
     event.end_at = new_start + duration
+    _detach_if_routine(event)
     await session.commit()
     await session.refresh(event)
     return event
@@ -258,6 +267,23 @@ async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bo
         # Remote first: a local delete that outlives a failed remote one would just
         # come back on the next sync looking like a bug.
         await google_calendar.push_delete(session, connection, event.external_id)
+    if event.source == EventSource.ROUTINE and event.routine_block_id is not None:
+        # A deletion leaves nothing to read later, so record it now: applying a
+        # routine change (and materializing the week) must not bring it back.
+        day = event.start_at.date()
+        exists = await session.scalar(
+            select(RoutineSkip.id).where(
+                RoutineSkip.user_id == event.user_id,
+                RoutineSkip.routine_block_id == event.routine_block_id,
+                RoutineSkip.day == day,
+            )
+        )
+        if exists is None:
+            session.add(
+                RoutineSkip(
+                    user_id=event.user_id, routine_block_id=event.routine_block_id, day=day
+                )
+            )
     await session.delete(event)
     await session.commit()
     return True
@@ -283,6 +309,7 @@ async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> 
         return event
     if event.completed_at is None:
         event.completed_at = datetime.now()
+    _detach_if_routine(event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # An archived task stays archived: completion must not un-archive it.
@@ -309,6 +336,7 @@ async def uncomplete_event(session: AsyncSession, event_id: int, user_id: int) -
         await session.refresh(event)
         return event
     event.completed_at = None
+    _detach_if_routine(event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # Guarded on DONE rather than "not archived": reopening a card must not drag

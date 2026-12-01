@@ -1,6 +1,8 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, Time
+from sqlalchemy import (
+    JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Time, UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -60,3 +62,26 @@ class RoutineBlock(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     routine: Mapped[Routine] = relationship(back_populates="blocks")
+
+
+class RoutineSkip(Base):
+    """An occurrence the user deleted: (block, day) must not be generated again.
+
+    Written by DELETE /events/{id} on a routine occurrence, because a deletion leaves
+    nothing behind to read later — a missing occurrence is otherwise
+    indistinguishable from a block added after the day was materialized. Applying a
+    routine change and materializing a week both honour it.
+
+    No foreign key to routine_blocks: a skip for a since-deleted block is harmless,
+    and keeping it means a block deleted and restored by id still remembers.
+    """
+
+    __tablename__ = "routine_skips"
+    __table_args__ = (UniqueConstraint("user_id", "routine_block_id", "day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    routine_block_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)

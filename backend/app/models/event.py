@@ -58,6 +58,10 @@ class Event(Base):
     # not a to-do being finished. Only kind="task" cards sync the two (see services).
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     routine_block_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set when a routine occurrence is changed on its own (edited, moved, completed or
+    # reopened). It stays a routine occurrence — same source, same block — but
+    # applying a routine change leaves it exactly as the user left it.
+    routine_detached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The provider's own id for a mirrored external event; NULL on native events.
     # The upsert key for sync is (user_id, source, external_id).
     external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
