@@ -211,3 +211,116 @@ export interface PreviewResult {
     routine_block_id: number
   }[]
 }
+
+export type PlanStatus = 'draft' | 'active' | 'done'
+export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
+export type ItemKind = 'session' | 'rest'
+export type ItemState = 'rest' | 'done' | 'skipped' | 'missed' | 'scheduled' | 'planned'
+export type Health = 'on_track' | 'at_risk' | 'off_track'
+export type CheckinDecision = 'continue' | 'adjust' | 'shift' | 'drop'
+
+export interface PlanCriterion {
+  id: string
+  text: string
+  result: 'met' | 'missed' | null
+  actual: string
+}
+
+export interface PlanPhase {
+  id: string
+  name: string
+  theme: string
+  /** "YYYY-MM-DD", both inclusive. */
+  start_date: string
+  end_date: string
+}
+
+/** Counts over session items; rest and skipped items are in no denominator. */
+export interface PlanProgress {
+  total: number
+  done: number
+  skipped: number
+  due: number
+  missed: number
+  adherence: number
+  /** Only for active plans. */
+  health: Health | null
+  check_in_due: boolean
+  phases: { id: string; done: number; total: number }[]
+  current_phase_id: string | null
+}
+
+export interface PlanItem {
+  id: number
+  plan_id: number
+  /** The planned day. Dragging the card on the calendar does not change it. */
+  day: string
+  /** "HH:MM:SS" */
+  start_time: string | null
+  duration_minutes: number | null
+  kind: ItemKind
+  label: string
+  title: string
+  detail: string
+  result: string
+  skipped: boolean
+  sort_order: number
+  task_id: number | null
+  /** The item's calendar card, when it has one. */
+  event_id: number | null
+  state: ItemState
+  /** Where the item actually sits: its card's day if it has one. */
+  effective_day: string
+  effective_start: string | null
+  effective_end: string | null
+  completed_at: string | null
+}
+
+export interface PlanSnapshot {
+  done: number
+  due: number
+  missed: number
+  skipped: number
+  total: number
+  adherence: number
+  health: Health | null
+}
+
+export interface PlanCheckin {
+  id: number
+  plan_id: number
+  day: string
+  note: string
+  decision: CheckinDecision
+  snapshot: PlanSnapshot
+  created_at: string
+}
+
+export interface Plan {
+  id: number
+  title: string
+  goal: string
+  why: string
+  status: PlanStatus
+  outcome: PlanOutcome | null
+  start_date: string | null
+  end_date: string | null
+  closed_on: string | null
+  tag_ids: number[]
+  default_start_time: string | null
+  default_minutes: number | null
+  criteria: PlanCriterion[]
+  phases: PlanPhase[]
+  retro: string
+  /** The numbers frozen at finish. */
+  final: PlanSnapshot | null
+  created_at: string
+  updated_at: string
+  item_count: number
+  progress: PlanProgress
+}
+
+export interface PlanDetail extends Plan {
+  items: PlanItem[]
+  checkins: PlanCheckin[]
+}
