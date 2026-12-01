@@ -1,6 +1,7 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RoutineBlockCreate(BaseModel):
@@ -103,3 +104,56 @@ class RoutineBlockUpdate(BaseModel):
 class PreviewResult(BaseModel):
     week_start: str
     events: list[dict]
+
+
+# ---------------------------------------------------------------------------
+# Replacing a routine's whole block set, optionally applying it to the calendar.
+# See docs/superpowers/specs/2026-12-01-routine-draft-apply-design.md.
+
+
+class RoutineBlockDraft(RoutineBlockCreate):
+    """A block in a saved draft: with an id it updates that block, without one it
+    creates a new block. Any existing block absent from the set is deleted."""
+
+    id: int | None = None
+
+
+class ApplyScope(BaseModel):
+    """How far to carry a routine change onto already-generated weeks.
+
+    all: first to last day holding any routine event; from_today: today to that
+    last day; range: start to end, inclusive. start/end are read only for range.
+    """
+
+    scope: Literal["all", "from_today", "range"]
+    start: date | None = None
+    end: date | None = None
+
+    @model_validator(mode="after")
+    def check_range(self) -> "ApplyScope":
+        if self.scope == "range":
+            if self.start is None or self.end is None:
+                raise ValueError("a custom range needs both start and end")
+            if self.end < self.start:
+                raise ValueError("end must be on or after start")
+        return self
+
+
+class RoutineBlocksReplace(BaseModel):
+    blocks: list[RoutineBlockDraft]
+    apply: ApplyScope | None = None
+
+
+class AppliedRange(BaseModel):
+    """What applying actually touched. start/end are None when nothing generated
+    fell inside the requested range — a valid outcome, not an error."""
+
+    start: date | None
+    end: date | None
+    deleted: int
+    created: int
+
+
+class RoutineBlocksReplaced(BaseModel):
+    routine: RoutineOut
+    applied: AppliedRange | None

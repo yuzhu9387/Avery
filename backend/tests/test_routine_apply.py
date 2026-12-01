@@ -90,3 +90,33 @@ async def test_materialize_does_not_resurrect_a_skipped_occurrence(client):
     await client.post("/api/weeks/2026-08-03/materialize")
     tue = (await client.get("/api/events?start=2026-08-04T00:00:00&end=2026-08-05T00:00:00")).json()
     assert tue == []
+
+
+# ------------------------------------------------- Task 3: schemas
+
+
+def test_range_scope_requires_end_on_or_after_start():
+    from pydantic import ValidationError
+
+    from app.schemas.routine import ApplyScope
+
+    with pytest.raises(ValidationError, match="on or after start"):
+        ApplyScope(scope="range", start=date(2026, 8, 5), end=date(2026, 8, 4))
+
+
+def test_range_scope_requires_both_dates():
+    from pydantic import ValidationError
+
+    from app.schemas.routine import ApplyScope
+
+    with pytest.raises(ValidationError):
+        ApplyScope(scope="range", start=date(2026, 8, 5))
+
+
+def test_all_and_from_today_need_no_dates():
+    from app.schemas.routine import ApplyScope, RoutineBlockDraft, RoutineBlocksReplace
+
+    assert ApplyScope(scope="all").scope == "all"
+    assert ApplyScope(scope="from_today").scope == "from_today"
+    body = RoutineBlocksReplace(blocks=[RoutineBlockDraft(id=3, **GYM)], apply=None)
+    assert body.blocks[0].id == 3 and body.apply is None
