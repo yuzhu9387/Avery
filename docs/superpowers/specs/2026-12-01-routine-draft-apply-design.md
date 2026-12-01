@@ -135,8 +135,9 @@ deleted before this change. "From today on" avoids almost all of that history.
 
 - **Removed block:** its events in range are deleted and none are recreated. Events
   *outside* the range keep a `routine_block_id` pointing at a block that no longer
-  exists. The event page's "Edit routine block" link must handle a missing block by
-  opening the routine page instead of failing.
+  exists. The event page's "Edit routine block" link already handles that: the routine
+  page consumes `?block=<id>` even when the block is gone and simply opens without the
+  edit modal (`RoutinePage.tsx`, the `blockParam` effect). No change needed.
 - **Range edge inside a week:** only the days inside the range change. "From today" on
   a Tuesday leaves Monday's occurrences as they were.
 - **Size:** "Everything" over today's data is ~800 deletes and ~800 inserts in one

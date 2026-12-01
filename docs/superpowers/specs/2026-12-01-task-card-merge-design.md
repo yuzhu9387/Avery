@@ -121,10 +121,15 @@ rather than failing.
 
 ## Frontend
 
-None required. The event page edits title and notes through `PATCH /events`, and Mark
-done goes through `complete`; both now land on the task. After a card is edited, the
-task's queries must be invalidated as well as the event's — the one change, in the
-event mutations' `onSuccess`.
+The event page needs no change: it edits title and notes through `PATCH /events` and
+Mark done goes through `complete`, and both now land on the task. Its mutations already
+call `invalidateCalendar`, which already refreshes the task queries.
+
+The one change is the other direction. Every task edit — renaming, notes, the status
+toggle on the Tasks page — goes through `useUpdateTask` (`hooks/useTasks.ts:28`), whose
+`onSuccess` refreshes only the task queries. Once a card reads its title and completion
+from the task, the week grid would keep showing the stale card until something else
+refetched it. `useUpdateTask`'s `onSuccess` calls `invalidateCalendar` instead.
 
 ## Testing
 
