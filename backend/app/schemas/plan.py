@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.plan import ItemKind, PlanOutcome, PlanStatus
+from app.models.plan import CheckinDecision, ItemKind, PlanOutcome, PlanStatus
 
 
 class CriterionIn(BaseModel):
@@ -133,3 +133,80 @@ class PlanOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     item_count: int
+
+
+class ItemUpdate(BaseModel):
+    day: date | None = None
+    start_time: time | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
+    kind: ItemKind | None = None
+    label: str | None = Field(default=None, max_length=32)
+    title: str | None = Field(default=None, max_length=200)
+    detail: str | None = None
+    sort_order: int | None = None
+    result: str | None = None
+    skipped: bool | None = None
+
+    # `start_time` and `duration_minutes` are omitted deliberately: both columns
+    # are nullable, so explicit null is how a client clears them.
+    @field_validator(
+        "day", "kind", "label", "title", "detail", "sort_order", "result", "skipped"
+    )
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("field cannot be set to null")
+        return value
+
+
+class ItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    plan_id: int
+    day: date
+    start_time: time | None
+    duration_minutes: int | None
+    kind: ItemKind
+    label: str
+    title: str
+    detail: str
+    result: str
+    skipped: bool
+    sort_order: int
+    task_id: int | None
+
+
+class CheckinIn(BaseModel):
+    note: str = ""
+    decision: CheckinDecision
+    day: date | None = None
+
+
+class CheckinUpdate(BaseModel):
+    note: str | None = None
+    decision: CheckinDecision | None = None
+
+    @field_validator("note", "decision")
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("field cannot be set to null")
+        return value
+
+
+class CheckinOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    plan_id: int
+    day: date
+    note: str
+    decision: CheckinDecision
+    snapshot: dict
+    created_at: datetime
+
+
+class PlanDetail(PlanOut):
+    items: list[ItemOut]
+    checkins: list[CheckinOut]

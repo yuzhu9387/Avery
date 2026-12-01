@@ -10,9 +10,9 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Plan
-from app.models.plan import PlanStatus
-from app.schemas.plan import PlanCreate, PlanUpdate
+from app.models import Plan, PlanCheckin, PlanItem
+from app.models.plan import ItemKind, PlanStatus
+from app.schemas.plan import CheckinIn, CheckinUpdate, ItemIn, ItemUpdate, PlanCreate, PlanUpdate
 from app.services import tags as tag_service
 
 
@@ -124,6 +124,7 @@ async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> 
     )
     if plan.status == PlanStatus.DONE:
         plan.closed_on = data.closed_on or date.today()
+    plan.items = [PlanItem(**item.model_dump()) for item in data.items]
     session.add(plan)
     await session.commit()
     await session.refresh(plan)
@@ -181,3 +182,115 @@ def plan_payload(plan: Plan) -> dict:
         "updated_at": plan.updated_at,
         "item_count": len(plan.items),
     }
+
+
+def detail_payload(plan: Plan) -> dict:
+    return {**plan_payload(plan), "items": list(plan.items), "checkins": list(plan.checkins)}
+
+
+# ---------------------------------------------------------------------- items
+
+
+def _require_open(plan: Plan) -> None:
+    if plan.status == PlanStatus.DONE:
+        raise PlanClosed()
+
+
+async def add_items(session: AsyncSession, plan: Plan, items: list[ItemIn]) -> list[PlanItem]:
+    _require_open(plan)
+    rows = [PlanItem(plan_id=plan.id, **item.model_dump()) for item in items]
+    session.add_all(rows)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    for row in rows:
+        await session.refresh(row)
+    await session.refresh(plan)
+    return rows
+
+
+async def get_item(session: AsyncSession, item_id: int, user_id: int) -> PlanItem | None:
+    """Scoped through the plan: another user's item is indistinguishable from none."""
+    stmt = (
+        select(PlanItem)
+        .join(Plan, PlanItem.plan_id == Plan.id)
+        .where(PlanItem.id == item_id, Plan.user_id == user_id)
+    )
+    return (await session.scalars(stmt)).first()
+
+
+def check_item_update(item: PlanItem, plan: Plan, fields: dict) -> None:
+    """Everything that can refuse an item edit, checked before anything is written."""
+    # A finished plan is a record. The one thing still worth adding to a record
+    # is what actually happened.
+    if plan.status == PlanStatus.DONE and fields.keys() - {"result"}:
+        raise PlanClosed()
+    kind = fields.get("kind", item.kind)
+    title = fields.get("title", item.title)
+    if kind == ItemKind.SESSION and not title.strip():
+        raise InvalidPlan("a session needs a title")
+
+
+async def update_item(session: AsyncSession, item: PlanItem, data: ItemUpdate) -> PlanItem:
+    plan = await session.get(Plan, item.plan_id)
+    fields = data.model_dump(exclude_unset=True)
+    check_item_update(item, plan, fields)
+    for key, value in fields.items():
+        setattr(item, key, value)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+async def delete_item(session: AsyncSession, item: PlanItem) -> None:
+    plan = await session.get(Plan, item.plan_id)
+    _require_open(plan)
+    await session.delete(item)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+
+
+# ------------------------------------------------------------------ check-ins
+
+
+async def add_checkin(session: AsyncSession, plan: Plan, data: CheckinIn) -> PlanCheckin:
+    _require_open(plan)
+    checkin = PlanCheckin(
+        plan_id=plan.id,
+        day=data.day or date.today(),
+        note=data.note,
+        decision=data.decision,
+        snapshot={},
+    )
+    session.add(checkin)
+    await session.commit()
+    await session.refresh(checkin)
+    await session.refresh(plan)
+    return checkin
+
+
+async def get_checkin(session: AsyncSession, checkin_id: int, user_id: int) -> PlanCheckin | None:
+    stmt = (
+        select(PlanCheckin)
+        .join(Plan, PlanCheckin.plan_id == Plan.id)
+        .where(PlanCheckin.id == checkin_id, Plan.user_id == user_id)
+    )
+    return (await session.scalars(stmt)).first()
+
+
+async def update_checkin(
+    session: AsyncSession, checkin: PlanCheckin, data: CheckinUpdate
+) -> PlanCheckin:
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(checkin, key, value)
+    await session.commit()
+    await session.refresh(checkin)
+    return checkin
+
+
+async def delete_checkin(session: AsyncSession, checkin: PlanCheckin) -> None:
+    plan = await session.get(Plan, checkin.plan_id)
+    await session.delete(checkin)
+    await session.commit()
+    await session.refresh(plan)
