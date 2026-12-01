@@ -27,8 +27,8 @@ which to ask "and what should happen to the calendar?"
 - Applying a *different* routine version when one is activated. Same problem, separate
   change (see Follow-ups).
 - Changing lazy materialization, `materialize_week`, or `preview_week`.
-- Per-occurrence overrides of a routine event (the user's model: an occurrence is the
-  template stamped onto a day, not an independent event).
+- New ways to edit a single occurrence. The UI keeps today's behaviour exactly:
+  occurrences are read-only except Delete.
 
 ## Decisions
 
@@ -85,8 +85,10 @@ Within the resolved range:
   (from any routine version). Only materialized weeks are touched. Unmaterialized
   weeks are left alone; they will materialize lazily from the new routine anyway.
 - For each day in the range that falls inside a materialized week: delete every
-  `source=routine` event that **starts** on that day, then create the saved blocks'
-  events for that day — regardless of any other events on that day.
+  `source=routine` event that **starts** on that day **and is not detached**, then
+  create the saved blocks' events for that day — regardless of any other events on
+  that day — **except** a block that has a skip or a detached occurrence on that day
+  (decision 5).
 - Day ownership is by start time, matching `materialize_week` and `_days_with_events`,
   so a block crossing midnight (Rest 23:00→07:00) belongs to the day it starts.
 - Tags follow `materialize_week`: the block's own tags, else the inherited-tag fallback.
@@ -97,31 +99,37 @@ Within the resolved range:
 "Everything" rewrites routine events from **older** routine versions too. That is what
 "past and future, everything" means.
 
-### 5. Routine events become read-only at the API
+### 5. Deleted and changed occurrences are left alone
 
-The UI already treats a routine occurrence as read-only: fields are `readOnly`, Mark
-done is hidden, it cannot be dragged. The API does not enforce this, so the agent can
-edit or complete a single occurrence through `avery_events`. `PATCH`, `move`,
-`complete` and `uncomplete` on a `source=routine` event now answer **422** with a
-message naming the routine as the place to change it.
+Decided in review: **an occurrence the user deleted or changed stays exactly as it
+is** when a routine change is applied. Existing behaviour is otherwise kept — the UI
+still offers Delete on an occurrence, and the API still accepts edits to one (the
+agent reaches occurrences through `avery_events`).
 
-**Delete** remains allowed, matching the UI.
+Both are recorded at the moment they happen, because neither can be reconstructed
+afterwards:
 
-## Open question
+- **Deleted** — `DELETE /events/{id}` on a `source=routine` event with a
+  `routine_block_id` writes a **skip**: a row in a new `routine_skips` table keyed
+  `(user_id, routine_block_id, day)`, unique. The event row itself is still deleted.
+- **Changed** — a successful `PATCH`, `move`, `complete` or `uncomplete` on a
+  `source=routine` event sets a new `events.routine_detached` boolean to true. The row
+  keeps `source=routine` and its `routine_block_id`, so it still displays and filters
+  as a routine occurrence; it is only exempt from regeneration.
 
-**A deleted occurrence comes back on apply.** The event page offers Delete on a
-routine event, so a user can skip one occurrence (say, one gym session). Applying a
-routine change over that day recreates it, because regeneration resets every day in
-range to the template. Options:
+Regeneration (decision 4) then neither deletes a detached occurrence nor creates a
+block on a day where that block has a skip or a detached occurrence — so a skipped gym
+session is not recreated, and an edited one is not duplicated.
 
-- **(a) Accept it** — apply means "these days now match the template", stated in the
-  dialog's copy. Simplest, and consistent with the user's view that occurrences are not
-  individually editable.
-- **(b) Remove Delete for routine events** — finishes making occurrences read-only.
-- **(c) Remember skips** — a tombstone per deleted occurrence that regeneration
-  respects. Most faithful, most machinery.
+`materialize_week` honours skips too. A skip can only exist on a day that was already
+materialized, but if every event of that day is later deleted the day reads as empty
+again, and materializing it must not bring the skipped occurrence back.
 
-This spec assumes **(a)** unless the review says otherwise.
+**Limitation:** deletions and edits made *before* this ships were never recorded, and
+cannot be inferred — an occurrence missing from a past day is indistinguishable from a
+block added after that day was materialized, which is precisely what applying should
+fill in. An apply reaching back over older dates may therefore recreate occurrences
+deleted before this change. "From today on" avoids almost all of that history.
 
 ## Edge cases
 
@@ -151,7 +159,10 @@ This spec assumes **(a)** unless the review says otherwise.
 ids rejected); each scope's resolved range; only materialized weeks touched; days
 outside the range untouched; non-routine events untouched; midnight-crossing blocks;
 `apply` on a non-active routine rejected; atomicity — a forced failure mid-regeneration
-leaves blocks and events unchanged; the four routine-event mutation guards.
+leaves blocks and events unchanged. Skips and detachment: deleting an occurrence writes
+a skip and apply does not recreate it; PATCH / move / complete / uncomplete each
+detach an occurrence and apply neither deletes nor duplicates it; a skip survives an
+edit to its block; `materialize_week` honours skips.
 
 **Frontend (vitest):** draft reducer and dirty tracking; scope-to-request mapping and
 custom-range validation. Then the full flow in the browser against the dev server.
