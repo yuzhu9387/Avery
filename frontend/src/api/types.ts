@@ -211,3 +211,17 @@ export interface PreviewResult {
     routine_block_id: number
   }[]
 }
+
+/** What saving a routine with `apply` actually touched. start/end are null when
+ *  nothing already generated fell inside the requested range. */
+export interface AppliedRange {
+  start: string | null
+  end: string | null
+  deleted: number
+  created: number
+}
+
+export interface ReplaceBlocksResult {
+  routine: Routine
+  applied: AppliedRange | null
+}

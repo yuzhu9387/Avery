@@ -1,4 +1,6 @@
-import type { NewRoutine, PreviewResult, Routine, RoutineBlock } from './types'
+import type { ApplyRequest } from '../lib/applyScope'
+import type { BlockPayload } from '../lib/routineDraft'
+import type { NewRoutine, PreviewResult, ReplaceBlocksResult, Routine, RoutineBlock } from './types'
 import { apiGet, apiSend } from './client'
 
 export interface MaterializeResult {
@@ -27,6 +29,13 @@ export const updateBlock = (id: number, body: Partial<RoutineBlock>) =>
   apiSend<RoutineBlock>('PATCH', `/routine-blocks/${id}`, body)
 
 export const deleteBlock = (id: number) => apiSend<void>('DELETE', `/routine-blocks/${id}`)
+
+/** Save a routine draft: `blocks` becomes the complete set; `apply` (active routine
+ *  only) carries the change onto already-generated weeks, in one transaction. */
+export const replaceBlocks = (
+  routineId: number,
+  body: { blocks: BlockPayload[]; apply: ApplyRequest | null },
+) => apiSend<ReplaceBlocksResult>('PUT', `/routines/${routineId}/blocks`, body)
 
 export const previewWeek = (day: string) =>
   apiGet<PreviewResult>(`/routines/active/preview/${day}`)

@@ -10,9 +10,11 @@ import {
   getActiveRoutine,
   listRoutines,
   previewWeek,
+  replaceBlocks,
   updateBlock,
   updateRoutine,
 } from '../api/routines'
+import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
 import type { NewRoutine, Routine, RoutineBlock } from '../api/types'
 
@@ -167,6 +169,21 @@ export function useDeleteBlock() {
   return useMutation({
     mutationFn: (id: number) => deleteBlock(id),
     onSuccess: () => invalidateRoutineEffects(queryClient),
+  })
+}
+
+/** Saves a routine draft. Applying regenerates events, so beyond the routine views
+ *  the week, month, event and task caches all change — invalidateCalendar covers
+ *  those; invalidateRoutineEffects covers the routine list and the routine itself. */
+export function useReplaceBlocks() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ routineId, body }: { routineId: number; body: Parameters<typeof replaceBlocks>[1] }) =>
+      replaceBlocks(routineId, body),
+    onSuccess: () => {
+      invalidateRoutineEffects(queryClient)
+      invalidateCalendar(queryClient)
+    },
   })
 }
 
