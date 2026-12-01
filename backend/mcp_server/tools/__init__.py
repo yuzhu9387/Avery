@@ -7,6 +7,7 @@ tool from the server's advertised list.
 
 from mcp_server.tools import analytics  # noqa: F401
 from mcp_server.tools import events  # noqa: F401
+from mcp_server.tools import plans  # noqa: F401
 from mcp_server.tools import reminders  # noqa: F401
 from mcp_server.tools import reports  # noqa: F401
 from mcp_server.tools import routines  # noqa: F401

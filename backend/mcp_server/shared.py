@@ -8,7 +8,7 @@ registration -- importing both from here breaks the cycle.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from mcp.server.fastmcp import FastMCP
 
@@ -21,7 +21,8 @@ mcp = FastMCP(
         "one entity and takes an `action` naming what to do with it. Start with "
         "avery_today for \"what's going on\"; use avery_events for anything with "
         "a time slot, avery_tasks for to-dos, and the remaining tools for "
-        "categories, routines, rules, reminders and reports. The calendar and "
+        "categories, routines, rules, reminders and reports, and avery_plans / "
+        "avery_plan_items for goals and multi-week plans. The calendar and "
         "the to-do list are separate: booking time for something does not, by "
         "itself, put it on the to-do list, and finishing a to-do does not, by "
         "itself, mark any calendar slot as having happened."
@@ -86,6 +87,7 @@ def _require_naive_local(value: str, field_name: str) -> str:
 
 
 _MONTH_KEY_RE = re.compile(r"[0-9]{4}-[0-9]{2}")
+_HHMM_RE = re.compile(r"[0-9]{2}:[0-9]{2}")
 _DIGITS_RE = re.compile(r"[0-9]+")
 
 
@@ -105,6 +107,23 @@ def _require_bare_day(value: str, field_name: str) -> str:
         raise ValueError(
             f"{field_name}={value!r} is not a valid day. Use \"YYYY-MM-DD\", "
             f"e.g. \"2026-08-13\"."
+        ) from None
+    return value
+
+
+def _require_hhmm(value: str, field_name: str) -> str:
+    """Reject anything that is not a real "HH:MM" wall-clock time.
+
+    Never part of a URL path, but a model that sends "8:00" or "08:00Z" should
+    hear about it here, in its own terms, rather than as a 422 from Avery.
+    """
+    if not isinstance(value, str) or not _HHMM_RE.fullmatch(value):
+        raise ValueError(f"{field_name}={value!r} is not a valid time. Use \"HH:MM\", e.g. \"08:15\".")
+    try:
+        time.fromisoformat(value)
+    except ValueError:
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid time. Use \"HH:MM\", e.g. \"08:15\"."
         ) from None
     return value
 

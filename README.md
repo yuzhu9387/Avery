@@ -205,7 +205,7 @@ Set `AVERY_BASE_URL` to `http://127.0.0.1:8001` for a local backend, or to your 
 (e.g. `https://avery.dodofamily.com`) to let the assistant manage the hosted schedule.
 `.mcp.json` is git-ignored — it holds a live credential.
 
-**3. Tools it exposes.** Eleven. Ten cover one entity each and take an `action`;
+**3. Tools it exposes.** Thirteen. Twelve cover one entity each and take an `action`;
 `avery_today` is the cross-entity "what's my day" aggregation.
 
 | Tool | Actions |
@@ -221,6 +221,8 @@ Set `AVERY_BASE_URL` to `http://127.0.0.1:8001` for a local backend, or to your 
 | `avery_reports` | list, run, get, delete |
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
+| `avery_plans` | list, get, create, update, delete, schedule, shift, check_in, update_check_in, delete_check_in, finish, reopen |
+| `avery_plan_items` | create, update, delete |
 
 All datetimes are naive local (`2026-08-12T15:00:00`); timezone suffixes are
 rejected rather than guessed at. The server fails loudly at startup if
