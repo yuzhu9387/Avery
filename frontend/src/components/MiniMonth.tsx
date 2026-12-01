@@ -28,8 +28,19 @@ export function MiniMonth({
     setCursor((prev) => (isWeekVisibleIn(gridDays(prev), selectedWeekStart) ? prev : new Date(selectedWeekStart)))
   }, [selectedWeekStart])
 
+  // The whole block is a "back to this week" target: a click on any blank part of
+  // it (the month title, the gaps between cells, the margins) picks today, which
+  // the parent's onPick turns into "land on the week view at the current week" from
+  // whatever page is open. Day cells and the ‹ › arrows stop their own clicks from
+  // bubbling here, so they keep meaning "that day's week" and "page the month".
+  // Not role="button": the block contains real buttons, and nesting interactive
+  // roles is invalid. Keyboard users have the week view's own Today control.
   return (
-    <div>
+    <div
+      className="cursor-pointer"
+      title="Go to this week"
+      onClick={() => onPick(new Date())}
+    >
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-bold uppercase tracking-wide text-ink-faint">
           {MONTH_NAMES[cursor.getMonth()]} {cursor.getFullYear()}
@@ -38,16 +49,22 @@ export function MiniMonth({
           <button
             type="button"
             aria-label="Previous month"
-            className="px-1 text-ink-muted"
-            onClick={() => setCursor((c) => new Date(c.getFullYear(), c.getMonth() - 1, 1))}
+            className="cursor-pointer px-1 text-ink-muted"
+            onClick={(e) => {
+              e.stopPropagation()
+              setCursor((c) => new Date(c.getFullYear(), c.getMonth() - 1, 1))
+            }}
           >
             ‹
           </button>
           <button
             type="button"
             aria-label="Next month"
-            className="px-1 text-ink-muted"
-            onClick={() => setCursor((c) => new Date(c.getFullYear(), c.getMonth() + 1, 1))}
+            className="cursor-pointer px-1 text-ink-muted"
+            onClick={(e) => {
+              e.stopPropagation()
+              setCursor((c) => new Date(c.getFullYear(), c.getMonth() + 1, 1))
+            }}
           >
             ›
           </button>
@@ -69,7 +86,7 @@ export function MiniMonth({
             <button
               key={key}
               type="button"
-              className="mx-auto grid size-5 place-items-center rounded-full text-[10px] tabular-nums"
+              className="mx-auto grid size-5 cursor-pointer place-items-center rounded-full text-[10px] tabular-nums"
               style={{
                 background: isToday
                   ? 'var(--rose-deep)'
@@ -83,7 +100,10 @@ export function MiniMonth({
                     : 'var(--ink-faint)',
                 fontWeight: isToday || inSelectedWeek ? 700 : 500,
               }}
-              onClick={() => onPick(day)}
+              onClick={(e) => {
+                e.stopPropagation()
+                onPick(day)
+              }}
             >
               {day.getDate()}
             </button>
