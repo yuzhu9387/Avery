@@ -133,6 +133,7 @@ class PlanOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     item_count: int
+    progress: "ProgressOut"
 
 
 class ItemUpdate(BaseModel):
@@ -175,6 +176,13 @@ class ItemOut(BaseModel):
     skipped: bool
     sort_order: int
     task_id: int | None
+    # The first calendar card of the item's live task, if any.
+    event_id: int | None
+    state: Literal["rest", "done", "skipped", "missed", "scheduled", "planned"]
+    effective_day: date
+    effective_start: datetime | None
+    effective_end: datetime | None
+    completed_at: datetime | None
 
 
 class CheckinIn(BaseModel):
@@ -210,3 +218,26 @@ class CheckinOut(BaseModel):
 class PlanDetail(PlanOut):
     items: list[ItemOut]
     checkins: list[CheckinOut]
+
+
+class PhaseProgress(BaseModel):
+    id: str
+    done: int
+    total: int
+
+
+class ProgressOut(BaseModel):
+    total: int
+    done: int
+    skipped: int
+    due: int
+    missed: int
+    adherence: float
+    health: Literal["on_track", "at_risk", "off_track"] | None
+    check_in_due: bool
+    phases: list[PhaseProgress]
+    current_phase_id: str | None
+
+
+PlanOut.model_rebuild()
+PlanDetail.model_rebuild()

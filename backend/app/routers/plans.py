@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,10 +37,12 @@ async def _plan_or_404(session: AsyncSession, plan_id: int, user: User) -> Plan:
 
 @router.get("", response_model=list[PlanOut])
 async def list_plans(
-    session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)
+    today: date | None = None,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ):
     plans = await service.list_plans(session, user.id)
-    return [service.plan_payload(plan) for plan in plans]
+    return [await service.plan_payload(session, plan, today) for plan in plans]
 
 
 @router.post("", response_model=PlanOut, status_code=status.HTTP_201_CREATED)
@@ -53,16 +57,18 @@ async def create_plan(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}")
     except service.InvalidPlan as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
-    return service.plan_payload(plan)
+    return await service.plan_payload(session, plan)
 
 
 @router.get("/{plan_id}", response_model=PlanDetail)
 async def get_plan(
     plan_id: int,
+    today: date | None = None,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    return service.detail_payload(await _plan_or_404(session, plan_id, user))
+    plan = await _plan_or_404(session, plan_id, user)
+    return await service.plan_payload(session, plan, today, detail=True)
 
 
 @router.patch("/{plan_id}", response_model=PlanOut)
@@ -82,7 +88,7 @@ async def update_plan(
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     if plan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "plan not found")
-    return service.plan_payload(plan)
+    return await service.plan_payload(session, plan)
 
 
 # ---------------------------------------------------------------------- items
@@ -100,9 +106,15 @@ async def add_items(
     plan = await _plan_or_404(session, plan_id, user)
     items = data if isinstance(data, list) else [data]
     try:
-        return await service.add_items(session, plan, items)
+        rows = await service.add_items(session, plan, items)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
+    return await service.items_payload(session, plan, rows)
+
+
+async def _one_item(session: AsyncSession, item) -> dict:
+    plan = await session.get(Plan, item.plan_id)
+    return (await service.items_payload(session, plan, [item]))[0]
 
 
 async def _item_or_404(session: AsyncSession, item_id: int, user: User):
@@ -121,11 +133,12 @@ async def update_item(
 ):
     item = await _item_or_404(session, item_id, user)
     try:
-        return await service.update_item(session, item, data)
+        item = await service.update_item(session, item, data)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     except service.InvalidPlan as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    return await _one_item(session, item)
 
 
 @item_router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)

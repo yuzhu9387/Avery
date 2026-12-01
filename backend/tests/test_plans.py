@@ -434,3 +434,83 @@ async def test_another_users_items_and_checkins_are_invisible(make_client, clien
     detail = await _detail(client, plan["id"])
     assert detail["items"][0]["title"] == "t"
     assert len(detail["checkins"]) == 1
+
+
+# ------------------------------------------------------------ derived values
+
+
+async def test_detail_reports_state_and_progress_with_injected_today(client):
+    plan = await _plan(
+        client,
+        items=[
+            {"day": "2026-12-02", "title": "3K 基准测试"},
+            {"day": "2026-12-05", "kind": "rest"},
+        ],
+    )
+    response = await client.get(f"/api/plans/{plan['id']}", params={"today": "2026-12-20"})
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    session_item, rest_item = sorted(detail["items"], key=lambda i: i["kind"] != "session")
+    # A draft is not on the calendar, so nothing in it can be missed yet.
+    assert session_item["state"] == "planned"
+    assert session_item["effective_day"] == "2026-12-02"
+    assert session_item["effective_start"] is None
+    assert session_item["event_id"] is None
+    assert session_item["completed_at"] is None
+    assert rest_item["state"] == "rest"
+    progress = detail["progress"]
+    assert (progress["total"], progress["due"], progress["done"]) == (1, 0, 0)
+    assert progress["health"] is None
+    assert progress["check_in_due"] is False
+
+
+async def test_effective_slot_uses_the_plans_default_time(client):
+    plan = await _plan(
+        client,
+        default_start_time="07:30:00",
+        default_minutes=45,
+        items=[{"day": "2026-12-02", "title": "轻松跑"}],
+    )
+    item = (await _detail(client, plan["id"]))["items"][0]
+    assert item["effective_start"] == "2026-12-02T07:30:00"
+    assert item["effective_end"] == "2026-12-02T08:15:00"
+
+
+async def test_list_carries_progress_and_current_phase(client):
+    await _plan(
+        client,
+        phases=[{"name": "W01", "start_date": "2026-12-01", "end_date": "2026-12-06"}],
+        items=[{"day": "2026-12-02", "title": "t"}],
+    )
+    listed = (await client.get("/api/plans", params={"today": "2026-12-03"})).json()
+    progress = listed[0]["progress"]
+    assert progress["total"] == 1
+    assert progress["current_phase_id"] == listed[0]["phases"][0]["id"]
+    assert progress["phases"] == [{"id": listed[0]["phases"][0]["id"], "done": 0, "total": 1}]
+
+
+async def test_item_responses_carry_state(client):
+    plan = await _plan(client)
+    added = await client.post(
+        f"/api/plans/{plan['id']}/items", json={"day": "2026-12-02", "title": "t"}
+    )
+    assert added.json()[0]["state"] == "planned"
+    patched = await client.patch(
+        f"/api/plan-items/{added.json()[0]['id']}", json={"skipped": True}
+    )
+    assert patched.json()["state"] == "skipped"
+
+
+async def test_checkin_freezes_a_snapshot(client):
+    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "t"}])
+    checkin = (
+        await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "continue"})
+    ).json()
+    assert set(checkin["snapshot"]) == {
+        "done", "due", "missed", "skipped", "total", "adherence", "health",
+    }
+    assert checkin["snapshot"]["total"] == 1
+
+    await client.post(f"/api/plans/{plan['id']}/items", json={"day": "2026-12-03", "title": "u"})
+    again = (await _detail(client, plan["id"]))["checkins"][0]
+    assert again["snapshot"] == checkin["snapshot"]

@@ -10,9 +10,12 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Plan, PlanCheckin, PlanItem
+from app.models import Event, Plan, PlanCheckin, PlanItem, Task
+from app.models.event import EventKind
 from app.models.plan import ItemKind, PlanStatus
+from app.models.task import TaskStatus
 from app.schemas.plan import CheckinIn, CheckinUpdate, ItemIn, ItemUpdate, PlanCreate, PlanUpdate
+from app.services import plan_progress
 from app.services import tags as tag_service
 
 
@@ -159,8 +162,194 @@ async def update_plan(
     return plan
 
 
-def plan_payload(plan: Plan) -> dict:
-    """The plan as the API returns it."""
+# ------------------------------------------------------------- derived values
+
+
+def is_live(task: Task | None) -> bool:
+    """Archiving a plan's task without ever finishing it lets go of it: the item
+    behaves as if it had none. A task finished and later archived is still the
+    record that the session happened."""
+    if task is None:
+        return False
+    return not (task.status == TaskStatus.ARCHIVED and task.completed_at is None)
+
+
+async def load_facts(session: AsyncSession, plan: Plan) -> dict[int, plan_progress.ItemFacts]:
+    """Everything `plan_progress` needs about each item's task and card: two
+    queries for the whole plan, whatever its size.
+
+    Completion is read from the Task only, never from the card's own row — the
+    card-merge work makes the Task the single owner of it, and reading the task
+    is right both before and after that lands.
+    """
+    task_ids = {item.task_id for item in plan.items if item.task_id is not None}
+    tasks: dict[int, Task] = {}
+    cards: dict[int, Event] = {}
+    if task_ids:
+        for task in (
+            await session.scalars(
+                select(Task).where(Task.id.in_(task_ids), Task.user_id == plan.user_id)
+            )
+        ).all():
+            tasks[task.id] = task
+        card_rows = await session.scalars(
+            select(Event)
+            .where(
+                Event.task_id.in_(task_ids),
+                Event.user_id == plan.user_id,
+                Event.kind == EventKind.TASK,
+            )
+            .order_by(Event.start_at, Event.id)
+        )
+        for card in card_rows.all():
+            cards.setdefault(card.task_id, card)
+
+    facts: dict[int, plan_progress.ItemFacts] = {}
+    for item in plan.items:
+        task = tasks.get(item.task_id) if item.task_id is not None else None
+        live = is_live(task)
+        card = cards.get(task.id) if live else None
+        done = live and task.completed_at is not None
+        facts[item.id] = plan_progress.ItemFacts(
+            id=item.id,
+            kind=item.kind,
+            skipped=item.skipped,
+            day=item.day,
+            start_time=item.start_time,
+            duration_minutes=item.duration_minutes,
+            has_live_task=live,
+            task_done=done,
+            card_start=card.start_at if card else None,
+            card_end=card.end_at if card else None,
+            card_complete=done,
+        )
+    return facts
+
+
+def as_of_for(plan: Plan, today: date | None) -> date:
+    """A finished plan is read as of the day it closed, so it stops collecting
+    missed sessions afterwards."""
+    if plan.status == PlanStatus.DONE and plan.closed_on is not None:
+        return plan.closed_on
+    return today or date.today()
+
+
+def _start_for_check_ins(plan: Plan) -> date | None:
+    if plan.start_date is not None:
+        return plan.start_date
+    days = [item.day for item in plan.items if item.kind == ItemKind.SESSION]
+    return min(days, default=None)
+
+
+def compute_progress(
+    plan: Plan, facts: dict[int, plan_progress.ItemFacts], today: date | None
+) -> dict:
+    as_of = as_of_for(plan, today)
+    prog = plan_progress.progress(
+        list(facts.values()),
+        plan.status,
+        as_of,
+        plan.phases,
+        plan.default_start_time,
+        plan.default_minutes,
+    )
+    prog["health"] = plan_progress.health(prog["adherence"], plan.status)
+    prog["check_in_due"] = plan_progress.check_in_due(
+        plan.status,
+        plan.phases,
+        [c.day for c in plan.checkins],
+        _start_for_check_ins(plan),
+        as_of,
+    )
+    if plan.status == PlanStatus.DONE and plan.final:
+        # The frozen numbers win: a finished plan reads the same next year.
+        for key in ("total", "done", "skipped", "due", "missed", "adherence"):
+            prog[key] = plan.final[key]
+    return prog
+
+
+def item_payload(
+    item: PlanItem,
+    plan: Plan,
+    facts: dict[int, plan_progress.ItemFacts],
+    tasks_completed_at: dict[int, datetime],
+    event_ids: dict[int, int],
+    today: date | None,
+) -> dict:
+    fact = facts[item.id]
+    day, start, end = plan_progress.effective_slot(
+        fact, plan.default_start_time, plan.default_minutes
+    )
+    live_task = item.task_id if fact.has_live_task else None
+    return {
+        "id": item.id,
+        "plan_id": item.plan_id,
+        "day": item.day,
+        "start_time": item.start_time,
+        "duration_minutes": item.duration_minutes,
+        "kind": item.kind,
+        "label": item.label,
+        "title": item.title,
+        "detail": item.detail,
+        "result": item.result,
+        "skipped": item.skipped,
+        "sort_order": item.sort_order,
+        "task_id": item.task_id,
+        "event_id": event_ids.get(live_task) if live_task is not None else None,
+        "state": plan_progress.item_state(
+            fact, plan.status, as_of_for(plan, today),
+            plan.default_start_time, plan.default_minutes,
+        ),
+        "effective_day": day,
+        "effective_start": start,
+        "effective_end": end,
+        "completed_at": tasks_completed_at.get(live_task) if live_task is not None else None,
+    }
+
+
+async def _task_extras(
+    session: AsyncSession, plan: Plan
+) -> tuple[dict[int, datetime], dict[int, int]]:
+    """completed_at per task and the first card id per task, for item payloads."""
+    task_ids = {item.task_id for item in plan.items if item.task_id is not None}
+    if not task_ids:
+        return {}, {}
+    completed = {
+        task_id: completed_at
+        for task_id, completed_at in (
+            await session.execute(
+                select(Task.id, Task.completed_at).where(
+                    Task.id.in_(task_ids), Task.user_id == plan.user_id
+                )
+            )
+        ).all()
+        if completed_at is not None
+    }
+    event_ids: dict[int, int] = {}
+    for task_id, event_id in (
+        await session.execute(
+            select(Event.task_id, Event.id)
+            .where(
+                Event.task_id.in_(task_ids),
+                Event.user_id == plan.user_id,
+                Event.kind == EventKind.TASK,
+            )
+            .order_by(Event.start_at, Event.id)
+        )
+    ).all():
+        event_ids.setdefault(task_id, event_id)
+    return completed, event_ids
+
+
+async def items_payload(
+    session: AsyncSession, plan: Plan, items: list[PlanItem], today: date | None = None
+) -> list[dict]:
+    facts = await load_facts(session, plan)
+    completed, event_ids = await _task_extras(session, plan)
+    return [item_payload(item, plan, facts, completed, event_ids, today) for item in items]
+
+
+def _plan_fields(plan: Plan) -> dict:
     return {
         "id": plan.id,
         "title": plan.title,
@@ -184,8 +373,19 @@ def plan_payload(plan: Plan) -> dict:
     }
 
 
-def detail_payload(plan: Plan) -> dict:
-    return {**plan_payload(plan), "items": list(plan.items), "checkins": list(plan.checkins)}
+async def plan_payload(
+    session: AsyncSession, plan: Plan, today: date | None = None, *, detail: bool = False
+) -> dict:
+    """The plan as the API returns it, with its progress as of `today`."""
+    facts = await load_facts(session, plan)
+    payload = {**_plan_fields(plan), "progress": compute_progress(plan, facts, today)}
+    if detail:
+        completed, event_ids = await _task_extras(session, plan)
+        payload["items"] = [
+            item_payload(item, plan, facts, completed, event_ids, today) for item in plan.items
+        ]
+        payload["checkins"] = list(plan.checkins)
+    return payload
 
 
 # ---------------------------------------------------------------------- items
@@ -256,12 +456,14 @@ async def delete_item(session: AsyncSession, item: PlanItem) -> None:
 
 async def add_checkin(session: AsyncSession, plan: Plan, data: CheckinIn) -> PlanCheckin:
     _require_open(plan)
+    facts = await load_facts(session, plan)
+    frozen = plan_progress.snapshot(compute_progress(plan, facts, None))
     checkin = PlanCheckin(
         plan_id=plan.id,
         day=data.day or date.today(),
         note=data.note,
         decision=data.decision,
-        snapshot={},
+        snapshot=frozen,
     )
     session.add(checkin)
     await session.commit()
