@@ -10,6 +10,8 @@ import AccountPage from './pages/AccountPage'
 import EventDetailPage from './pages/EventDetailPage'
 import EventsListPage from './pages/EventsListPage'
 import MonthPage from './pages/MonthPage'
+import PlanDetailPage from './pages/PlanDetailPage'
+import PlansPage from './pages/PlansPage'
 import RoutinePage from './pages/RoutinePage'
 import RulesPage from './pages/RulesPage'
 import TaskDetailPage from './pages/TaskDetailPage'
@@ -41,6 +43,8 @@ const router = createBrowserRouter([
         children: [
           { path: 'events', element: <EventsListPage /> },
           { path: 'tasks', element: <TasksPage /> },
+          { path: 'plans', element: <PlansPage /> },
+          { path: 'plans/:planId', element: <PlanDetailPage /> },
           { path: 'routine', element: <RoutinePage /> },
           { path: 'rules', element: <RulesPage /> },
           { path: 'account', element: <AccountPage /> },

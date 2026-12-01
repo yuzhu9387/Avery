@@ -7,7 +7,7 @@ import { useMe } from '../hooks/useAuth'
 import { avatarColor, avatarInitial } from '../lib/avatar'
 import { formatDate } from '../lib/datetime'
 import { CategoryRail } from './CategoryRail'
-import { IconRoutine, IconRules, IconTasks } from './icons'
+import { IconPlans, IconRoutine, IconRules, IconTasks } from './icons'
 import { MiniMonth } from './MiniMonth'
 import { RatioBars } from './RatioBars'
 
@@ -18,6 +18,7 @@ const FOOTER_LINK_INACTIVE = 'text-ink-muted hover:bg-[var(--pale)]/50 hover:tex
 
 const FOOTER_LINKS = [
   { to: '/tasks', Icon: IconTasks, label: 'Tasks' },
+  { to: '/plans', Icon: IconPlans, label: 'Plans' },
   { to: '/routine', Icon: IconRoutine, label: 'Routine' },
   { to: '/rules', Icon: IconRules, label: 'Rules' },
 ] as const
