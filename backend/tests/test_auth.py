@@ -643,6 +643,125 @@ async def test_calendar_callback_while_signed_out_does_not_500(anon_client, monk
     assert "calendar_error=signed_out" in done.headers["location"]
 
 
+async def test_a_calendar_callback_started_by_one_user_cannot_land_on_another(
+    make_client, monkeypatch, session
+):
+    """OAuth login CSRF into account takeover.
+
+    The attacker starts a calendar consent from their OWN account, completes it
+    with their OWN Google account, and keeps the callback URL instead of letting
+    it reach the server. They send that URL to the victim. The victim's browser
+    follows it as a top-level GET, so the SameSite=Lax session cookie rides along.
+    If the callback trusts whichever session arrives, it connects the attacker's
+    calendar to the victim and attaches the attacker's Google identity to the
+    victim as a sign-in method; "Continue with Google" then opens the victim's
+    account to the attacker. The state must be bound to the user who started it.
+    """
+    from datetime import datetime, timedelta
+
+    from app.services import calendar_links
+    from app.services import oauth as oauth_svc
+
+    attacker = make_client()
+    victim = make_client()
+    await _signup(attacker, SIGNUP_A)
+    victim_id = (await _signup(victim, SIGNUP_B))["id"]
+    _configure_google(monkeypatch)
+
+    redeemed = []
+
+    async def fake_tokens(provider, code):
+        redeemed.append(code)
+        return oauth_svc.TokenGrant(
+            access_token="attacker-at",
+            refresh_token="attacker-rt",
+            expires_at=datetime.now() + timedelta(hours=1),
+            scopes="https://www.googleapis.com/auth/calendar.events",
+            email="attacker@gmail.example",
+            provider_id="attacker-google-sub",
+        )
+
+    monkeypatch.setattr(oauth_svc, "exchange_code_for_tokens", fake_tokens)
+
+    # 1. The attacker gets a calendar state from their own account.
+    start = (await attacker.get("/api/integrations/google/authorize")).json()
+    state = parse_qs(urlparse(start["authorize_url"]).query)["state"][0]
+
+    # 2-3. The victim's browser follows the attacker's captured callback URL.
+    done = await victim.get(
+        "/api/auth/oauth/google/callback",
+        params={"code": "attacker-code", "state": state},
+    )
+
+    # 4. Refused: no tokens stored, no sign-in method attached, code not redeemed.
+    assert done.status_code == 302
+    assert "calendar_error=" in done.headers["location"]
+    assert "connected=" not in done.headers["location"]
+    assert redeemed == [], "the attacker's code must not even be exchanged"
+    assert await calendar_links.get_connection(session, victim_id, "google") is None
+    assert (await victim.get("/api/auth/me")).json()["providers"] == []
+
+    # 5. "Continue with Google" as the attacker's identity must not open the
+    # victim's account.
+    _fake_identity(monkeypatch, provider_id="attacker-google-sub",
+                   email="attacker@gmail.example")
+    signin = make_client()
+    start = (await signin.get("/api/auth/oauth/google/start")).json()
+    state = parse_qs(urlparse(start["authorize_url"]).query)["state"][0]
+    landed = await signin.get(
+        "/api/auth/oauth/google/callback", params={"code": "c", "state": state}
+    )
+    me = await signin.get("/api/auth/me")
+    assert me.status_code == 401 or me.json()["id"] != victim_id, landed.headers
+
+
+async def test_a_signin_callback_from_another_browser_does_not_log_this_one_in(
+    make_client, monkeypatch
+):
+    """Plain login CSRF. Sign-in states are not tied to an account (nobody has one
+    yet), so without a browser binding the attacker can start "Continue with
+    Google" themselves, finish it with their own Google account, and send the
+    victim the callback URL. The victim's browser would then be signed into the
+    ATTACKER's Avery account. Anything the victim does next, such as connecting
+    their own calendar, lands where the attacker can read it."""
+    attacker = make_client()
+    victim = make_client()
+    victim_id = (await _signup(victim, SIGNUP_B))["id"]
+    _configure_google(monkeypatch)
+    _fake_identity(monkeypatch, provider_id="attacker-google-sub",
+                   email="attacker@gmail.example", email_verified=True)
+
+    start = (await attacker.get("/api/auth/oauth/google/start")).json()
+    state = parse_qs(urlparse(start["authorize_url"]).query)["state"][0]
+
+    done = await victim.get(
+        "/api/auth/oauth/google/callback", params={"code": "attacker-code", "state": state}
+    )
+    assert done.status_code in (302, 400)
+    assert "oauth_error=" in done.headers.get("location", "oauth_error=")
+    me = await victim.get("/api/auth/me")
+    assert me.status_code == 200 and me.json()["id"] == victim_id, (
+        "the victim's browser must still be the victim"
+    )
+
+
+async def test_the_browser_that_started_signin_can_finish_it(anon_client, monkeypatch):
+    """The binding must not break the honest round-trip, including two sign-in
+    tabs open at once in the same browser."""
+    _configure_google(monkeypatch)
+    _fake_identity(monkeypatch, email="tabs@example.com", email_verified=True)
+    first = (await anon_client.get("/api/auth/oauth/google/start")).json()
+    second = (await anon_client.get("/api/auth/oauth/google/start")).json()
+    for start in (first, second):
+        state = parse_qs(urlparse(start["authorize_url"]).query)["state"][0]
+        done = await anon_client.get(
+            "/api/auth/oauth/google/callback", params={"code": "c", "state": state}
+        )
+        assert done.status_code == 302
+        assert "oauth_error" not in done.headers["location"]
+    assert (await anon_client.get("/api/auth/me")).json()["email"] == "tabs@example.com"
+
+
 async def test_token_is_refreshed_only_when_it_is_about_to_expire(monkeypatch, session):
     """The margin matters: a token that passes the check and then spends a second in
     flight would otherwise arrive expired, which reads as a random 401 from Google."""
