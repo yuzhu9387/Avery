@@ -1,13 +1,13 @@
 # Task Card Merge Design
 
 **Date:** 2026-12-01
-**Status:** Direction approved in chat; spec awaiting review
+**Status:** Approved in review (tags decided: they stay on the card)
 
 ## Context
 
 A task card (`kind="task"` event) is documented as 1:1 with its Task "so completion
-can sync", but the two rows each store their own title, notes, tags and completion,
-and sync runs one way only. Completing the card marks the task done
+can sync", but the two rows each store their own title, notes and completion, and
+sync runs one way only. Completing the card marks the task done
 (`services/events.py:247`), but `update_task` writes the task alone. Renaming the task,
 editing its notes, or marking it done never reaches the card.
 
@@ -18,14 +18,30 @@ is intact.
 
 ## Goal
 
-**The Task is the only object. A card is where that task sits on the calendar.**
+**The Task is the only object for what the to-do *is*. A card is where that task sits
+on the calendar.**
 
-For a `kind="task"` event, title, notes, tags and completion **are** its task's —
-read from the task, written to the task, stored nowhere else. Nothing can drift,
-because there is only one copy.
+For a `kind="task"` event, title, notes and completion **are** its task's — read from
+the task, written to the task, stored nowhere else. Nothing can drift, because there
+is only one copy.
 
 This is deliberately not two-way sync: sync keeps two copies equal by remembering to
 update both, and the present bug is exactly a path that forgot.
+
+## Tags stay on the card
+
+Decided in review. A tag on a time slot records what that time *counted as*, and every
+ratio and report is computed from each event's own `tag_ids`. If a card's tags followed
+its task, recategorising a task would silently rewrite the category of time already
+logged — including past weeks. The Task Board design
+(`docs/superpowers/specs/2026-12-01-task-board-design.md`) forbids exactly that as an
+anti-goal ("Do not add any 'propagate to events' behaviour"), and the two designs must
+agree.
+
+So a card keeps its own `tag_ids`. Creating a card still copies the task's tags as its
+starting point (today's behaviour). Editing the card's categories edits the card;
+editing the task's categories affects cards created afterwards. No analytics code
+changes.
 
 ## Non-goals
 
@@ -43,9 +59,9 @@ update both, and the present bug is exactly a path that forgot.
 | Field | Card (`kind="task"`) | Everything else |
 |---|---|---|
 | `start_at`, `end_at`, `all_day` | the event row | the event row |
+| `tag_ids` | the event row | the event row |
 | `title` | **task.name** | the event row |
 | `notes` | **task.notes** | the event row |
-| `tag_ids` | **task.tag_ids** | the event row |
 | `completed_at` | **task.completed_at** | the event row |
 
 `task.completed_at` alone is the right source: `update_task` already sets it when the
@@ -55,36 +71,31 @@ that was finished and then archived still shows its card as done.
 ### 2. Reads resolve in one place
 
 `Event` gains an eagerly loaded `task` relationship (`lazy="selectin"` — async
-sessions cannot lazy-load) and four `effective_*` properties that apply the table
+sessions cannot lazy-load) and three `effective_*` properties that apply the table
 above. `EventOut` reads the effective values, so every API response — events, week
 and month payloads, roll-over, MCP — returns the resolved card with no per-route code.
 
-The Python consumers that read these fields switch to the effective properties. This
-is the complete list:
-
-- `services/evaluation.py:34` — tags in the ratio evaluation
-- `services/calendar.py:71` — tags in the month payload's aggregates
-- `services/tasks.py:76` — tags in task stats
-- `services/events.py:298` — completion in roll-over's "already done" check
-- `services/tags.py:126` — tag-in-use count, currently a raw SQL `select(Event.tag_ids)`;
-  it must count a card's tags through its task
+The only other Python consumer of these three fields is roll-over's "already done"
+check (`services/events.py:298`), which switches to the effective completion. Nothing
+else in the backend reads an event's title, notes or completion for a card
+(enumerated by grep before writing this).
 
 ### 3. Writes go to the task
 
-- `PATCH /events/{id}` on a card: `title` → `task.name`, `notes` → `task.notes`,
-  `tag_ids` → `task.tag_ids`. Times stay on the event.
+- `PATCH /events/{id}` on a card: `title` → `task.name`, `notes` → `task.notes`. Times
+  and `tag_ids` stay on the event.
 - `complete` / `uncomplete` on a card: set the task's status (done / todo); the event's
   own `completed_at` is not written. This replaces today's event→task copy. The
   existing rule stands: completing a card never un-archives its task.
-- `create_event` with `kind="task"`: the task gets the name, notes and tags; the event
-  row gets the placement only.
+- `create_event` with `kind="task"`: the task gets the name and notes; the event row
+  gets the placement and its starting tags.
 - Task writes (`update_task`) need no change — the card reads them directly.
 
 ### 4. The event row's copies are emptied
 
-For cards, the event row's `title`, `notes`, `tag_ids` and `completed_at` are cleared by
-the migration and never written again. A consumer that forgets to resolve then shows
-an empty value — a visible bug — instead of a stale one that looks right.
+For cards, the event row's `title`, `notes` and `completed_at` are cleared by the
+migration and never written again. A consumer that forgets to resolve then shows an
+empty value — a visible bug — instead of a stale one that looks right.
 
 ### 5. Migration
 
@@ -94,15 +105,13 @@ An Alembic data migration, for every `kind="task"` event with a `task_id`:
 - **notes:** if the card has notes the task lacks, move them into the task; if both
   have different notes, append the card's to the task's under a blank line, so no text
   is lost.
-- **tags:** the task's tags win; if the task has none and the card has some, the task
-  takes the card's.
 - **completion:** a completed card whose task is not done or archived marks the task
   done with the card's `completed_at`.
-- Then clear the card's four copies.
+- Then clear the card's three copies. Tags are not touched.
 
 Measured against production first: 11 cards, none without a task, no task with two
-cards, one title conflict (1908, the corruption), zero notes or tag conflicts, one
-completion gap (1908 again: task done, card not).
+cards, one title conflict (1908, the corruption), zero notes conflicts, one completion
+gap (1908 again: task done, card not).
 
 **Downgrade** copies the task's values back into the card's columns.
 
@@ -112,9 +121,9 @@ rather than failing.
 
 ## Frontend
 
-None required. The event page edits title, notes and tags through `PATCH /events`, and
-Mark done goes through `complete`; both now land on the task. After a card is edited,
-the task's queries must be invalidated as well as the event's — the one change, in the
+None required. The event page edits title and notes through `PATCH /events`, and Mark
+done goes through `complete`; both now land on the task. After a card is edited, the
+task's queries must be invalidated as well as the event's — the one change, in the
 event mutations' `onSuccess`.
 
 ## Testing
@@ -125,10 +134,9 @@ Backend (pytest), each written to fail first:
   the month payload;
 - editing the card's notes changes `GET /tasks/{id}`;
 - marking the task done shows the card completed; uncompleting the card reopens the task;
-- changing the task's tags changes the card's tags in the ratio evaluation and month
-  aggregates;
 - roll-over treats a card whose task is done as done;
-- the tag-in-use count still counts a tag used only through a card's task;
+- **changing the task's tags does not change an existing card's tags** (the Task Board
+  anti-goal, pinned);
 - work sessions (`kind="event"` + `task_id`) keep their own title and notes;
 - the migration on a fixture reproducing event 1908: title repaired, notes kept,
-  completion carried, copies cleared — and the downgrade restores them.
+  completion carried, copies cleared, tags untouched — and the downgrade restores them.
