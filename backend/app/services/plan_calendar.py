@@ -16,14 +16,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Event, Plan, PlanItem, Task
 from app.models.event import EventKind, EventSource
 from app.models.plan import ItemKind, PlanStatus
-from app.schemas.event import EventCreate
-from app.schemas.plan import ScheduleIn
+from app.models.task import TaskStatus
+from app.schemas.event import EventCreate, EventUpdate
+from app.schemas.plan import ItemUpdate, ScheduleIn
 from app.schemas.task import TaskCreate, TaskUpdate
 from app.services import events as event_service
 from app.services import plan_progress
 from app.services import routines as routine_service
 from app.services import tasks as task_service
-from app.services.plans import InvalidPlan, PlanClosed, is_live, load_facts
+from app.services.plans import (
+    InvalidPlan,
+    PlanClosed,
+    check_item_update,
+    is_live,
+    load_facts,
+)
 
 
 class MissingTime(Exception):
@@ -157,6 +164,11 @@ async def schedule(
             else None
         )
         if not is_live(task):
+            if task is not None:
+                # Archived on the Tasks page without being done: release it
+                # properly first, so its old card does not stay behind next to
+                # the new one.
+                await let_go(session, item, plan.user_id)
             task = await task_service.create_task(
                 session,
                 TaskCreate(
@@ -192,3 +204,209 @@ async def schedule(
         await session.commit()
     await session.refresh(plan)
     return created
+
+
+# ------------------------------------------------------------------ letting go
+
+
+async def let_go(session: AsyncSession, item: PlanItem, user_id: int) -> tuple[int, int]:
+    """Release an item's task. Returns (cards removed, tasks archived).
+
+    One rule for Skip, item delete, Finish and plan delete. A done task is the
+    record that the session happened and is never touched. Otherwise its open
+    cards are deleted whatever their date — an uncompleted card is a plan, not
+    history — the task is archived, and the item forgets it.
+    """
+    if item.task_id is None:
+        return 0, 0
+    task = await task_service.get_task(session, item.task_id, user_id)
+    if task is None:
+        item.task_id = None
+        await session.commit()
+        return 0, 0
+    if task.completed_at is not None:
+        return 0, 0
+
+    removed = 0
+    cards = await event_service.list_events(session, user_id, task_id=task.id)
+    for card in cards:
+        # The card's own completion is read here only as a guard: before the
+        # card merge lands, a card can be marked complete while its task was
+        # reopened, and a completed card is history either way.
+        if card.kind == EventKind.TASK and card.completed_at is None:
+            await event_service.delete_event(session, card.id, user_id)
+            removed += 1
+
+    archived = 0
+    if task.status != TaskStatus.ARCHIVED:
+        await task_service.archive_task(session, task.id, user_id)
+        archived = 1
+    item.task_id = None
+    await session.commit()
+    return removed, archived
+
+
+# ------------------------------------------------------------ keeping in step
+
+
+def _slot_for(item: PlanItem, plan: Plan, card: Event) -> tuple[datetime, datetime]:
+    """Where an edited item's card should go: the item's own time, else the plan's
+    default, else the time the card already has — and likewise for its length."""
+    start_time = item.start_time or plan.default_start_time or card.start_at.time()
+    minutes = (
+        item.duration_minutes
+        or plan.default_minutes
+        or int((card.end_at - card.start_at).total_seconds() // 60)
+    )
+    start = datetime.combine(item.day, start_time)
+    return start, start + timedelta(minutes=minutes)
+
+
+async def propagate(
+    session: AsyncSession, item: PlanItem, plan: Plan, changed: set[str], user_id: int
+) -> None:
+    """Carry an item edit to its task and card."""
+    task = (
+        await task_service.get_task(session, item.task_id, user_id)
+        if item.task_id is not None
+        else None
+    )
+    if not is_live(task):
+        return
+    card = await card_of(session, task.id, user_id)
+
+    if changed & {"title", "detail"}:
+        await task_service.update_task(
+            session, task.id, TaskUpdate(name=item.title, notes=item.detail), user_id
+        )
+        if card is not None:
+            await event_service.update_event(
+                session, card.id, EventUpdate(title=item.title, notes=item.detail), user_id
+            )
+
+    if card is not None and changed & {"day", "start_time", "duration_minutes"}:
+        start, end = _slot_for(item, plan, card)
+        if (start, end) != (card.start_at, card.end_at):
+            await ensure_routine(session, user_id, [start.date()])
+            card = await event_service.update_event(
+                session, card.id, EventUpdate(start_at=start, end_at=end), user_id
+            )
+        await sync_due_date(session, task, card, user_id)
+
+
+_TIME_FIELDS = frozenset({"day", "start_time", "duration_minutes"})
+
+
+async def edit_item(
+    session: AsyncSession, item: PlanItem, data: ItemUpdate, user_id: int
+) -> PlanItem:
+    plan = await session.get(Plan, item.plan_id)
+    fields = data.model_dump(exclude_unset=True)
+    changed = {key for key, value in fields.items() if getattr(item, key) != value}
+    check_item_update(item, plan, {key: fields[key] for key in changed})
+
+    task = (
+        await task_service.get_task(session, item.task_id, user_id)
+        if item.task_id is not None
+        else None
+    )
+    done = is_live(task) and task.completed_at is not None
+    if done and changed & _TIME_FIELDS:
+        raise InvalidPlan("a finished session's time is fixed")
+    releasing = (fields.get("skipped") is True and "skipped" in changed) or (
+        fields.get("kind") == ItemKind.REST and "kind" in changed
+    )
+    if done and releasing:
+        raise InvalidPlan("a finished session cannot be skipped or turned into rest")
+
+    for key in changed:
+        setattr(item, key, fields[key])
+    plan.updated_at = datetime.now()
+    await session.commit()
+
+    if releasing:
+        await let_go(session, item, user_id)
+    elif changed:
+        await propagate(session, item, plan, changed, user_id)
+    await session.refresh(item)
+    return item
+
+
+async def remove_item(session: AsyncSession, item: PlanItem, user_id: int) -> None:
+    plan = await session.get(Plan, item.plan_id)
+    if plan.status == PlanStatus.DONE:
+        raise PlanClosed()
+    await let_go(session, item, user_id)
+    await session.delete(item)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+
+
+# -------------------------------------------------------------------- shift
+
+
+def _shift_iso(value: str, days: int) -> str:
+    return (date.fromisoformat(value) + timedelta(days=days)).isoformat()
+
+
+async def shift(session: AsyncSession, plan: Plan, days: int, from_day: date) -> int:
+    """Move everything not yet done, from `from_day` on, `days` later.
+
+    Done and skipped items stay where they are: one happened, the other was
+    decided against. Cards keep their wall-clock time and length.
+    """
+    if plan.status == PlanStatus.DONE:
+        raise PlanClosed()
+    facts = await load_facts(session, plan)
+    delta = timedelta(days=days)
+
+    moving: list[tuple[PlanItem, Event | None]] = []
+    for item in plan.items:
+        fact = facts[item.id]
+        if fact.task_done or item.skipped:
+            continue
+        effective_day, _, _ = plan_progress.effective_slot(
+            fact, plan.default_start_time, plan.default_minutes
+        )
+        if effective_day < from_day:
+            continue
+        card = None
+        if fact.card_start is not None:
+            card = await card_of(session, item.task_id, plan.user_id)
+        moving.append((item, card))
+
+    await ensure_routine(
+        session, plan.user_id, {(card.start_at + delta).date() for _, card in moving if card}
+    )
+
+    for item, card in moving:
+        item.day = item.day + delta
+        if card is not None:
+            card = await event_service.update_event(
+                session,
+                card.id,
+                EventUpdate(start_at=card.start_at + delta, end_at=card.end_at + delta),
+                plan.user_id,
+            )
+            task = await task_service.get_task(session, item.task_id, plan.user_id)
+            await sync_due_date(session, task, card, plan.user_id)
+
+    phases = []
+    for phase in plan.phases:
+        phase = dict(phase)
+        if date.fromisoformat(phase["start_date"]) >= from_day:
+            phase["start_date"] = _shift_iso(phase["start_date"], days)
+            phase["end_date"] = _shift_iso(phase["end_date"], days)
+        elif date.fromisoformat(phase["end_date"]) >= from_day:
+            phase["end_date"] = _shift_iso(phase["end_date"], days)
+        phases.append(phase)
+    plan.phases = phases
+    if plan.start_date is not None and plan.start_date >= from_day:
+        plan.start_date = plan.start_date + delta
+    if plan.end_date is not None and plan.end_date >= from_day:
+        plan.end_date = plan.end_date + delta
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+    return len(moving)

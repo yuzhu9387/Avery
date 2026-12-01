@@ -19,6 +19,7 @@ from app.schemas.plan import (
     PlanOut,
     PlanUpdate,
     ScheduleIn,
+    ShiftIn,
 )
 from app.services import plan_calendar
 from app.services import plans as service
@@ -116,6 +117,21 @@ async def schedule_plan(
     return await service.plan_payload(session, plan, detail=True)
 
 
+@router.post("/{plan_id}/shift", response_model=PlanDetail)
+async def shift_plan(
+    plan_id: int,
+    data: ShiftIn,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    plan = await _plan_or_404(session, plan_id, user)
+    try:
+        await plan_calendar.shift(session, plan, data.days, data.from_day or date.today())
+    except service.PlanClosed:
+        raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
+    return await service.plan_payload(session, plan, detail=True)
+
+
 # ---------------------------------------------------------------------- items
 
 
@@ -158,7 +174,7 @@ async def update_item(
 ):
     item = await _item_or_404(session, item_id, user)
     try:
-        item = await service.update_item(session, item, data)
+        item = await plan_calendar.edit_item(session, item, data, user.id)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     except service.InvalidPlan as exc:
@@ -174,7 +190,7 @@ async def delete_item(
 ):
     item = await _item_or_404(session, item_id, user)
     try:
-        await service.delete_item(session, item)
+        await plan_calendar.remove_item(session, item, user.id)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

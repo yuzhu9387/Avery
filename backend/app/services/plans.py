@@ -14,7 +14,7 @@ from app.models import Event, Plan, PlanCheckin, PlanItem, Task
 from app.models.event import EventKind
 from app.models.plan import ItemKind, PlanStatus
 from app.models.task import TaskStatus
-from app.schemas.plan import CheckinIn, CheckinUpdate, ItemIn, ItemUpdate, PlanCreate, PlanUpdate
+from app.schemas.plan import CheckinIn, CheckinUpdate, ItemIn, PlanCreate, PlanUpdate
 from app.services import plan_progress
 from app.services import tags as tag_service
 
@@ -428,27 +428,6 @@ def check_item_update(item: PlanItem, plan: Plan, fields: dict) -> None:
     title = fields.get("title", item.title)
     if kind == ItemKind.SESSION and not title.strip():
         raise InvalidPlan("a session needs a title")
-
-
-async def update_item(session: AsyncSession, item: PlanItem, data: ItemUpdate) -> PlanItem:
-    plan = await session.get(Plan, item.plan_id)
-    fields = data.model_dump(exclude_unset=True)
-    check_item_update(item, plan, fields)
-    for key, value in fields.items():
-        setattr(item, key, value)
-    plan.updated_at = datetime.now()
-    await session.commit()
-    await session.refresh(item)
-    return item
-
-
-async def delete_item(session: AsyncSession, item: PlanItem) -> None:
-    plan = await session.get(Plan, item.plan_id)
-    _require_open(plan)
-    await session.delete(item)
-    plan.updated_at = datetime.now()
-    await session.commit()
-    await session.refresh(plan)
 
 
 # ------------------------------------------------------------------ check-ins

@@ -254,3 +254,8 @@ class ScheduleIn(BaseModel):
         if self.phase_id is not None and self.item_ids is not None:
             raise ValueError("give phase_id or item_ids, not both")
         return self
+
+
+class ShiftIn(BaseModel):
+    days: int = Field(ge=1, le=365)
+    from_day: date | None = None
