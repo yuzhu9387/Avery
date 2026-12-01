@@ -81,11 +81,46 @@ async def get_current_user(
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
         return user
 
+    return await _cookie_user(request, session)
+
+
+async def _cookie_user(request: Request, session: AsyncSession) -> User:
     token = request.cookies.get(auth_service.COOKIE_NAME, "")
     resolved = await auth_service.resolve_session(session, token)
     if resolved is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     return resolved[1]
+
+
+HUMAN_ONLY_DETAIL = (
+    "this action requires signing in through the Avery web app; "
+    "agent tokens cannot perform it"
+)
+
+
+async def get_cookie_user(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> User:
+    """Cookie session only, for routes a machine caller must never reach.
+
+    Threat model: an agent token is a scoped, revocable credential held by a
+    machine. Routes that could let its holder outlive revocation or take over
+    the account must refuse it — minting/listing/revoking agent tokens (a leaked
+    token could mint a sibling that survives revocation), changing the email
+    (OAuth sign-in auto-links by provider-verified email, so pointing the
+    account at an attacker's Google address hands them the account), changing
+    the password, and starting or removing a calendar OAuth consent.
+
+    ANY Bearer header is refused with 403, before it is even resolved: valid,
+    revoked, or garbage alike. The browser never sends one, so its presence
+    means a machine is calling, and it must not fall back to a session cookie
+    that happens to ride on the same request (same reasoning as
+    get_current_user). Without a Bearer header, this resolves the cookie
+    session exactly as get_current_user does.
+    """
+    if _bearer_token(request) is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, HUMAN_ONLY_DETAIL)
+    return await _cookie_user(request, session)
 
 
 async def get_agent_scope(
