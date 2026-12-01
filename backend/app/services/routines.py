@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Task, Routine, RoutineBlock
+from app.models import Event, Routine, RoutineBlock, RoutineSkip, Task
 from app.models.event import EventSource
 from app.models.task import TaskStatus
 from app.schemas.routine import (
@@ -340,6 +340,50 @@ async def preview_week(
     return monday, rows
 
 
+async def _build_occurrence(
+    session: AsyncSession,
+    block: RoutineBlock,
+    day: date,
+    user_id: int | None,
+    tag_cache: dict[str, list[int]],
+) -> Event:
+    """One routine occurrence of `block` on `day`, not yet added to the session.
+
+    Shared by materializing a week and by applying a routine change, so both build
+    occurrences identically: a block crossing midnight ends the next morning, and a
+    block declaring no tags inherits its same-named task's (`_resolve_inherited_tags`).
+    """
+    start = datetime.combine(day, block.start_time)
+    end = datetime.combine(day, block.end_time)
+    if end <= start:  # crosses midnight
+        end += timedelta(days=1)
+    return Event(
+        user_id=user_id,
+        task_id=None,
+        title=block.task_name,
+        start_at=start,
+        end_at=end,
+        tag_ids=list(block.tag_ids)
+        or await _resolve_inherited_tags(session, block.task_name, tag_cache, user_id),
+        source=EventSource.ROUTINE,
+        routine_block_id=block.id,
+    )
+
+
+async def _skips_between(
+    session: AsyncSession, user_id: int | None, start: date, end_exclusive: date
+) -> set[tuple[int, date]]:
+    """(block id, day) pairs the user deleted, for days in [start, end_exclusive)."""
+    rows = await session.execute(
+        select(RoutineSkip.routine_block_id, RoutineSkip.day).where(
+            RoutineSkip.user_id == user_id,
+            RoutineSkip.day >= start,
+            RoutineSkip.day < end_exclusive,
+        )
+    )
+    return {(block_id, day) for block_id, day in rows.all()}
+
+
 async def materialize_week(
     session: AsyncSession, any_day: date, user_id: int | None, routine: Routine | None = None
 ) -> tuple[date, list[Event], list[date]]:
@@ -367,6 +411,10 @@ async def materialize_week(
     monday, next_monday = week_bounds(any_day)
     occupied = await _days_with_events(session, monday, next_monday, user_id)
     skipped = sorted(occupied)
+    # An occurrence the user deleted stays deleted. A skip can only exist on a day
+    # that was materialized, but if every event of that day was later deleted the
+    # day reads as empty again — and must not get the skipped occurrence back.
+    skips = await _skips_between(session, user_id, monday, next_monday)
 
     wanted: list[tuple[date, RoutineBlock]] = []
     for offset in range(7):
@@ -374,27 +422,13 @@ async def materialize_week(
         if day in occupied:
             continue
         for block in routine.blocks:
-            if day.isoweekday() in block.days:
+            if day.isoweekday() in block.days and (block.id, day) not in skips:
                 wanted.append((day, block))
 
     tag_cache: dict[str, list[int]] = {}
     created: list[Event] = []
     for day, block in wanted:
-        start = datetime.combine(day, block.start_time)
-        end = datetime.combine(day, block.end_time)
-        if end <= start:  # crosses midnight
-            end += timedelta(days=1)
-        event = Event(
-            user_id=user_id,
-            task_id=None,
-            title=block.task_name,
-            start_at=start,
-            end_at=end,
-            tag_ids=list(block.tag_ids)
-            or await _resolve_inherited_tags(session, block.task_name, tag_cache, user_id),
-            source=EventSource.ROUTINE,
-            routine_block_id=block.id,
-        )
+        event = await _build_occurrence(session, block, day, user_id, tag_cache)
         session.add(event)
         created.append(event)
 

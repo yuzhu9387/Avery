@@ -78,3 +78,15 @@ async def test_plain_events_never_detach_or_skip(client, session):
     assert row.routine_detached is False
     await client.delete(f"/api/events/{e['id']}")
     assert (await session.scalars(select(RoutineSkip))).all() == []
+
+
+# ------------------------------------------------- Task 2: materialize + skips
+
+
+async def test_materialize_does_not_resurrect_a_skipped_occurrence(client):
+    _, _, ev = await _routine_week(client)
+    # Tuesday's only event is the Gym occurrence: deleting it empties the day
+    await client.delete(f"/api/events/{ev['2026-08-04']}")
+    await client.post("/api/weeks/2026-08-03/materialize")
+    tue = (await client.get("/api/events?start=2026-08-04T00:00:00&end=2026-08-05T00:00:00")).json()
+    assert tue == []
