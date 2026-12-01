@@ -1,6 +1,7 @@
 from app.models.agent_token import AgentToken
 from app.models.calendar_connection import CalendarConnection
 from app.models.event import Event, EventSource
+from app.models.plan import Plan, PlanCheckin, PlanItem
 from app.models.reminder import Channel, Reminder
 from app.models.report import Report
 from app.models.rule import Rule
@@ -13,4 +14,5 @@ __all__ = [
     "Tag", "Task", "TaskStatus", "Priority", "Event", "EventSource",
     "Rule", "Routine", "RoutineBlock", "Report", "Reminder", "Channel",
     "User", "AuthSession", "CalendarConnection", "AgentToken",
+    "Plan", "PlanItem", "PlanCheckin",
 ]
