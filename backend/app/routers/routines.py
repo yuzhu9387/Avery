@@ -11,6 +11,8 @@ from app.schemas.routine import (
     PreviewResult,
     RoutineBlockCreate,
     RoutineBlockOut,
+    RoutineBlocksReplace,
+    RoutineBlocksReplaced,
     RoutineBlockUpdate,
     RoutineCreate,
     RoutineOut,
@@ -115,6 +117,34 @@ async def create_block(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+
+
+@router.put("/{routine_id}/blocks", response_model=RoutineBlocksReplaced)
+async def replace_blocks(
+    routine_id: int, data: RoutineBlocksReplace, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)
+):
+    """Save a routine draft: `blocks` becomes the complete block set, and `apply`
+    (active routine only) carries the change onto already-generated weeks. Both
+    happen in one transaction."""
+    try:
+        result = await service.replace_blocks(session, routine_id, data, user.id, date.today())
+    except service.BlockSetRejected as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    except service.ApplyRequiresActiveRoutine:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "only the active routine has occurrences on the calendar to update; "
+            "save without apply, or activate this routine first",
+        )
+    except tag_service.UnknownTagIds as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
+        )
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "routine not found")
+    routine, applied = result
+    return RoutineBlocksReplaced(routine=RoutineOut.model_validate(routine), applied=applied)
 
 
 @block_router.patch("/{block_id}", response_model=RoutineBlockOut)

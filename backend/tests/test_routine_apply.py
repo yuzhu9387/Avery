@@ -340,3 +340,34 @@ async def test_failure_mid_regeneration_changes_nothing(client, session, monkeyp
 async def _ids(client, block_id):
     events = (await client.get("/api/events?start=2026-08-03T00:00:00&end=2026-08-24T00:00:00")).json()
     return {e["start_at"][:10]: e["id"] for e in events if e["routine_block_id"] == block_id}
+
+
+# ------------------------------------------------- Task 5: PUT route
+
+
+async def test_put_blocks_saves_and_applies_over_http(client):
+    uid, rid, gym, rest = await _two_weeks(client)
+    resp = await client.put(f"/api/routines/{rid}/blocks", json={
+        "blocks": [{**GYM, "id": gym, "start_time": "18:00:00", "end_time": "19:00:00"}, {**REST, "id": rest}],
+        "apply": {"scope": "all"},
+    })
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["applied"]["created"] > 0
+    assert [b["start_time"] for b in body["routine"]["blocks"] if b["id"] == gym] == ["18:00:00"]
+    assert (await _occ(client, gym))["2026-08-04"] == ["18:00"]
+
+
+async def test_put_blocks_on_another_users_routine_is_404(client, make_client):
+    _, rid, gym, rest = await _two_weeks(client)
+    other = make_client()
+    await other.post("/api/auth/signup", json={"email": "b@example.com", "password": "password123", "name": "B"})
+    resp = await other.put(f"/api/routines/{rid}/blocks", json={"blocks": [], "apply": None})
+    assert resp.status_code == 404
+
+
+async def test_put_blocks_apply_on_inactive_routine_is_422(client):
+    await _two_weeks(client)
+    other = (await client.post("/api/routines", json={"name": "Other", "is_active": False})).json()["id"]
+    resp = await client.put(f"/api/routines/{other}/blocks", json={"blocks": [], "apply": {"scope": "all"}})
+    assert resp.status_code == 422
