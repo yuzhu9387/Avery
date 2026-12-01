@@ -295,7 +295,7 @@ async def roll_over(
     not_tasks = [e.id for e in events if e.kind != EventKind.TASK]
     if not_tasks:
         raise RollOverRejected(f"not task cards, will not be moved: {not_tasks}")
-    already_done = [e.id for e in events if e.completed_at is not None]
+    already_done = [e.id for e in events if e.effective_completed_at is not None]
     if already_done:
         raise RollOverRejected(f"already complete: {already_done}")
 
