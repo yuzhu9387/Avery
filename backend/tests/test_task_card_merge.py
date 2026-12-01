@@ -229,3 +229,102 @@ async def test_card_for_an_existing_task_keeps_the_tasks_name(client):
     ).json()
     assert card["title"] == "Run"
     assert (await client.get(f"/api/tasks/{task['id']}")).json()["name"] == "Run"
+
+
+# ------------------------------------------------------------------ migration
+
+import importlib.util  # noqa: E402
+from datetime import datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from sqlalchemy import text  # noqa: E402
+
+MIGRATION_PATH = (
+    Path(__file__).resolve().parent.parent / "alembic" / "versions" / "195341ff1ab7_merge_task_cards.py"
+)
+CARD1_TASK_DONE_AT = datetime(2026, 12, 1, 11, 30)
+CARD2_DONE_AT = datetime(2026, 8, 3, 10, 5)
+
+
+def _migration():
+    spec = importlib.util.spec_from_file_location("merge_task_cards", MIGRATION_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _drifted_rows(client, session):
+    """Pre-migration state, written straight through the ORM. Pair 1 reproduces
+    production event 1908; pair 2 exercises the notes and completion rules."""
+    from app.models import Event, Task
+
+    user_id = (await client.get("/api/auth/me")).json()["id"]
+    task1 = Task(user_id=user_id, name="W03 日常跑 40min", notes="plan", status="done",
+                 completed_at=CARD1_TASK_DONE_AT, tag_ids=[7])
+    task2 = Task(user_id=user_id, name="T2", notes="task note", status="todo", tag_ids=[])
+    session.add_all([task1, task2])
+    await session.flush()
+    card1 = Event(user_id=user_id, task_id=task1.id, kind="task", source="agent",
+                  title="W03 日常跑 4https://avery.dodofamily.com/0min", notes="",
+                  completed_at=None, tag_ids=[7],
+                  start_at=datetime(2026, 12, 1, 8, 15), end_at=datetime(2026, 12, 1, 9, 15))
+    card2 = Event(user_id=user_id, task_id=task2.id, kind="task", source="manual",
+                  title="T2", notes="card note", completed_at=CARD2_DONE_AT, tag_ids=[],
+                  start_at=datetime(2026, 8, 3, 9), end_at=datetime(2026, 8, 3, 10))
+    session.add_all([card1, card2])
+    await session.commit()
+    return task1, task2, card1, card2
+
+
+async def _run(session, statements):
+    for sql in statements:
+        await session.execute(text(sql))
+    await session.commit()
+
+
+async def test_migration_repairs_drift_and_empties_card_copies(client, session):
+    mod = _migration()
+    task1, task2, card1, card2 = await _drifted_rows(client, session)
+    await _run(session, mod.UPGRADE_STATEMENTS)
+    for obj in (task1, task2, card1, card2):
+        await session.refresh(obj)
+    # 1908: copies cleared, tags untouched, title now resolves to the task's name
+    assert (card1.title, card1.notes, card1.completed_at, card1.tag_ids) == ("", "", None, [7])
+    assert card1.effective_title == "W03 日常跑 40min"
+    assert card1.effective_completed_at == CARD1_TASK_DONE_AT
+    # pair 2: differing notes appended, completion carried to the task
+    assert task2.notes == "task note\n\ncard note"
+    assert task2.status == "done" and task2.completed_at == CARD2_DONE_AT
+    assert (card2.title, card2.notes, card2.completed_at) == ("", "", None)
+
+
+async def test_migration_downgrade_restores_card_copies(client, session):
+    mod = _migration()
+    task1, _, card1, _ = await _drifted_rows(client, session)
+    await _run(session, mod.UPGRADE_STATEMENTS)
+    await _run(session, mod.DOWNGRADE_STATEMENTS)
+    await session.refresh(card1)
+    assert card1.title == "W03 日常跑 40min" and card1.notes == "plan"
+    assert card1.completed_at == CARD1_TASK_DONE_AT
+
+
+async def test_migration_keeps_an_archived_tasks_completed_card_done(client, session):
+    """Matches the Task 2 ruling: an archived task records its finish so its card
+    still shows done once the card's own copy is cleared."""
+    from app.models import Event, Task
+
+    mod = _migration()
+    user_id = (await client.get("/api/auth/me")).json()["id"]
+    task = Task(user_id=user_id, name="Old", notes="", status="archived", completed_at=None, tag_ids=[])
+    session.add(task)
+    await session.flush()
+    card = Event(user_id=user_id, task_id=task.id, kind="task", source="manual", title="Old",
+                 notes="", completed_at=CARD2_DONE_AT, tag_ids=[],
+                 start_at=datetime(2026, 8, 3, 9), end_at=datetime(2026, 8, 3, 10))
+    session.add(card)
+    await session.commit()
+    await _run(session, mod.UPGRADE_STATEMENTS)
+    await session.refresh(task)
+    await session.refresh(card)
+    assert task.status == "archived"
+    assert card.effective_completed_at == CARD2_DONE_AT
