@@ -1,13 +1,16 @@
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, Routine, RoutineBlock, RoutineSkip, Task
 from app.models.event import EventSource
 from app.models.task import TaskStatus
 from app.schemas.routine import (
+    ApplyScope,
+    AppliedRange,
     RoutineBlockCreate,
+    RoutineBlocksReplace,
     RoutineBlockUpdate,
     RoutineCreate,
     RoutineUpdate,
@@ -436,3 +439,159 @@ async def materialize_week(
         await session.commit()
 
     return monday, created, skipped
+
+
+# ---------------------------------------------------------------------------
+# Saving a routine draft: replace the whole block set, optionally carrying the
+# change onto already-generated weeks. One transaction — see replace_blocks.
+# Spec: docs/superpowers/specs/2026-12-01-routine-draft-apply-design.md
+
+
+class BlockSetRejected(Exception):
+    """The saved block set names a block id that is unknown, belongs to another
+    routine, or appears twice. Nothing is changed."""
+
+
+class ApplyRequiresActiveRoutine(Exception):
+    """Only the active routine has occurrences on the calendar to update."""
+
+
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+async def replace_blocks(
+    session: AsyncSession,
+    routine_id: int,
+    data: RoutineBlocksReplace,
+    user_id: int,
+    today: date,
+) -> tuple[Routine, AppliedRange | None] | None:
+    """Make `data.blocks` the routine's complete block set and, if `data.apply` is
+    given, regenerate its occurrences over that range. None if the routine is not
+    this user's.
+
+    Everything is validated before anything is written, and the replacement plus the
+    regeneration commit together: a failure part-way leaves the routine AND the
+    calendar exactly as they were, never a changed routine over an unchanged week.
+    """
+    routine = await get_routine(session, routine_id, user_id)
+    if routine is None:
+        return None
+    if data.apply is not None and not routine.is_active:
+        raise ApplyRequiresActiveRoutine()
+    existing = {block.id: block for block in routine.blocks}
+    ids = [draft.id for draft in data.blocks if draft.id is not None]
+    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    unknown = sorted({i for i in ids if i not in existing})
+    if duplicated or unknown:
+        raise BlockSetRejected(
+            f"block ids not in this routine: {unknown}; repeated: {duplicated}"
+        )
+    await tag_service.assert_tags_exist(
+        session, sorted({t for draft in data.blocks for t in draft.tag_ids}), user_id
+    )
+
+    try:
+        keep = set(ids)
+        for block in list(routine.blocks):
+            if block.id not in keep:
+                routine.blocks.remove(block)  # delete-orphan cascade removes the row
+        for draft in data.blocks:
+            fields = draft.model_dump(exclude={"id"})
+            if draft.id is None:
+                routine.blocks.append(RoutineBlock(**fields))
+            else:
+                for key, value in fields.items():
+                    setattr(existing[draft.id], key, value)
+        await session.flush()  # new blocks get their ids before occurrences cite them
+        await touch_routine(session, routine.id)
+        applied = (
+            await _regenerate(session, routine, data.apply, user_id, today)
+            if data.apply is not None
+            else None
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    await session.refresh(routine)
+    return routine, applied
+
+
+async def _regenerate(
+    session: AsyncSession,
+    routine: Routine,
+    apply: ApplyScope,
+    user_id: int,
+    today: date,
+) -> AppliedRange:
+    """Replace the routine occurrences on every day of the range that lies in an
+    already-materialized week, leaving skipped and detached occurrences alone."""
+    nothing = AppliedRange(start=None, end=None, deleted=0, created=0)
+    first, last = (
+        await session.execute(
+            select(func.min(Event.start_at), func.max(Event.start_at)).where(
+                Event.user_id == user_id, Event.source == EventSource.ROUTINE
+            )
+        )
+    ).one()
+    if apply.scope == "range":
+        start, end = apply.start, apply.end
+    elif first is None:
+        return nothing
+    elif apply.scope == "all":
+        start, end = first.date(), last.date()
+    else:  # from_today
+        start, end = today, last.date()
+    if end < start:
+        return nothing
+
+    # Every routine occurrence in the weeks the range touches — a week counts as
+    # materialized if it holds any, from any routine version.
+    window_start, window_end = _monday(start), _monday(end) + timedelta(days=7)
+    rows = list(
+        (
+            await session.scalars(
+                select(Event).where(
+                    Event.user_id == user_id,
+                    Event.source == EventSource.ROUTINE,
+                    Event.start_at >= datetime.combine(window_start, datetime.min.time()),
+                    Event.start_at < datetime.combine(window_end, datetime.min.time()),
+                )
+            )
+        ).all()
+    )
+    materialized = {_monday(e.start_at.date()) for e in rows}
+    days = [
+        start + timedelta(days=offset)
+        for offset in range((end - start).days + 1)
+        if _monday(start + timedelta(days=offset)) in materialized
+    ]
+    if not days:
+        return nothing
+    in_range = set(days)
+
+    skips = await _skips_between(session, user_id, days[0], days[-1] + timedelta(days=1))
+    detached = {
+        (e.routine_block_id, e.start_at.date())
+        for e in rows
+        if e.routine_detached and e.start_at.date() in in_range
+    }
+    deleted = 0
+    for event in rows:
+        if event.start_at.date() in in_range and not event.routine_detached:
+            await session.delete(event)
+            deleted += 1
+
+    created = 0
+    tag_cache: dict[str, list[int]] = {}
+    for day in days:
+        for block in routine.blocks:
+            if day.isoweekday() not in block.days:
+                continue
+            if (block.id, day) in skips or (block.id, day) in detached:
+                continue
+            session.add(await _build_occurrence(session, block, day, user_id, tag_cache))
+            created += 1
+    return AppliedRange(start=days[0], end=days[-1], deleted=deleted, created=created)
