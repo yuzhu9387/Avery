@@ -7,6 +7,9 @@ what the logged time counted as).
 """
 
 
+import pytest
+
+
 async def _card(client, title: str = "Run") -> dict:
     resp = await client.post(
         "/api/events",
@@ -328,3 +331,51 @@ async def test_migration_keeps_an_archived_tasks_completed_card_done(client, ses
     await session.refresh(card)
     assert task.status == "archived"
     assert card.effective_completed_at == CARD2_DONE_AT
+
+
+# --------------------------------------------- final-review fixes (TDD each)
+
+
+@pytest.mark.parametrize("bad_title", ["", "x" * 201])
+async def test_a_card_title_cannot_break_its_tasks_name(client, bad_title):
+    """Final review M1: a card's title IS its task's name, so it must meet the
+    task's own rule (1-200 chars) instead of bypassing it."""
+    card = await _card(client, "Run")
+    resp = await client.patch(f"/api/events/{card['id']}", json={"title": bad_title})
+    assert resp.status_code == 422
+    assert (await client.get(f"/api/tasks/{card['task_id']}")).json()["name"] == "Run"
+
+
+async def test_archiving_a_finished_task_through_patch_keeps_its_card_done(client):
+    """Final review M3: archiving (by DELETE or by status) must keep the finish
+    stamp, or a finished card silently reads open again."""
+    card = await _card(client)
+    await client.post(f"/api/events/{card['id']}/complete")
+    await client.patch(f"/api/tasks/{card['task_id']}", json={"status": "archived"})
+    assert (await client.get(f"/api/events/{card['id']}")).json()["completed_at"] is not None
+
+
+async def test_migration_detects_a_task_whose_cards_carry_differing_notes(client, session):
+    """Final review M2: the notes step folds ONE card's notes into the task, then
+    clears every card. Two cards of one task with different notes would lose text,
+    so the upgrade must refuse (NOTES_CONFLICT_SQL non-empty) rather than drop it."""
+    from app.models import Event, Task
+
+    mod = _migration()
+    user_id = (await client.get("/api/auth/me")).json()["id"]
+    task = Task(user_id=user_id, name="Twice", notes="", status="todo", tag_ids=[])
+    session.add(task)
+    await session.flush()
+    for i, note in enumerate(("first plan", "second plan")):
+        session.add(Event(user_id=user_id, task_id=task.id, kind="task", source="manual",
+                          title="Twice", notes=note, completed_at=None, tag_ids=[],
+                          start_at=datetime(2026, 8, 3 + i, 9), end_at=datetime(2026, 8, 3 + i, 10)))
+    await session.commit()
+    conflicts = (await session.execute(text(mod.NOTES_CONFLICT_SQL))).scalars().all()
+    assert conflicts == [task.id]
+
+
+async def test_migration_finds_no_conflict_in_ordinary_drift(client, session):
+    mod = _migration()
+    await _drifted_rows(client, session)
+    assert (await session.execute(text(mod.NOTES_CONFLICT_SQL))).scalars().all() == []

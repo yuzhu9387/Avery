@@ -207,7 +207,12 @@ async def update_event(
         # card row. Times and tags stay on the event (tags record what the logged
         # time counted as).
         if "title" in fields:
-            event.task.name = fields.pop("title")
+            title = fields.pop("title")
+            # The title IS the task's name, so it must meet the task's own rule
+            # (TaskUpdate.name: 1-200 chars) rather than bypass it through the card.
+            if not 1 <= len(title) <= 200:
+                raise ValueError("a task card's title must be 1-200 characters")
+            event.task.name = title
         if "notes" in fields:
             event.task.notes = fields.pop("notes")
 

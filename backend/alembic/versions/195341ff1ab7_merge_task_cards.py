@@ -24,6 +24,8 @@ Revision ID: 195341ff1ab7
 Revises: b3f8c1d47e02
 """
 
+import sqlalchemy as sa
+
 from alembic import op
 
 revision = "195341ff1ab7"
@@ -42,6 +44,18 @@ _CARD_DONE_AT = (
 _HAS_DONE_CARD = (
     "EXISTS (SELECT 1 FROM events e WHERE e.task_id = tasks.id AND e.kind = 'task' "
     "AND e.completed_at IS NOT NULL)"
+)
+
+# Tasks whose cards carry two or more DIFFERENT non-empty notes, each also differing
+# from the task's own. The notes step folds in only one card's notes and the last
+# step clears every card, so such a task would silently lose text. Production has
+# none (measured: no task with two cards), but the upgrade refuses rather than drops
+# notes if one has appeared — resolve those by hand, then rerun.
+NOTES_CONFLICT_SQL = (
+    "SELECT tasks.id FROM tasks WHERE ("
+    "SELECT COUNT(DISTINCT e.notes) FROM events e WHERE e.task_id = tasks.id "
+    "AND e.kind = 'task' AND e.notes <> '' AND e.notes <> tasks.notes) > 1 "
+    "ORDER BY tasks.id"
 )
 
 UPGRADE_STATEMENTS: list[str] = [
@@ -70,6 +84,12 @@ DOWNGRADE_STATEMENTS: list[str] = [
 
 
 def upgrade() -> None:
+    conflicts = [row[0] for row in op.get_bind().execute(sa.text(NOTES_CONFLICT_SQL))]
+    if conflicts:
+        raise RuntimeError(
+            f"tasks {conflicts} have several cards with different notes; merging would "
+            "keep only one card's notes. Combine them onto the task by hand, then rerun."
+        )
     for sql in UPGRADE_STATEMENTS:
         op.execute(sql)
 
