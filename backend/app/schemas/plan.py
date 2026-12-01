@@ -259,3 +259,21 @@ class ScheduleIn(BaseModel):
 class ShiftIn(BaseModel):
     days: int = Field(ge=1, le=365)
     from_day: date | None = None
+
+
+class CriterionGrade(BaseModel):
+    id: str
+    result: Literal["met", "missed"]
+    actual: str = ""
+
+
+class FinishIn(BaseModel):
+    outcome: PlanOutcome
+    criteria: list[CriterionGrade] = Field(default_factory=list)
+    retro: str = ""
+    closed_on: date | None = None
+
+
+class DeleteOut(BaseModel):
+    cards_removed: int
+    tasks_archived: int

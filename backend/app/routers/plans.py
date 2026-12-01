@@ -11,6 +11,8 @@ from app.schemas.plan import (
     CheckinIn,
     CheckinOut,
     CheckinUpdate,
+    DeleteOut,
+    FinishIn,
     ItemIn,
     ItemOut,
     ItemUpdate,
@@ -130,6 +132,48 @@ async def shift_plan(
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     return await service.plan_payload(session, plan, detail=True)
+
+
+@router.post("/{plan_id}/finish", response_model=PlanDetail)
+async def finish_plan(
+    plan_id: int,
+    data: FinishIn,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    plan = await _plan_or_404(session, plan_id, user)
+    try:
+        await plan_calendar.finish(session, plan, data)
+    except service.PlanClosed:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this plan is already finished")
+    except service.InvalidPlan as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    return await service.plan_payload(session, plan, detail=True)
+
+
+@router.post("/{plan_id}/reopen", response_model=PlanDetail)
+async def reopen_plan(
+    plan_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    plan = await _plan_or_404(session, plan_id, user)
+    try:
+        await plan_calendar.reopen(session, plan)
+    except service.InvalidPlan as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    return await service.plan_payload(session, plan, detail=True)
+
+
+@router.delete("/{plan_id}", response_model=DeleteOut)
+async def delete_plan(
+    plan_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    plan = await _plan_or_404(session, plan_id, user)
+    removed, archived = await plan_calendar.delete_plan(session, plan)
+    return {"cards_removed": removed, "tasks_archived": archived}
 
 
 # ---------------------------------------------------------------------- items

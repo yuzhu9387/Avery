@@ -15,10 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, Plan, PlanItem, Task
 from app.models.event import EventKind, EventSource
-from app.models.plan import ItemKind, PlanStatus
+from app.models.plan import ItemKind, PlanOutcome, PlanStatus
 from app.models.task import TaskStatus
 from app.schemas.event import EventCreate, EventUpdate
-from app.schemas.plan import ItemUpdate, ScheduleIn
+from app.schemas.plan import FinishIn, ItemUpdate, ScheduleIn
 from app.schemas.task import TaskCreate, TaskUpdate
 from app.services import events as event_service
 from app.services import plan_progress
@@ -28,6 +28,7 @@ from app.services.plans import (
     InvalidPlan,
     PlanClosed,
     check_item_update,
+    compute_progress,
     is_live,
     load_facts,
 )
@@ -410,3 +411,71 @@ async def shift(session: AsyncSession, plan: Plan, days: int, from_day: date) ->
     await session.commit()
     await session.refresh(plan)
     return len(moving)
+
+
+# ------------------------------------------------------ finish, reopen, delete
+
+
+async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
+    """Close the plan: grade its criteria, freeze its numbers, and release every
+    session that did not happen so no overdue to-dos are left behind."""
+    if plan.status == PlanStatus.DONE:
+        raise PlanClosed()
+    known = {c["id"] for c in plan.criteria}
+    graded = {grade.id: grade for grade in data.criteria}
+    unknown = sorted(graded.keys() - known)
+    if unknown:
+        raise InvalidPlan(f"no criteria with ids {unknown} in this plan")
+    ungraded = known - graded.keys()
+    if ungraded and data.outcome != PlanOutcome.DROPPED:
+        raise InvalidPlan("grade every criterion, or finish the plan as dropped")
+
+    closed_on = data.closed_on or date.today()
+    facts = await load_facts(session, plan)
+    # Frozen as of the closing day, with the health it had while it ran.
+    plan.closed_on = closed_on
+    frozen = plan_progress.snapshot(compute_progress(plan, facts, closed_on))
+
+    plan.criteria = [
+        {**c, "result": graded[c["id"]].result, "actual": graded[c["id"]].actual}
+        if c["id"] in graded
+        else c
+        for c in plan.criteria
+    ]
+    plan.outcome = data.outcome
+    plan.retro = data.retro
+    plan.final = frozen
+    plan.status = PlanStatus.DONE
+    plan.updated_at = datetime.now()
+    await session.commit()
+
+    for item in plan.items:
+        if item.kind == ItemKind.SESSION and not facts[item.id].task_done:
+            await let_go(session, item, plan.user_id)
+    await session.refresh(plan)
+
+
+async def reopen(session: AsyncSession, plan: Plan) -> None:
+    if plan.status != PlanStatus.DONE:
+        raise InvalidPlan("only a finished plan can be reopened")
+    has_tasks = any(item.task_id is not None for item in plan.items)
+    plan.status = PlanStatus.ACTIVE if has_tasks else PlanStatus.DRAFT
+    plan.outcome = None
+    plan.closed_on = None
+    plan.final = None
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+
+
+async def delete_plan(session: AsyncSession, plan: Plan) -> tuple[int, int]:
+    """Remove the plan. Open cards go, unfinished tasks are archived, and every
+    session that happened stays exactly where it is."""
+    removed = archived = 0
+    for item in list(plan.items):
+        cards, tasks = await let_go(session, item, plan.user_id)
+        removed += cards
+        archived += tasks
+    await session.delete(plan)
+    await session.commit()
+    return removed, archived
