@@ -1,10 +1,3 @@
-"""avery_today -- the one cross-entity aggregation.
-
-Moved verbatim out of server.py when the tools were split per entity; it is
-deliberately not an `action` on avery_events, because "what does my day look
-like" spans both the calendar and the to-do list.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -13,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from mcp_server.shared import _OPEN_TASK_STATUSES, _get_client, mcp
+from mcp_server.shared import _get_client, _OPEN_TASK_STATUSES, mcp
 
 
 @mcp.tool()

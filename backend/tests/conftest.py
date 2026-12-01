@@ -1,10 +1,12 @@
 from collections.abc import AsyncIterator, Callable
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import app.models  # noqa: F401  — registers every model on Base.metadata
+import mcp_server.shared as mcp_shared_mod
 from app.config import settings as app_settings
 from app.database import Base, enable_sqlite_foreign_keys, get_session
 from app.main import app as fastapi_app
@@ -100,6 +102,21 @@ async def _no_ambient_oauth_credentials():
     yield
     for name, value in saved.items():
         setattr(app_settings, name, value)
+
+
+@pytest.fixture(autouse=True)
+def reset_mcp_client():
+    """Reset mcp_server.shared._client around every test.
+
+    Only the `test_mcp_*` modules ever assign to this module-level global, but
+    it's autouse here (rather than per-file) so no `test_mcp_tools_*.py`
+    module needs to redeclare it -- see tests/mcp_helpers.py for the matching
+    mock-transport recorder these tests install into it. A no-op for every
+    other test in the suite: nothing else reads or writes this attribute.
+    """
+    mcp_shared_mod._client = None
+    yield
+    mcp_shared_mod._client = None
 
 
 @pytest_asyncio.fixture(autouse=True)

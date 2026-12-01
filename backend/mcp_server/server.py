@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from mcp_server import tools  # noqa: F401  -- import registers every tool
 from mcp_server.shared import (  # noqa: F401
-    _check_action,
     _get_client,
     _omit_none,
+    _check_action,
     _require_naive_local,
     ensure_client_ready,
     mcp,

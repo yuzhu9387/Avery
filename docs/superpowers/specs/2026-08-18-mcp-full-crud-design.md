@@ -96,8 +96,20 @@ These are the traps that motivated per-entity tools over a generic
    as both `title` and `task_name` (the title-only 500 was fixed on
    2026-08-17, but sending both is compatible with deployed versions predating
    the fix).
-3. **Versioned rules** — `avery_rules` `update` explains that editing
-   supersedes: old version closes, new one opens, old reports keep meaning.
+3. **Rule versioning is on `create`, not `update`** — corrected 2026-08-18
+   during implementation; this section previously had it backwards. Verified in
+   `app/services/rules.py`: `create_rule_version` "closes the currently open
+   rule and inserts a new one, never mutates in place", while `update_rule`
+   "edits a version in place — name, note, and the ratio definition itself".
+   `RuleUpdate`'s own docstring records why the old immutability was relaxed:
+   the thing it protected was a stored Report, and a Report does not read its
+   rule back — it snapshots its `metrics` at generation time, so editing a rule
+   cannot rewrite a past report's numbers. What editing costs is provenance
+   (`report.rule_id` points at a definition that has since moved), accepted
+   deliberately so several named rules can be tuned in place. `avery_rules`'
+   description must therefore say `update` edits in place and `create` opens a
+   new version — the reverse would have the model telling users their old
+   numbers were preserved by a mechanism that is not what actually protects them.
 4. **Routine materialise** — skips days that already have events; the
    description says so, so the model does not retry a "partial" materialise.
 5. **Deletes are real** — description instructs the model to confirm with the

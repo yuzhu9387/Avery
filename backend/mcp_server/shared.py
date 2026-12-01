@@ -7,7 +7,8 @@ registration -- importing both from here breaks the cycle.
 
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 
 from mcp.server.fastmcp import FastMCP
 
@@ -27,11 +28,8 @@ mcp = FastMCP(
     ),
 )
 
-# Constants for values this server writes into Avery, kept as plain strings
-# (matching app/models/event.py's EventKind/EventSource) rather than importing
-# Avery's app package -- this server only ever talks to Avery over HTTP, even
-# though the two happen to share a repo and a venv today.
 _KIND_EVENT = "event"
+_KIND_TASK = "task"
 _SOURCE_AGENT = "agent"
 _STATUS_DONE = "done"
 _OPEN_TASK_STATUSES = {"todo", "doing"}
@@ -57,9 +55,6 @@ def _get_client() -> AveryClient:
     try:
         return ensure_client_ready()
     except AveryConfigError:
-        # Re-raised as-is: tests and __main__ both want the same message, and
-        # FastMCP's call_tool handler will stringify it for the model exactly
-        # like any other tool error.
         raise
 
 
@@ -89,6 +84,62 @@ def _require_naive_local(value: str, field_name: str) -> str:
         )
     return value
 
+
+_MONTH_KEY_RE = re.compile(r"[0-9]{4}-[0-9]{2}")
+_DIGITS_RE = re.compile(r"[0-9]+")
+
+
+def _require_bare_day(value: str, field_name: str) -> str:
+    """Reject anything that is not a real "YYYY-MM-DD" day.
+
+    This value gets interpolated straight into a request path (e.g.
+    "/api/weeks/{any_day}"), and httpx normalises "../" segments at URL-parse
+    time -- so an unchecked string here does not stay under /api/weeks at
+    all. It can walk the path to a different router entirely and take the
+    Bearer token with it. Parsing with date.fromisoformat before the request
+    is built turns that into a clear error instead of a leaked credential.
+    """
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid day. Use \"YYYY-MM-DD\", "
+            f"e.g. \"2026-08-13\"."
+        ) from None
+    return value
+
+
+def _require_month_key(value: str, field_name: str) -> str:
+    """Reject anything that is not exactly "YYYY-MM".
+
+    Same reason as _require_bare_day: this string is interpolated into a
+    request path ("/api/months/{month}"), so anything other than a plain
+    four-digit-year, two-digit-month key could redirect the request off
+    /api/months and onto a router that was never meant to be reachable from
+    here.
+    """
+    if not _MONTH_KEY_RE.fullmatch(value):
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid month. Use \"YYYY-MM\", "
+            f"e.g. \"2026-08\"."
+        )
+    return value
+
+
+def _require_routine_ref(value: str, field_name: str) -> str:
+    """Reject anything that is not the literal "active" or a bare integer id.
+
+    This string is interpolated into a request path
+    ("/api/routines/{routine_ref}/preview/..."), so anything else -- in
+    particular a "../" segment -- could walk the request off /api/routines
+    and onto a router this tool was never meant to reach.
+    """
+    if value != "active" and not _DIGITS_RE.fullmatch(value):
+        raise ValueError(
+            f"{field_name}={value!r} is not valid. Use a routine id (digits "
+            f"only) or the literal \"active\"."
+        )
+    return value
 
 
 def _omit_none(data: dict) -> dict:

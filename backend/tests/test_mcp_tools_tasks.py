@@ -3,34 +3,8 @@
 import httpx
 import pytest
 
-import mcp_server.shared as shared_mod
-from mcp_server.client import AveryClient
-
-
-@pytest.fixture(autouse=True)
-def _reset_client():
-    shared_mod._client = None
-    yield
-    shared_mod._client = None
-
-
-def _install(handler) -> list:
-    calls: list[tuple[str, str, object]] = []
-
-    def _recording(request: httpx.Request):
-        body = None
-        if request.content:
-            import json as _json
-            body = _json.loads(request.content)
-        calls.append((request.method, request.url.path, body))
-        return handler(request)
-
-    shared_mod._client = AveryClient(
-        base_url="http://test", token="t", transport=httpx.MockTransport(_recording)
-    )
-    return calls
-
 from mcp_server.tools.tasks import avery_tasks
+from tests.mcp_helpers import _install
 
 
 def _task(**over) -> dict:
@@ -47,19 +21,34 @@ async def test_list_defaults_to_excluding_archived():
     calls = _install(lambda r: httpx.Response(200, json=[_task()]))
     await avery_tasks(action="list")
     assert calls[0][:2] == ("GET", "/api/tasks")
+    assert calls[0][2] == {}
+
+
+async def test_list_passes_include_archived_as_params():
+    calls = _install(lambda r: httpx.Response(200, json=[_task()]))
+    await avery_tasks(action="list", include_archived=True)
+    assert calls[0][:2] == ("GET", "/api/tasks")
+    assert calls[0][2] == {"include_archived": "true"}
+
+
+async def test_get_hits_the_task_route():
+    calls = _install(lambda r: httpx.Response(200, json=_task()))
+    await avery_tasks(action="get", task_id=1)
+    assert calls[0][:2] == ("GET", "/api/tasks/1")
 
 
 async def test_create_sends_the_name():
     calls = _install(lambda r: httpx.Response(201, json=_task()))
     await avery_tasks(action="create", name="Renew passport", due_date="2026-08-20")
     assert calls[0][:2] == ("POST", "/api/tasks")
-    assert calls[0][2] == {"name": "Renew passport", "due_date": "2026-08-20"}
+    assert calls[0][3] == {"name": "Renew passport", "due_date": "2026-08-20"}
 
 
 async def test_update_omits_unset_fields():
     calls = _install(lambda r: httpx.Response(200, json=_task(status="done")))
     await avery_tasks(action="update", task_id=1, status="done")
-    assert calls[0][2] == {"status": "done"}
+    assert calls[0][:2] == ("PATCH", "/api/tasks/1")
+    assert calls[0][3] == {"status": "done"}
 
 
 async def test_archive_uses_delete_and_reports_archived_not_deleted():
@@ -85,3 +74,16 @@ async def test_stats_hits_the_stats_route():
     calls = _install(lambda r: httpx.Response(200, json={"week_minutes": 0}))
     await avery_tasks(action="stats", task_id=1)
     assert calls[0][:2] == ("GET", "/api/tasks/1/stats")
+
+
+async def test_unknown_action_lists_the_valid_ones_without_calling_avery():
+    calls = _install(lambda r: httpx.Response(200, json=[]))
+    with pytest.raises(ValueError, match="unknown action 'destroy'"):
+        await avery_tasks(action="destroy")
+    assert calls == []
+
+
+async def test_get_requires_task_id():
+    _install(lambda r: httpx.Response(200, json=_task()))
+    with pytest.raises(ValueError, match="task_id"):
+        await avery_tasks(action="get")

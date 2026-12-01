@@ -3,64 +3,196 @@
 import httpx
 import pytest
 
-import mcp_server.shared as shared_mod
-from mcp_server.client import AveryClient
-
-
-@pytest.fixture(autouse=True)
-def _reset_client():
-    shared_mod._client = None
-    yield
-    shared_mod._client = None
-
-
-def _install(handler) -> list:
-    calls: list[tuple[str, str, object]] = []
-
-    def _recording(request: httpx.Request):
-        body = None
-        if request.content:
-            import json as _json
-            body = _json.loads(request.content)
-        calls.append((request.method, request.url.path, body))
-        return handler(request)
-
-    shared_mod._client = AveryClient(
-        base_url="http://test", token="t", transport=httpx.MockTransport(_recording)
-    )
-    return calls
-
-
 from mcp_server.tools.reminders import avery_reminders
 from mcp_server.tools.reports import avery_reports
+from tests.mcp_helpers import _install
+
+
+def _reminder(**over) -> dict:
+    base = {
+        "id": 1, "task_id": 4, "remind_at": "2026-08-19T09:00:00",
+        "channel": "inapp", "sent_at": None, "dismissed_at": None,
+    }
+    base.update(over)
+    return base
+
+
+def _report(**over) -> dict:
+    base = {
+        "id": 3, "period_start": "2026-08-01", "period_end": "2026-08-31",
+        "rule_id": 1,
+        "rule": {
+            "id": 1, "name": "6:3:1",
+            "groups": [{"key": "work", "label": "Work", "ratio": 6, "tag_ids": [2]}],
+            "tolerance": 0.2, "exclude_tag_ids": [], "effective_from": "2026-01-01",
+            "effective_to": None, "note": "", "created_at": "2026-01-01T00:00:00",
+        },
+        "metrics": {"total_minutes": 100},
+        "narrative": "Narrative generation arrives with the agent layer.",
+        "created_at": "2026-08-31T00:00:00",
+    }
+    base.update(over)
+    return base
+
+
+# -- avery_reminders ---------------------------------------------------------
+
+
+async def test_reminders_list_hits_the_reminders_route_with_no_params():
+    calls = _install(lambda r: httpx.Response(200, json=[_reminder()]))
+    await avery_reminders(action="list")
+    assert calls[0][:2] == ("GET", "/api/reminders")
+    assert calls[0][2] == {}
+
+
+async def test_reminders_list_passes_task_id_and_pending_only_as_params():
+    calls = _install(lambda r: httpx.Response(200, json=[_reminder()]))
+    await avery_reminders(action="list", task_id=4, pending_only=True)
+    assert calls[0][:2] == ("GET", "/api/reminders")
+    assert calls[0][2] == {"task_id": "4", "pending_only": "true"}
+
+
+async def test_reminders_get_requires_reminder_id():
+    _install(lambda r: httpx.Response(200, json=_reminder()))
+    with pytest.raises(ValueError, match="reminder_id"):
+        await avery_reminders(action="get")
 
 
 async def test_reminder_create_requires_a_task_and_naive_time():
-    calls = _install(lambda r: httpx.Response(201, json={"id": 1}))
+    calls = _install(lambda r: httpx.Response(201, json=_reminder()))
     await avery_reminders(action="create", task_id=4, remind_at="2026-08-19T09:00:00")
     assert calls[0][:2] == ("POST", "/api/reminders")
-    assert calls[0][2] == {"task_id": 4, "remind_at": "2026-08-19T09:00:00"}
-
-
-async def test_reminder_create_rejects_a_timezone_suffix():
-    _install(lambda r: httpx.Response(201, json={"id": 1}))
-    with pytest.raises(ValueError, match="timezone offset"):
-        await avery_reminders(action="create", task_id=4, remind_at="2026-08-19T09:00:00+08:00")
+    assert calls[0][3] == {"task_id": 4, "remind_at": "2026-08-19T09:00:00"}
 
 
 async def test_reminders_attach_to_tasks_not_events():
-    """Avery has no reminder-on-event: ReminderCreate.task_id is required."""
-    calls = _install(lambda r: httpx.Response(201, json={"id": 1}))
+    """Avery has no reminder-on-event: ReminderCreate.task_id is required, and
+    there is no event_id parameter at all."""
+    calls = _install(lambda r: httpx.Response(201, json=_reminder()))
     with pytest.raises(ValueError, match="task_id"):
         await avery_reminders(action="create", remind_at="2026-08-19T09:00:00")
     assert calls == []
 
 
-async def test_report_run_takes_a_month_string():
-    calls = _install(lambda r: httpx.Response(201, json={"id": 1}))
+async def test_reminder_create_requires_remind_at_before_any_http_call():
+    calls = _install(lambda r: httpx.Response(201, json=_reminder()))
+    with pytest.raises(ValueError, match="remind_at"):
+        await avery_reminders(action="create", task_id=4)
+    assert calls == []
+
+
+async def test_reminder_create_rejects_a_timezone_suffix_on_remind_at():
+    calls = _install(lambda r: httpx.Response(201, json=_reminder()))
+    with pytest.raises(ValueError, match="timezone offset"):
+        await avery_reminders(
+            action="create", task_id=4, remind_at="2026-08-19T09:00:00+08:00"
+        )
+    assert calls == []
+
+
+async def test_reminder_update_rejects_a_timezone_suffix_on_dismissed_at():
+    """dismissed_at is just as much a naive-local datetime as remind_at -- a
+    tz-suffixed value here would silently shift when it's considered
+    dismissed, so this must be checked too, not just remind_at."""
+    calls = _install(lambda r: httpx.Response(200, json=_reminder()))
+    with pytest.raises(ValueError, match="timezone offset"):
+        await avery_reminders(
+            action="update", reminder_id=1, dismissed_at="2026-08-19T09:00:00Z"
+        )
+    assert calls == []
+
+
+async def test_reminder_update_omits_unset_fields():
+    calls = _install(lambda r: httpx.Response(200, json=_reminder(channel="lark")))
+    await avery_reminders(action="update", reminder_id=1, channel="lark")
+    assert calls[0][:2] == ("PATCH", "/api/reminders/1")
+    assert calls[0][3] == {"channel": "lark"}
+
+
+async def test_reminder_update_not_mentioning_dismissal_sends_no_dismissed_at_key():
+    """Omitting dismissed_at (and clear_dismissed) must leave an existing
+    dismissal alone -- the body must not carry the key at all, not even as
+    null, or Avery's exclude_unset semantics would treat it as "leave
+    untouched" only by accident of value rather than by the key's absence."""
+    calls = _install(lambda r: httpx.Response(200, json=_reminder(channel="lark")))
+    await avery_reminders(action="update", reminder_id=1, channel="lark")
+    assert calls[0][:2] == ("PATCH", "/api/reminders/1")
+    assert "dismissed_at" not in calls[0][3]
+
+
+async def test_reminder_update_clear_dismissed_sends_an_explicit_null():
+    """clear_dismissed=True is the only way to un-dismiss a reminder: the
+    backend's ReminderUpdate schema deliberately allows an explicit
+    dismissed_at=null (unlike every other field on it) so a client can clear
+    a dismissal, and this is the one case where the tool must send that key
+    present-and-null instead of omitting it."""
+    calls = _install(lambda r: httpx.Response(200, json=_reminder(dismissed_at=None)))
+    await avery_reminders(action="update", reminder_id=1, clear_dismissed=True)
+    assert calls[0][:2] == ("PATCH", "/api/reminders/1")
+    body = calls[0][3]
+    assert "dismissed_at" in body
+    assert body["dismissed_at"] is None
+
+
+async def test_reminder_update_rejects_dismissed_at_and_clear_dismissed_together():
+    calls = _install(lambda r: httpx.Response(200, json=_reminder()))
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        await avery_reminders(
+            action="update", reminder_id=1,
+            dismissed_at="2026-08-19T09:00:00", clear_dismissed=True,
+        )
+    assert calls == []
+
+
+async def test_reminder_delete_returns_a_confirmation():
+    calls = _install(lambda r: httpx.Response(204))
+    result = await avery_reminders(action="delete", reminder_id=1)
+    assert calls[0][:2] == ("DELETE", "/api/reminders/1")
+    assert result == {"deleted": 1}
+
+
+async def test_reminders_unknown_action_lists_the_valid_ones_without_calling_avery():
+    calls = _install(lambda r: httpx.Response(200, json=[]))
+    with pytest.raises(ValueError, match="unknown action 'snooze' for avery_reminders"):
+        await avery_reminders(action="snooze")
+    assert calls == []
+
+
+# -- avery_reports ------------------------------------------------------------
+
+
+async def test_reports_list_hits_the_reports_route_with_no_params():
+    calls = _install(lambda r: httpx.Response(200, json=[_report()]))
+    await avery_reports(action="list")
+    assert calls[0][:2] == ("GET", "/api/reports")
+    assert calls[0][2] == {}
+
+
+async def test_reports_list_passes_month_as_a_query_param():
+    calls = _install(lambda r: httpx.Response(200, json=[_report()]))
+    await avery_reports(action="list", month="2026-08")
+    assert calls[0][:2] == ("GET", "/api/reports")
+    assert calls[0][2] == {"month": "2026-08"}
+
+
+async def test_reports_get_requires_report_id():
+    _install(lambda r: httpx.Response(200, json=_report()))
+    with pytest.raises(ValueError, match="report_id"):
+        await avery_reports(action="get")
+
+
+async def test_report_run_takes_a_month_string_and_hits_the_exact_run_path():
+    calls = _install(lambda r: httpx.Response(201, json=_report()))
     await avery_reports(action="run", month="2026-08")
     assert calls[0][:2] == ("POST", "/api/reports/run")
-    assert calls[0][2] == {"month": "2026-08"}
+    assert calls[0][3] == {"month": "2026-08"}
+
+
+async def test_report_run_requires_month_before_any_http_call():
+    calls = _install(lambda r: httpx.Response(201, json=_report()))
+    with pytest.raises(ValueError, match="month"):
+        await avery_reports(action="run")
+    assert calls == []
 
 
 async def test_report_delete_returns_a_confirmation():
@@ -68,3 +200,10 @@ async def test_report_delete_returns_a_confirmation():
     result = await avery_reports(action="delete", report_id=3)
     assert calls[0][:2] == ("DELETE", "/api/reports/3")
     assert result == {"deleted": 3}
+
+
+async def test_reports_unknown_action_lists_the_valid_ones_without_calling_avery():
+    calls = _install(lambda r: httpx.Response(200, json=[]))
+    with pytest.raises(ValueError, match="unknown action 'edit' for avery_reports"):
+        await avery_reports(action="edit")
+    assert calls == []

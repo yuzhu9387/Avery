@@ -22,12 +22,13 @@ async def avery_tasks(
     action: Annotated[str, Field(description=f"One of: {', '.join(_ACTIONS)}.")],
     task_id: Annotated[int | None, Field(description="Which to-do. Required for get, update, archive, stats.")] = None,
     name: Annotated[str | None, Field(description='What the to-do is, e.g. "Renew passport".')] = None,
-    due_date: Annotated[str | None, Field(description='When it is due, "YYYY-MM-DD".')] = None,
+    due_date: Annotated[str | None, Field(description='When it is due, a bare day "YYYY-MM-DD" (no time).')] = None,
     status: Annotated[str | None, Field(description='"todo", "doing", "done" or "archived".')] = None,
     priority: Annotated[str | None, Field(description='"low", "normal" or "high".')] = None,
     tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags.")] = None,
     notes: Annotated[str | None, Field(description="Free text.")] = None,
     est_minutes: Annotated[int | None, Field(description="Rough size in minutes.")] = None,
+    is_floating: Annotated[bool | None, Field(description="Whether this to-do floats free of any particular day.")] = None,
     include_archived: Annotated[bool | None, Field(description='action="list": include archived to-dos. Defaults to false.')] = None,
 ) -> object:
     """Create, read, change and archive to-dos.
@@ -35,7 +36,10 @@ async def avery_tasks(
     A Task is a to-do; an Event is a slot on the calendar. They are separate
     lists. Recording a to-do here does NOT put time on the calendar, and
     marking one done here does NOT mark any calendar slot as having happened.
-    To give a to-do a slot, use avery_events with kind="task".
+    To give an EXISTING to-do a slot, use avery_events with task_id set to
+    this to-do's id. Do NOT use avery_events with kind="task" for that --
+    kind="task" mints a brand-new to-do of its own, so calling it on a to-do
+    created here produces a duplicate.
 
     There is no hard delete: action="archive" is the strongest removal Avery
     offers, and it keeps the row so historical hour totals stay honest. Set
@@ -52,6 +56,7 @@ async def avery_tasks(
         tag_ids: Category ids.
         notes: Free text.
         est_minutes: Rough size in minutes.
+        is_floating: Whether the to-do floats free of any particular day.
         include_archived: Whether list includes archived to-dos.
     """
     _check_action(action, _ACTIONS, "avery_tasks")
@@ -74,7 +79,7 @@ async def avery_tasks(
         body = _omit_none({
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
-            "est_minutes": est_minutes,
+            "est_minutes": est_minutes, "is_floating": is_floating,
         })
         return await client.post("/api/tasks", json=body)
 
@@ -83,7 +88,7 @@ async def avery_tasks(
         body = _omit_none({
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
-            "est_minutes": est_minutes,
+            "est_minutes": est_minutes, "is_floating": is_floating,
         })
         return await client.patch(f"/api/tasks/{task_id}", json=body)
 

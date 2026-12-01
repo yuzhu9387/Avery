@@ -3,33 +3,8 @@
 import httpx
 import pytest
 
-import mcp_server.shared as shared_mod
-from mcp_server.client import AveryClient
 from mcp_server.tools.events import avery_events
-
-
-@pytest.fixture(autouse=True)
-def _reset_client():
-    shared_mod._client = None
-    yield
-    shared_mod._client = None
-
-
-def _install(handler) -> list:
-    calls: list[tuple[str, str, object]] = []
-
-    def _recording(request: httpx.Request):
-        body = None
-        if request.content:
-            import json as _json
-            body = _json.loads(request.content)
-        calls.append((request.method, request.url.path, body))
-        return handler(request)
-
-    shared_mod._client = AveryClient(
-        base_url="http://test", token="t", transport=httpx.MockTransport(_recording)
-    )
-    return calls
+from tests.mcp_helpers import _install
 
 
 def _event(**over) -> dict:
@@ -50,6 +25,7 @@ async def test_list_passes_the_window_as_params():
     )
     assert calls[0][0] == "GET"
     assert calls[0][1] == "/api/events"
+    assert calls[0][2] == {"start": "2026-08-12T00:00:00", "end": "2026-08-13T00:00:00"}
     assert result == [_event()]
 
 
@@ -59,7 +35,7 @@ async def test_create_sends_agent_source_and_naive_times():
         action="create", title="Dentist",
         start_at="2026-08-12T09:00:00", end_at="2026-08-12T10:00:00",
     )
-    method, path, body = calls[0]
+    method, path, params, body = calls[0]
     assert (method, path) == ("POST", "/api/events")
     assert body["title"] == "Dentist"
     assert body["source"] == "agent"
@@ -75,9 +51,25 @@ async def test_create_task_card_sends_name_as_both_title_and_task_name():
         action="create", title="Renew passport", kind="task",
         start_at="2026-08-12T09:00:00", end_at="2026-08-12T10:00:00",
     )
-    body = calls[0][2]
+    body = calls[0][3]
     assert body["title"] == "Renew passport"
     assert body["task_name"] == "Renew passport"
+
+
+async def test_create_with_task_id_does_not_require_title():
+    """Scheduling an EXISTING to-do into a slot: Avery's own EventCreate only
+    requires a name when task_id is None (app/schemas/event.py's model
+    validator falls back to the task's own name), so the tool must not be
+    stricter than the API it wraps -- and the docstring already tells the
+    model it can pass task_id alone."""
+    calls = _install(lambda r: httpx.Response(201, json=_event(task_id=9)))
+    await avery_events(
+        action="create", task_id=9,
+        start_at="2026-08-12T09:00:00", end_at="2026-08-12T10:00:00",
+    )
+    body = calls[0][3]
+    assert body["task_id"] == 9
+    assert "title" not in body
 
 
 async def test_create_rejects_a_timezone_suffix():
@@ -92,7 +84,7 @@ async def test_create_rejects_a_timezone_suffix():
 async def test_update_omits_unset_fields():
     calls = _install(lambda r: httpx.Response(200, json=_event(title="New")))
     await avery_events(action="update", event_id=1, title="New")
-    assert calls[0][2] == {"title": "New"}
+    assert calls[0][3] == {"title": "New"}
 
 
 async def test_delete_returns_a_confirmation():
@@ -106,7 +98,7 @@ async def test_move_posts_to_the_move_route():
     calls = _install(lambda r: httpx.Response(200, json=_event()))
     await avery_events(action="move", event_id=1, start_at="2026-08-13T09:00:00")
     assert calls[0][:2] == ("POST", "/api/events/1/move")
-    assert calls[0][2] == {"start_at": "2026-08-13T09:00:00"}
+    assert calls[0][3] == {"start_at": "2026-08-13T09:00:00"}
 
 
 async def test_complete_and_uncomplete_hit_their_routes():
@@ -121,7 +113,7 @@ async def test_roll_over_posts_ids_and_target_date():
     calls = _install(lambda r: httpx.Response(200, json=[_event()]))
     await avery_events(action="roll_over", event_ids=[1, 2], to_date="2026-08-13")
     assert calls[0][:2] == ("POST", "/api/events/roll-over")
-    assert calls[0][2] == {"event_ids": [1, 2], "to_date": "2026-08-13"}
+    assert calls[0][3] == {"event_ids": [1, 2], "to_date": "2026-08-13"}
 
 
 async def test_unknown_action_lists_the_valid_ones_without_calling_avery():

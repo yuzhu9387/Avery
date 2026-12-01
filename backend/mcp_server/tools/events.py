@@ -8,6 +8,7 @@ from pydantic import Field
 
 from mcp_server.shared import (
     _KIND_EVENT,
+    _KIND_TASK,
     _SOURCE_AGENT,
     _check_action,
     _get_client,
@@ -98,7 +99,11 @@ async def avery_events(
     if action == "create":
         _require(start_at, "start_at", action)
         _require(end_at, "end_at", action)
-        _require(title, "title", action)
+        # Avery's own EventCreate only requires a name when task_id is None --
+        # given a task_id, the event's title falls back to that task's name --
+        # so this tool must not be stricter than the API it wraps.
+        if task_id is None:
+            _require(title, "title", action)
         body = _omit_none({
             "title": title,
             "start_at": start_at,
@@ -112,7 +117,7 @@ async def avery_events(
         # A task card's backing Task takes its name from task_name on Avery
         # versions predating 2026-08-17; sending both is correct on every
         # version and never creates a second Task.
-        if body["kind"] == "task" and task_id is None:
+        if body["kind"] == _KIND_TASK and task_id is None:
             body["task_name"] = title
         return await client.post("/api/events", json=body)
 

@@ -1,11 +1,8 @@
 """mcp_server/ against a mocked Avery HTTP layer -- no live server, no network.
 
-Covers the shared plumbing: client construction, avery_today, error
-translation and client.delete. Per-entity tool behaviour lives in
-tests/test_mcp_tools_<entity>.py.
-
 Every test builds an AveryClient over httpx.MockTransport and swaps it into
-mcp_server.shared._client, then calls the tool functions directly (the
+mcp_server.shared._client (that's the module the global actually lives in;
+server.py only re-exports it), then calls the tool functions directly (the
 @mcp.tool() decorator returns the original function unchanged, so these are
 just plain async calls, not a trip through the MCP wire protocol).
 """
@@ -13,9 +10,8 @@ just plain async calls, not a trip through the MCP wire protocol).
 import httpx
 import pytest
 
-import mcp_server.server as server_mod  # noqa: F401  -- registers the tools
+import mcp_server.server as server_mod
 import mcp_server.shared as shared_mod
-import mcp_server.tools.today as today_mod
 from mcp_server.client import (
     AveryAuthError,
     AveryClient,
@@ -23,6 +19,8 @@ from mcp_server.client import (
     AveryForbidden,
     AveryUnavailable,
 )
+from mcp_server.tools.today import avery_today
+from tests.mcp_helpers import _install
 
 
 @pytest.fixture(autouse=True)
@@ -31,25 +29,6 @@ def _reset_client():
     shared_mod._client = None
     yield
     shared_mod._client = None
-
-
-def _install(handler) -> list:
-    """Point mcp_server.server at a mock transport and return the list of
-    (method, path, json) tuples it records, in call order."""
-    calls: list[tuple[str, str, object]] = []
-
-    def _recording_handler(request: httpx.Request):
-        body = None
-        if request.content:
-            import json as _json
-
-            body = _json.loads(request.content)
-        calls.append((request.method, request.url.path, body))
-        return handler(request)
-
-    transport = httpx.MockTransport(_recording_handler)
-    shared_mod._client = AveryClient(base_url="http://test", token="test-token", transport=transport)
-    return calls
 
 
 def _json_response(status_code: int, payload: object) -> httpx.Response:
@@ -70,6 +49,25 @@ def test_missing_agent_token_via_ensure_client_ready(monkeypatch):
     monkeypatch.delenv("AVERY_BASE_URL", raising=False)
     with pytest.raises(AveryConfigError):
         server_mod.ensure_client_ready()
+
+
+# ----------------------------------------------------------------- client.delete
+
+
+async def test_client_delete_sends_delete_and_returns_none_for_204():
+    """Avery's delete routes return 204 with an empty body; .json() would raise."""
+    calls = _install(lambda request: httpx.Response(204))
+    client = shared_mod._client
+    result = await client.delete("/api/events/7")
+    assert result is None
+    assert calls == [("DELETE", "/api/events/7", {}, None)]
+
+
+async def test_client_delete_returns_body_when_present():
+    """Tasks' DELETE returns 200 with the archived TaskOut."""
+    _install(lambda request: httpx.Response(200, json={"id": 3, "status": "archived"}))
+    result = await shared_mod._client.delete("/api/tasks/3")
+    assert result == {"id": 3, "status": "archived"}
 
 
 # --------------------------------------------------------------------- today
@@ -128,7 +126,7 @@ async def test_avery_today_shapes_a_summary_from_a_mixed_payload():
 
     _install(handler)
 
-    summary = await today_mod.avery_today(date="2026-08-13")
+    summary = await avery_today(date="2026-08-13")
 
     assert summary["date"] == "2026-08-13"
 
@@ -162,7 +160,7 @@ async def test_avery_today_defaults_to_today(monkeypatch):
 
     import datetime as dt
 
-    result = await today_mod.avery_today()
+    result = await avery_today()
     assert result["date"] == dt.date.today().isoformat()
     assert seen_params["start"].startswith(dt.date.today().isoformat())
 
@@ -171,9 +169,12 @@ async def test_avery_today_defaults_to_today(monkeypatch):
 
 
 async def test_401_raises_a_message_about_the_agent_token():
+    """AveryClient._request's 401 branch, driven directly -- avery_capture_task
+    was only ever an incidental vehicle for a POST, not what this test is
+    actually about, and it no longer exists (removed in this task)."""
     _install(lambda req: httpx.Response(401, json={"detail": "not authenticated"}))
     with pytest.raises(AveryAuthError, match="invalid|revoked"):
-        await today_mod.avery_today(date="2026-08-13")
+        await shared_mod._client.post("/api/tasks", json={"name": "X"})
 
 
 async def test_403_surfaces_the_workspace_message_verbatim():
@@ -181,7 +182,7 @@ async def test_403_surfaces_the_workspace_message_verbatim():
         lambda req: httpx.Response(403, json={"detail": "workspace 'work' is not yet supported"})
     )
     with pytest.raises(AveryForbidden, match="workspace 'work' is not yet supported"):
-        await today_mod.avery_today(date="2026-08-13")
+        await shared_mod._client.post("/api/tasks", json={"name": "X"})
 
 
 async def test_connection_refused_names_avery_as_the_problem():
@@ -192,7 +193,7 @@ async def test_connection_refused_names_avery_as_the_problem():
     shared_mod._client = AveryClient(base_url="http://test", token="tok", transport=transport)
 
     with pytest.raises(AveryUnavailable, match="not running|Could not reach"):
-        await today_mod.avery_today(date="2026-08-13")
+        await shared_mod._client.post("/api/tasks", json={"name": "X"})
 
 
 async def test_401_403_and_connection_refused_are_distinct_exception_types():
@@ -203,22 +204,3 @@ async def test_401_403_and_connection_refused_are_distinct_exception_types():
     assert issubclass(AveryAuthError, Exception)
     assert issubclass(AveryForbidden, Exception)
     assert issubclass(AveryUnavailable, Exception)
-
-
-# ------------------------------------------------------------ client.delete
-
-
-async def test_client_delete_sends_delete_and_returns_none_for_204():
-    """Avery's delete routes return 204 with an empty body; .json() would raise."""
-    calls = _install(lambda request: httpx.Response(204))
-    client = shared_mod._client
-    result = await client.delete("/api/events/7")
-    assert result is None
-    assert calls == [("DELETE", "/api/events/7", None)]
-
-
-async def test_client_delete_returns_body_when_present():
-    """Tasks' DELETE returns 200 with the archived TaskOut."""
-    _install(lambda request: httpx.Response(200, json={"id": 3, "status": "archived"}))
-    result = await shared_mod._client.delete("/api/tasks/3")
-    assert result == {"id": 3, "status": "archived"}
