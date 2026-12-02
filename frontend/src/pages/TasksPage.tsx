@@ -16,6 +16,7 @@ import { boardFields } from '../lib/taskBoard/fields'
 import { applyFilters, applyStatus } from '../lib/taskBoard/filter'
 import { sortTasks } from '../lib/taskBoard/sort'
 import { DateView } from './taskViews/DateView'
+import { KanbanView } from './taskViews/KanbanView'
 import { ListView } from './taskViews/ListView'
 
 type Views = TaskViewSettingsDoc['views']
@@ -108,6 +109,8 @@ export default function TasksPage() {
             <DateView {...viewProps} />
           ) : active === 'list' ? (
             <ListView {...viewProps} settings={viewSettings as Views['list']} />
+          ) : active === 'kanban' ? (
+            <KanbanView {...viewProps} settings={viewSettings as Views['kanban']} />
           ) : (
             <p className="text-sm text-ink-faint">The {active} view is coming soon.</p>
           )}

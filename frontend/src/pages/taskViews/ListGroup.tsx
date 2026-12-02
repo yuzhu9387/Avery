@@ -1,37 +1,13 @@
-import { useState } from 'react'
-
-import { errorMessage } from '../../api/client'
-import { useCreateTask } from '../../hooks/useTasks'
+import { InsertionLine } from '../../components/taskBoard/InsertionLine'
+import { NewTaskInput } from '../../components/taskBoard/NewTaskInput'
 import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import type { TaskGroup } from '../../lib/taskBoard/group'
-import { groupPreset, normalizeNewTitle } from '../../lib/taskBoard/inputs'
 import type { DragState } from '../../hooks/useBoardDrag'
-import { InsertionLine, ListRow } from './ListRow'
+import { ListRow } from './ListRow'
 
-/** The inline "New task" row at the foot of a group: title only, Enter saves, Escape
- *  cancels. The task is created with the group's preset and placed after the group's
- *  last task. A blank title creates nothing. */
+/** The grid row holding the group's inline New task control. */
 function NewTaskRow({ group, template, line }: { group: TaskGroup; template: string; line: boolean }) {
-  const [adding, setAdding] = useState(false)
-  const [title, setTitle] = useState('')
-  const create = useCreateTask()
-
-  const close = () => {
-    setAdding(false)
-    setTitle('')
-    create.reset()
-  }
-  const submit = () => {
-    const name = normalizeNewTitle(title)
-    if (name === null || create.isPending) return
-    const last = group.tasks[group.tasks.length - 1]
-    create.mutate(
-      { name, ...groupPreset(group.drop), ...(last ? { after_id: last.id } : {}) },
-      { onSuccess: close },
-    )
-  }
-
   return (
     <div
       role="row"
@@ -41,43 +17,7 @@ function NewTaskRow({ group, template, line }: { group: TaskGroup; template: str
     >
       {line && <InsertionLine at="before" />}
       <div className="sticky left-0 z-10 bg-surface px-2 py-1">
-        {adding ? (
-          <>
-            <input
-              autoFocus
-              value={title}
-              maxLength={200}
-              placeholder="Task title, Enter to save"
-              aria-label={`New task in ${group.label}`}
-              onChange={(e) => setTitle(e.target.value)}
-              onKeyDown={(e) => {
-                // Stops at the input so Escape cancels this row, not the whole overlay.
-                e.stopPropagation()
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submit()
-                } else if (e.key === 'Escape') close()
-              }}
-              onBlur={() => {
-                if (!create.isPending && normalizeNewTitle(title) === null) close()
-              }}
-              className="w-full rounded-[5px] border border-line-strong bg-[var(--surface-raised)] px-1.5 py-0.5 text-sm text-ink outline-none"
-            />
-            {create.error && (
-              <p role="alert" className="mt-0.5 text-xs" style={{ color: 'var(--over)' }}>
-                {errorMessage(create.error)}
-              </p>
-            )}
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="w-full px-1 py-0.5 text-left text-sm text-ink-faint hover:text-ink"
-          >
-            + New task
-          </button>
-        )}
+        <NewTaskInput group={group} />
       </div>
     </div>
   )

@@ -1,23 +1,13 @@
 import { Link } from 'react-router-dom'
 
-import { errorMessage } from '../../api/client'
 import type { Task } from '../../api/types'
+import { CompletionCircle } from '../../components/taskBoard/CompletionCircle'
+import { InsertionLine } from '../../components/taskBoard/InsertionLine'
 import { FieldCell } from '../../components/taskBoard/FieldCell'
 import { FieldError } from '../../components/taskBoard/FieldError'
-import { useUpdateTask } from '../../hooks/useTasks'
+import { useToggleDone } from '../../hooks/useToggleDone'
 import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
-
-/** The drop marker: a themed bar on a row's top or bottom edge. */
-export function InsertionLine({ at }: { at: 'before' | 'after' }) {
-  return (
-    <div
-      aria-hidden
-      className={`pointer-events-none absolute inset-x-0 z-20 h-0.5 ${at === 'before' ? 'top-0' : 'bottom-0'}`}
-      style={{ background: 'var(--rose-deep)' }}
-    />
-  )
-}
 
 /** One task row: the title cell (completion circle + link) then one cell per column.
  *  Draggable from anywhere except its buttons, inputs and editors. */
@@ -48,8 +38,8 @@ export function ListRow({
   line: 'before' | 'after' | null
   dropError: string | null
 }) {
-  const update = useUpdateTask()
-  const done = task.status === 'done'
+  const toggle = useToggleDone(task)
+  const done = toggle.done
   return (
     <div
       role="row"
@@ -62,21 +52,7 @@ export function ListRow({
       {line && <InsertionLine at={line} />}
       <div className="sticky left-0 z-10 min-w-0 bg-surface px-2 py-1">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label={done ? `Mark ${task.name} not done` : `Mark ${task.name} done`}
-            aria-pressed={done}
-            disabled={update.isPending}
-            onClick={() => update.mutate({ id: task.id, body: { status: done ? 'todo' : 'done' } })}
-            className="flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] leading-none"
-            style={
-              done
-                ? { background: 'var(--pass)', borderColor: 'var(--pass)', color: 'var(--surface-raised)' }
-                : { borderColor: 'var(--line-strong)' }
-            }
-          >
-            {done ? '✓' : ''}
-          </button>
+          <CompletionCircle name={task.name} done={done} pending={toggle.pending} onToggle={toggle.toggle} />
           <Link
             to={`/tasks/${task.id}`}
             draggable={false}
@@ -87,7 +63,7 @@ export function ListRow({
             {task.name}
           </Link>
         </div>
-        <FieldError message={update.error ? errorMessage(update.error) : (dropError ?? null)} />
+        <FieldError message={toggle.error ?? dropError ?? null} />
       </div>
       {columns.map((field) => (
         <div key={field.key} className={`min-w-0 ${done ? 'opacity-60' : ''}`}>

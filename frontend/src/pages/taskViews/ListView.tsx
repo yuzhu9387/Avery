@@ -4,10 +4,8 @@ import { errorMessage } from '../../api/client'
 import type { ListViewSettings } from '../../api/types'
 import { CategoryEditor } from '../../components/CategoryEditor'
 import { useCreateCategory } from '../../hooks/useCreateCategory'
-import { useBoardDrag } from '../../hooks/useBoardDrag'
-import { useMoveTask, useUpdateTask } from '../../hooks/useTasks'
+import { useGroupDrop } from '../../hooks/useGroupDrop'
 import { useTags } from '../../hooks/useTags'
-import { dropAllowed, planDrop } from '../../lib/taskBoard/drag'
 import { groupTasks } from '../../lib/taskBoard/group'
 import { ListGroup } from './ListGroup'
 import type { TaskViewProps } from './types'
@@ -39,34 +37,7 @@ export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewP
     [tasks, settings.group_by, tagsQuery.data, fields, ctx],
   )
 
-  const update = useUpdateTask()
-  const move = useMoveTask()
-  const [dropError, setDropError] = useState<{ taskId: number; message: string } | null>(null)
-  const targetOf = (key: string) => {
-    const g = groups.find((x) => x.key === key)
-    return g && { key: g.key, drop: g.drop, taskIds: g.tasks.map((t) => t.id) }
-  }
-  const { drag, dragProps } = useBoardDrag({
-    canDrop: (fromKey, toKey) => {
-      const to = targetOf(toKey)
-      return !!to && dropAllowed({ fromKey, to, sort: settings.sort, groupBy: settings.group_by, fields })
-    },
-    onDrop: async ({ taskId, fromGroup, toGroup, index }) => {
-      const task = tasks.find((t) => t.id === taskId)
-      const to = targetOf(toGroup)
-      if (!task || !to) return
-      const plan = planDrop({ task, fromKey: fromGroup, to, index, sort: settings.sort, groupBy: settings.group_by, fields })
-      if (!plan) return
-      setDropError(null)
-      try {
-        // The PATCH goes first; if it fails the move is never sent.
-        if (plan.patch) await update.mutateAsync({ id: taskId, body: plan.patch })
-        if (plan.move) await move.mutateAsync({ id: taskId, body: plan.move })
-      } catch (e) {
-        setDropError({ taskId, message: errorMessage(e) ?? 'Could not move the task' })
-      }
-    },
-  })
+  const { drag, dragProps, dropError } = useGroupDrop({ groups, tasks, settings, fields })
 
   if (tagsQuery.isLoading) return <p className="text-sm text-ink-faint">Loading tasks…</p>
 

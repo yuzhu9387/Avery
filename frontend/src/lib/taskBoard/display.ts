@@ -13,3 +13,8 @@ export function formatStamp(value: string): string {
 export function formatEstimate(minutes: number | null): string {
   return minutes === null ? '—' : formatMinutes(minutes)
 }
+
+/** "Nov 25" for a `YYYY-MM-DD` date: the short form used on Kanban cards. */
+export function formatShortDay(date: string): string {
+  return formatDueDate(date).split(',')[0]
+}
