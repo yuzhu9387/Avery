@@ -7,6 +7,7 @@ from starlette.staticfiles import StaticFiles
 
 import app.models  # noqa: F401
 
+from app import mcp_http
 from app.config import FRONTEND_DIST_DIR
 from app.database import Base, engine
 from app.routers import agent_tokens as agent_tokens_router
@@ -15,6 +16,7 @@ from app.routers import auth as auth_router
 from app.routers import calendar as calendar_router
 from app.routers import events as events_router
 from app.routers import jobs as jobs_router
+from app.routers import oauth as oauth_router
 from app.routers import reminders as reminders_router
 from app.routers import reports as reports_router
 from app.routers import rules as rules_router
@@ -61,6 +63,11 @@ app.include_router(routines_router.block_router)
 app.include_router(routines_router.week_router)
 app.include_router(calendar_router.week_router)
 app.include_router(calendar_router.month_router)
+app.include_router(oauth_router.router)
+
+# The remote MCP server: discovery, /oauth/*, /mcp. Registered here, before
+# the SPA mount below, so the catch-all never shadows them.
+mcp_http.install(app)
 
 
 @app.get("/api/health")
@@ -84,9 +91,19 @@ class _SPAStaticFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            if exc.status_code == 404 and path != "api" and not path.startswith("api/"):
+            if exc.status_code == 404 and not _is_server_path(path):
                 return await super().get_response("index.html", scope)
             raise
+
+
+# Paths that belong to the server, never to the SPA: an unknown one must be a
+# real 404, not index.html with a 200 (an MCP client reading HTML as OAuth
+# metadata fails in confusing ways).
+_SERVER_PREFIXES = ("api", "mcp", "oauth", ".well-known")
+
+
+def _is_server_path(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _SERVER_PREFIXES)
 
 
 # Mounted last and conditionally: in local dev frontend/dist doesn't exist
