@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Tag, TaskField } from '../../api/types'
+import type { updateTask } from '../../api/tasks'
 import { boardFields } from './fields'
 import { dropPatch, groupTasks } from './group'
 import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
@@ -143,5 +144,10 @@ describe('dropPatch', () => {
     })
     expect(dropPatch(t, { kind: 'option', fieldId: 7, optionId: null }).custom_fields).toEqual({ '7': null })
     expect(dropPatch(t, { kind: 'priority', priority: 'high' })).toEqual({ priority: 'high' })
+  })
+
+  it('is assignable to the updateTask body (type-level guard)', () => {
+    const body: Parameters<typeof updateTask>[1] = dropPatch(mkTask(), { kind: 'option', fieldId: 3, optionId: null })
+    expect(body.custom_fields).toEqual({ '3': null })
   })
 })

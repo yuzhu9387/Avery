@@ -11,7 +11,7 @@ import {
 } from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
-import type { Task } from '../api/types'
+import type { Task, TaskPatch } from '../api/types'
 
 export function useTasks(params?: Record<string, unknown>) {
   return useQuery({ queryKey: qk.tasks(params), queryFn: () => listTasks(params) })
@@ -41,7 +41,7 @@ export function useCreateTask() {
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: Partial<Task> }) => updateTask(id, body),
+    mutationFn: ({ id, body }: { id: number; body: TaskPatch }) => updateTask(id, body),
     onSuccess: (_data, { id }) => {
       invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })

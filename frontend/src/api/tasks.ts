@@ -1,4 +1,4 @@
-import type { Task, TaskStats } from './types'
+import type { Task, TaskPatch, TaskStats } from './types'
 import { apiGet, apiSend } from './client'
 
 export const listTasks = (params?: Record<string, unknown>) => apiGet<Task[]>('/tasks', params)
@@ -7,7 +7,7 @@ export const getTask = (id: number) => apiGet<Task>(`/tasks/${id}`)
 
 export const createTask = (body: Partial<Task> & { after_id?: number }) => apiSend<Task>('POST', '/tasks', body)
 
-export const updateTask = (id: number, body: Partial<Task>) =>
+export const updateTask = (id: number, body: TaskPatch) =>
   apiSend<Task>('PATCH', `/tasks/${id}`, body)
 
 export const archiveTask = (id: number) => apiSend<Task>('DELETE', `/tasks/${id}`)

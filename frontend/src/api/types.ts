@@ -33,6 +33,11 @@ export interface Task {
 
 export type CustomFieldValue = string | number | boolean | string[]
 
+/** A PATCH /tasks body: `custom_fields` is merged server-side and null clears a value. */
+export type TaskPatch = Omit<Partial<Task>, 'custom_fields'> & {
+  custom_fields?: Record<string, CustomFieldValue | null>
+}
+
 export type FieldType =
   | 'text'
   | 'number'

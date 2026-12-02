@@ -1,4 +1,4 @@
-import type { CustomFieldValue, Priority, Tag, Task } from '../../api/types'
+import type { Priority, Tag, Task, TaskPatch } from '../../api/types'
 import { addDays, formatDate, mondayOf, parseLocal } from '../datetime'
 import { taskColor } from './palette'
 import { dueDate, isOverdue, startTime, type BoardContext } from './derive'
@@ -178,11 +178,6 @@ export function groupTasks(tasks: Task[], groupBy: string, opts: GroupOpts): Tas
       return [{ key: 'all', label: 'All', tasks, drop: null }]
     }
   }
-}
-
-/** A PATCH body: `custom_fields` is merged server-side, and null clears a value. */
-export type TaskPatch = Omit<Partial<Task>, 'custom_fields'> & {
-  custom_fields?: Record<string, CustomFieldValue | null>
 }
 
 export function dropPatch(task: Task, drop: GroupDrop): TaskPatch {
