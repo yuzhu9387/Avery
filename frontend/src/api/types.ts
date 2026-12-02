@@ -224,6 +224,7 @@ export interface AppliedRange {
 export interface ReplaceBlocksResult {
   routine: Routine
   applied: AppliedRange | null
+}
 
 export type PlanStatus = 'draft' | 'active' | 'done'
 export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
