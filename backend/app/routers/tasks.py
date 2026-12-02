@@ -10,6 +10,7 @@ from app.models.task import TaskStatus
 from app.schemas.task import TaskCreate, TaskMove, TaskOut, TaskStats, TaskUpdate
 from app.services import tags as tag_service
 from app.services import tasks as service
+from app.services.task_values import CustomFieldInvalid
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
@@ -42,6 +43,8 @@ async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_sess
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+    except CustomFieldInvalid as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.detail)
     except service.NeighbourNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
 
@@ -78,6 +81,8 @@ async def update_task(task_id: int, data: TaskUpdate, session: AsyncSession = De
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+    except CustomFieldInvalid as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.detail)
 
 
 @router.post("/{task_id}/move", response_model=TaskOut)

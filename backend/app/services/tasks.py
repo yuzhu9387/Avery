@@ -10,6 +10,7 @@ from app.services import analytics
 from app.services import events as event_service
 from app.services import tags as tag_service
 from app.services import task_order
+from app.services import task_values
 from app.services import routines as routine_service
 
 
@@ -114,7 +115,10 @@ async def _neighbour(session: AsyncSession, task_id: int | None, user_id: int) -
 
 async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> Task:
     await tag_service.assert_tags_exist(session, data.tag_ids, user_id)
-    payload = data.model_dump(exclude={"after_id"})
+    payload = data.model_dump(exclude={"after_id", "custom_fields"})
+    payload["custom_fields"] = await task_values.merge_custom_fields(
+        session, user_id, {}, data.custom_fields
+    )
     after = await _neighbour(session, data.after_id, user_id)
     task = Task(user_id=user_id, **payload)
     task.sort_order = await task_order.next_sort_order(session, user_id)
@@ -138,6 +142,11 @@ async def update_task(
     fields = data.model_dump(exclude_unset=True)
     if "tag_ids" in fields:
         await tag_service.assert_tags_exist(session, fields["tag_ids"], user_id)
+    if "custom_fields" in fields:
+        # Reassign a new dict: a plain JSON column does not see in-place mutation.
+        fields["custom_fields"] = await task_values.merge_custom_fields(
+            session, user_id, task.custom_fields, fields["custom_fields"]
+        )
     for key, value in fields.items():
         setattr(task, key, value)
     if "status" in fields:

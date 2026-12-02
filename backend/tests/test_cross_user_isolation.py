@@ -421,3 +421,17 @@ async def test_task_fields_are_invisible_to_other_users(make_client):
     assert (await a.get("/api/task-fields")).json()[0]["name"] == "Stage"
     # the same name is free for B: conflicts are per user
     assert (await b.post("/api/task-fields", json={"name": "Stage", "type": "text"})).status_code == 201
+
+
+async def test_task_custom_fields_cannot_name_another_users_field(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    field_id = (await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})).json()["id"]
+    b_task = await _create_task(b)
+
+    patched = await b.patch(f"/api/tasks/{b_task}", json={"custom_fields": {str(field_id): "x"}})
+    assert patched.status_code == 422, patched.text
+    created = await b.post("/api/tasks", json={"name": "x", "custom_fields": {str(field_id): "x"}})
+    assert created.status_code == 422, created.text
+    assert (await b.get(f"/api/tasks/{b_task}")).json()["custom_fields"] == {}
