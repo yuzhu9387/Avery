@@ -45,32 +45,36 @@ export function NewTaskButton() {
 
   const blue = 'border-[var(--mist-blue)] text-ink'
   return (
-    <div ref={wrapRef} className="relative">
-      <div className={`flex items-stretch overflow-hidden rounded-[8px] border-2 ${blue}`}>
-        <button
-          type="button"
-          onClick={() => setTaskOpen(true)}
-          className="px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--pale)]/50"
-        >
-          + New Task
-        </button>
-        <button
-          type="button"
-          aria-label="More new options"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((o) => !o)}
-          className={`border-l px-2 text-xs transition-colors hover:bg-[var(--pale)]/50 ${blue}`}
-        >
-          ▾
-        </button>
+    <>
+      <div ref={wrapRef} className="relative">
+        <div className={`flex items-stretch overflow-hidden rounded-[8px] border-2 ${blue}`}>
+          <button
+            type="button"
+            onClick={() => setTaskOpen(true)}
+            className="px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--pale)]/50"
+          >
+            + New Task
+          </button>
+          <button
+            type="button"
+            aria-label="More new options"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+            className={`border-l px-2 text-xs transition-colors hover:bg-[var(--pale)]/50 ${blue}`}
+          >
+            ▾
+          </button>
+        </div>
+        <Popover anchor={wrapRef} open={menuOpen} onClose={() => setMenuOpen(false)}>
+          <button type="button" className={MENU_ROW} onClick={openGroup}>
+            New Group
+          </button>
+        </Popover>
       </div>
-      <Popover anchor={wrapRef} open={menuOpen} onClose={() => setMenuOpen(false)}>
-        <button type="button" className={MENU_ROW} onClick={openGroup}>
-          New Group
-        </button>
-      </Popover>
 
+      {/* Outside the `relative` wrapper: Modal is `absolute inset-0` and must size
+          against the overlay's content column, not against this button. */}
       <Modal open={taskOpen} onClose={() => setTaskOpen(false)} title="New task">
         <TaskForm
           submitting={createTask.isPending}
@@ -88,6 +92,6 @@ export function NewTaskButton() {
           onSave={(draft) => saveGroup.mutate(draft)}
         />
       )}
-    </div>
+    </>
   )
 }

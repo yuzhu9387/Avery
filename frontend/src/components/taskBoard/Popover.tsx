@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode, RefObject } from 'react'
 
+import { listenEscape } from '../../lib/escapeClose'
+
 /**
  * A small dropdown hung under `anchor` (the positioned wrapper that holds the
  * trigger button). Closes on an outside click or Escape. Clicks inside the anchor
@@ -29,14 +31,11 @@ export function Popover({
       if (anchor.current?.contains(target)) return
       onClose()
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
+    const offEscape = listenEscape(document, onClose)
     return () => {
       document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
+      offEscape()
     }
   }, [open, anchor, onClose])
 

@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 
+import { listenEscape } from '../lib/escapeClose'
+
 export function Modal({
   open,
   onClose,
@@ -14,11 +16,7 @@ export function Modal({
 }) {
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return listenEscape(document, onClose)
   }, [open, onClose])
 
   if (!open) return null
