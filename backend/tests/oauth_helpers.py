@@ -75,7 +75,7 @@ def pkce_pair() -> tuple[str, str]:
 
 from collections.abc import Callable  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
-from urllib.parse import parse_qs, urlsplit  # noqa: E402
+from urllib.parse import parse_qs, quote, urlsplit  # noqa: E402
 
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
@@ -117,6 +117,9 @@ async def remote_mcp(tmp_path, monkeypatch):
     fastapi_app.dependency_overrides[get_session] = _override
     fetch = fake_cimd()
     mcp_http.configure(session_factory=factory, fetch=fetch)
+    # As in the server process (mcp_http.install); conftest unsets it per test.
+    from mcp_server import shared
+    monkeypatch.setattr(shared, "_remote_factory", mcp_http._remote_client_factory(fastapi_app))
     created: list[AsyncClient] = []
 
     def _make() -> AsyncClient:
@@ -151,24 +154,30 @@ async def connect(
     redirect_uri: str = CLAUDE_CALLBACK,
     registered_uri: str | None = None,
     client_name: str = "Test App",
+    auth_method: str = "none",
 ) -> dict:
     """Run the whole OAuth dance as an MCP client would, with `browser` (a
     signed-in cookie client) clicking Allow. Returns the token response plus
-    `client_id`."""
+    `client_id` (and `client_secret` when a DCR client asked for a
+    secret-based `auth_method`, which it then presents at /oauth/token the
+    way that method says)."""
     api = env.make()
     verifier, challenge = pkce_pair()
+    client_secret = None
     if cimd:
         client_id = CLAUDE_CIMD_URL
     else:
         r = await api.post("/oauth/register", json={
             "client_name": client_name,
             "redirect_uris": [registered_uri or redirect_uri],
-            "token_endpoint_auth_method": "none",
+            "token_endpoint_auth_method": auth_method,
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
         })
         assert r.status_code == 201, r.text
         client_id = r.json()["client_id"]
+        client_secret = r.json().get("client_secret")
+        assert (client_secret is None) == (auth_method == "none"), r.text
     r = await api.get("/oauth/authorize", params={
         "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
         "code_challenge": challenge, "code_challenge_method": "S256", "state": "xyz",
@@ -182,16 +191,30 @@ async def connect(
     r = await browser.post(f"/api/oauth/requests/{request_id}/approve")
     assert r.status_code == 200, r.text
     code = query_of(r.json()["redirect_url"])["code"]
-    r = await api.post("/oauth/token", data={
+    creds = {"client_id": client_id, "client_secret": client_secret, "auth_method": auth_method}
+    data, headers = _client_auth(creds)
+    r = await api.post("/oauth/token", headers=headers, data={
         "grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
-        "client_id": client_id, "code_verifier": verifier, "resource": RESOURCE,
+        "code_verifier": verifier, "resource": RESOURCE, **data,
     })
     assert r.status_code == 200, r.text
-    return {**r.json(), "client_id": client_id}
+    return {**r.json(), **creds}
+
+
+def _client_auth(creds: dict) -> tuple[dict, dict]:
+    """Form fields and headers that authenticate the client at /oauth/token."""
+    data = {"client_id": creds["client_id"]}
+    headers = {}
+    if creds.get("auth_method") == "client_secret_post":
+        data["client_secret"] = creds["client_secret"]
+    elif creds.get("auth_method") == "client_secret_basic":
+        pair = f"{quote(creds['client_id'], safe='')}:{quote(creds['client_secret'], safe='')}"
+        headers["Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode()
+    return data, headers
 
 
 async def refresh(env: RemoteEnv, tokens: dict) -> AsyncClient:
-    return await env.make().post("/oauth/token", data={
-        "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-        "client_id": tokens["client_id"],
+    data, headers = _client_auth(tokens)
+    return await env.make().post("/oauth/token", headers=headers, data={
+        "grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], **data,
     })

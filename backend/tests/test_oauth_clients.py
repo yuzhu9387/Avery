@@ -258,8 +258,12 @@ async def test_dcr_register_stores_without_secret(session_factory, session):
     assert "s3cret" not in row.client_info
     loaded = await store.get_client("dcr-1")
     assert loaded.client_secret is None
-    assert loaded.token_endpoint_auth_method == "client_secret_post"
+    # Nothing to check a secret against, so the token endpoint sees a public
+    # client and ignores whatever secret the client presents (SDK 2 rejects a
+    # secret-based method with no stored secret outright).
+    assert loaded.token_endpoint_auth_method == "none"
     assert info.client_secret == "s3cret"  # what the client is told is untouched
+    assert info.token_endpoint_auth_method == "client_secret_post"
 
 
 @pytest.mark.parametrize(

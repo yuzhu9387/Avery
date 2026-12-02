@@ -84,6 +84,12 @@ def _get_client() -> AveryClient:
             # whoever AVERY_AGENT_TOKEN belongs to, not as the caller.
             raise AveryConfigError("remote MCP client is not configured")
         return _remote_factory(access_token.token)
+    if _remote_factory is not None:
+        # This process serves /mcp, so every tool call comes from an
+        # authenticated request. No caller token here means the request
+        # context was lost on the way in; acting as the stdio identity
+        # instead would be acting as the wrong person.
+        raise AveryConfigError("no caller credential for this tool call")
     return ensure_client_ready()
 
 

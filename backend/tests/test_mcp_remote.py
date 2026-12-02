@@ -14,7 +14,7 @@ from app import mcp_http
 from app.config import settings
 from app.models import AgentToken
 from mcp_server import shared
-from mcp_server.client import AveryClient
+from mcp_server.client import AveryClient, AveryConfigError
 from tests.mcp_helpers import _install
 from tests.oauth_helpers import (  # noqa: F401  -- remote_mcp is a fixture
     BASE,
@@ -335,6 +335,15 @@ async def test_remote_not_found_has_no_local_hint():
     with pytest.raises(Exception) as caught:
         await remote.get("/api/tasks/9")
     assert str(caught.value) == "task 9 not found"
+
+
+async def test_server_process_without_token_fails_closed(monkeypatch):
+    """Serving /mcp, a tool call that somehow lost its caller's access token
+    must not fall back to the stdio client (AVERY_AGENT_TOKEN's owner)."""
+    _install(lambda r: httpx.Response(200, json=[]))  # a working stdio client exists
+    monkeypatch.setattr(shared, "_remote_factory", lambda token: pytest.fail("no token to build from"))
+    with pytest.raises(AveryConfigError):
+        shared._get_client()
 
 
 async def test_stdio_path_unchanged():
