@@ -55,7 +55,7 @@ export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewP
           className="grid border-b border-line text-xs font-medium uppercase tracking-wide text-ink-faint"
           style={{ gridTemplateColumns: template }}
         >
-          <div className="px-2 py-1.5">Task title</div>
+          <div className="sticky left-0 z-10 bg-surface px-2 py-1.5">Task title</div>
           {columns.map((f) => (
             <div key={f.key} className="truncate px-2 py-1.5">
               {f.label}
@@ -83,7 +83,7 @@ export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewP
             createCategory.reset()
             setGroupOpen(true)
           }}
-          className="sticky left-0 block w-full px-3 py-2 text-left text-sm text-ink-faint hover:text-ink"
+          className="sticky left-0 block w-fit bg-surface px-3 py-2 text-left text-sm text-ink-faint hover:text-ink"
         >
           + New group
         </button>

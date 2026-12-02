@@ -42,3 +42,15 @@ export function parseMinutesInput(raw: string): number | null | 'invalid' {
   if (n === null || n === 'invalid') return n
   return Number.isInteger(n) && n >= 0 ? n : 'invalid'
 }
+
+/** Whether a native date input's value is a finished date worth saving. Chrome fires
+ *  `change` with a valid value after the first year digit (0002-12-25), so a year
+ *  below 1000 (or above 9999) is treated as a partial entry, never saved. */
+export function isCompleteDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!m) return false
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  if (y < 1000) return false
+  const date = new Date(y, mo - 1, d)
+  return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d
+}

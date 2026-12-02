@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 import type { CustomFieldValue, Priority } from '../../api/types'
-import { parseMinutesInput, parseNumberInput } from '../../lib/taskBoard/inputs'
+import { isCompleteDate, parseMinutesInput, parseNumberInput } from '../../lib/taskBoard/inputs'
 import { FieldError } from './FieldError'
 import { fieldValue } from './fieldPatch'
 import { useFieldSave, type FieldEditorProps } from './useFieldSave'
@@ -86,6 +86,15 @@ function DateEditor(props: FieldEditorProps) {
   const { task, field, onClose } = props
   const { save, pending, error } = useFieldSave(props)
   const stored = fieldValue(task, field)
+  const storedText = typeof stored === 'string' ? stored : ''
+  // Local draft: a half-typed date ("0002-12-25" after the first year digit) must
+  // neither be saved nor snap back to the stored value under the user's fingers.
+  const [draft, setDraft] = useState(storedText)
+  const commit = (value: string) => {
+    if (pending || !isCompleteDate(value) || value === storedText) return false
+    save(value)
+    return true
+  }
   return (
     <div>
       <div className="flex items-center gap-1">
@@ -93,13 +102,23 @@ function DateEditor(props: FieldEditorProps) {
           autoFocus
           type="date"
           aria-label={field.label}
-          value={typeof stored === 'string' ? stored : ''}
-          onChange={(e) => !pending && save(e.target.value === '' ? null : e.target.value)}
-          onBlur={() => !pending && !error && onClose?.()}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            commit(e.target.value)
+          }}
+          // A partial value is dropped on blur, never committed.
+          onBlur={(e) => {
+            if (!commit(e.currentTarget.value) && !pending && !error) onClose?.()
+          }}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
             e.stopPropagation()
             if (e.key === 'Escape') onClose?.()
+            else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!commit(e.currentTarget.value)) onClose?.()
+            }
           }}
           className={INPUT}
           style={{ borderColor: 'var(--line-strong)' }}
@@ -109,6 +128,8 @@ function DateEditor(props: FieldEditorProps) {
             type="button"
             aria-label={`Clear ${field.label}`}
             disabled={pending}
+            // Keep focus in the input: a blur here would close the editor before the click.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => save(null)}
             className="px-1 text-xs text-ink-faint hover:text-ink"
           >

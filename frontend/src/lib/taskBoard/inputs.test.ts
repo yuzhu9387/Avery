@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupPreset, normalizeNewTitle, parseMinutesInput, parseNumberInput } from './inputs'
+import { groupPreset, isCompleteDate, normalizeNewTitle, parseMinutesInput, parseNumberInput } from './inputs'
 
 describe('normalizeNewTitle', () => {
   it('rejects blank titles', () => {
@@ -54,5 +54,21 @@ describe('parseMinutesInput', () => {
     expect(parseMinutesInput('1.5')).toBe('invalid')
     expect(parseMinutesInput('-5')).toBe('invalid')
     expect(parseMinutesInput('1h')).toBe('invalid')
+  })
+})
+
+describe('isCompleteDate', () => {
+  it('accepts a finished date', () => {
+    expect(isCompleteDate('2026-12-25')).toBe(true)
+  })
+  it('treats a partially typed year as incomplete', () => {
+    expect(isCompleteDate('0002-12-25')).toBe(false)
+    expect(isCompleteDate('0202-12-25')).toBe(false)
+    expect(isCompleteDate('20261-12-25')).toBe(false)
+  })
+  it('rejects empty, malformed and impossible dates', () => {
+    expect(isCompleteDate('')).toBe(false)
+    expect(isCompleteDate('2026-13-01')).toBe(false)
+    expect(isCompleteDate('2026-02-30')).toBe(false)
   })
 })

@@ -33,7 +33,7 @@ function NewTaskRow({ group, template }: { group: TaskGroup; template: string })
 
   return (
     <div role="row" className="grid border-b border-line" style={{ gridTemplateColumns: template }}>
-      <div className="px-2 py-1">
+      <div className="sticky left-0 z-10 bg-surface px-2 py-1">
         {adding ? (
           <>
             <input
@@ -94,21 +94,23 @@ export function ListGroup({
 }) {
   return (
     <section aria-label={group.label} className={group.muted ? 'opacity-60' : undefined}>
-      <button
-        type="button"
-        aria-expanded={!collapsed}
-        onClick={onToggle}
-        className="sticky left-0 flex w-full items-center gap-2 border-b border-line bg-[var(--bg)] px-2 py-1.5 text-left text-sm font-medium text-ink"
-      >
-        <span className="w-3 text-xs text-ink-faint" aria-hidden>
-          {collapsed ? '▸' : '▾'}
-        </span>
-        {group.colorVar && (
-          <span className="size-2 shrink-0 rounded-full" style={{ background: group.colorVar }} aria-hidden />
-        )}
-        <span style={group.overdue ? { color: 'var(--over)' } : undefined}>{group.label}</span>
-        <span className="text-xs font-normal text-ink-faint">{group.tasks.length}</span>
-      </button>
+      <div className="border-b border-line bg-[var(--bg)]">
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          onClick={onToggle}
+          className="sticky left-0 z-10 flex w-fit items-center gap-2 bg-[var(--bg)] px-2 py-1.5 text-left text-sm font-medium text-ink"
+        >
+          <span className="w-3 text-xs text-ink-faint" aria-hidden>
+            {collapsed ? '▸' : '▾'}
+          </span>
+          {group.colorVar && (
+            <span className="size-2 shrink-0 rounded-full" style={{ background: group.colorVar }} aria-hidden />
+          )}
+          <span style={group.overdue ? { color: 'var(--over)' } : undefined}>{group.label}</span>
+          <span className="text-xs font-normal text-ink-faint">{group.tasks.length}</span>
+        </button>
+      </div>
       {!collapsed && (
         <>
           {group.tasks.map((task) => (
