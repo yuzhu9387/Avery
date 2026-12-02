@@ -8,6 +8,7 @@ import {
   groupByYear,
   groupItems,
   labelColor,
+  labelPalette,
   rowActions,
   shiftCount,
   unscheduledCount,
@@ -258,5 +259,22 @@ describe('weekdayShort', () => {
   it('names the day of the week', () => {
     expect(weekdayShort('2026-12-01')).toBe('Tue')
     expect(weekdayShort('2026-12-06')).toBe('Sun')
+  })
+})
+
+describe('labelPalette', () => {
+  it('gives each label in a plan its own colour, in order of first appearance', () => {
+    const items = [
+      makeItem({ id: 1, day: '2026-12-02', effective_day: '2026-12-02', label: '测试跑' }),
+      makeItem({ id: 2, label: '训练跑' }),
+      makeItem({ id: 3, label: '力量', sort_order: 1 }),
+      makeItem({ id: 4, day: '2026-12-04', effective_day: '2026-12-04', label: '训练跑' }),
+      makeItem({ id: 5, day: '2026-12-05', effective_day: '2026-12-05', kind: 'rest', label: '休息' }),
+    ]
+    const palette = labelPalette(items)
+    expect(palette.get('训练跑')).toBe(LABEL_COLORS[0])
+    expect(palette.get('力量')).toBe(LABEL_COLORS[1])
+    expect(palette.get('测试跑')).toBe(LABEL_COLORS[2])
+    expect(palette.get('休息')).toBe('var(--pale)')
   })
 })

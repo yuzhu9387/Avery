@@ -5,7 +5,7 @@ import { errorMessage } from '../api/client'
 import type { Plan } from '../api/types'
 import { Modal } from '../components/Modal'
 import { PlanForm } from '../components/plans/PlanForm'
-import { BUTTON_PRIMARY, BUTTON_QUIET, SECTION_HEADING, percent } from '../components/plans/styles'
+import { BUTTON_PRIMARY, BUTTON_QUIET, SECTION_HEADING } from '../components/plans/styles'
 import { HealthPill, OutcomePill, Pill, ProgressBar } from '../components/plans/ui'
 import { useCreatePlan, usePlans } from '../hooks/usePlans'
 import { currentPhaseLabel, formatDayRange, groupByYear } from '../lib/plans'
@@ -199,7 +199,9 @@ function AccomplishmentRow({ plan, search }: { plan: Plan; search: string }) {
         <p className="mt-1.5 text-xs text-ink-muted">
           {[
             graded.length > 0 && `${met} of ${plan.criteria.length} criteria met`,
-            final && final.total > 0 && `${percent(final.adherence)} of sessions done`,
+            // The plain count, not adherence: a plan closed early is 100% on what
+            // was due, which reads as "did everything" in a year-end list.
+            final && final.total > 0 && `${final.done} of ${final.total} sessions done`,
           ]
             .filter(Boolean)
             .join(' · ')}

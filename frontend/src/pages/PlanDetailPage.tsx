@@ -46,6 +46,7 @@ import { formatDate } from '../lib/datetime'
 import {
   formatDayRange,
   groupItems,
+  labelPalette,
   rowActions,
   shortDay,
   unscheduledCount,
@@ -109,6 +110,7 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
   const today = formatDate(new Date())
   const done = plan.status === 'done'
   const groups = groupItems(plan.items, plan.phases)
+  const palette = labelPalette(plan.items)
   const unscheduled = unscheduledCount(plan.items, plan.phases, {})
   const labels = [...new Set(plan.items.map((i) => i.label).filter(Boolean))]
   const results = plan.items
@@ -386,6 +388,7 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
                           item={item}
                           actions={rowActions(item, plan.status)}
                           pending={rowPending}
+                          labelColor={palette.get(item.label.trim())}
                           onAction={(action) => onRowAction(item, action)}
                         />
                       ))}

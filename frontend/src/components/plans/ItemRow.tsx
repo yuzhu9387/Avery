@@ -13,11 +13,14 @@ export function ItemRow({
   item,
   actions,
   pending,
+  labelColor,
   onAction,
 }: {
   item: PlanItem
   actions: RowAction[]
   pending: boolean
+  /** This label's colour within the plan, from `labelPalette`. */
+  labelColor?: string
   onAction: (action: RowAction) => void
 }) {
   const has = (a: RowAction) => actions.includes(a)
@@ -65,7 +68,7 @@ export function ItemRow({
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <LabelChip label={item.label} />
+          <LabelChip label={item.label} color={labelColor} />
           {has('edit') ? (
             <button
               type="button"

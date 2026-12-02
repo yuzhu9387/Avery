@@ -19,6 +19,31 @@ export function labelColor(label: string): string {
   return LABEL_COLORS[hash % LABEL_COLORS.length]
 }
 
+/** Each label in a plan gets its own colour, in the order the labels first
+ *  appear, so up to six session types never share one. Rest days stay neutral.
+ *  (`labelColor` alone hashes into six colours, where collisions are the norm.) */
+export function labelPalette(items: PlanItem[]): Map<string, string> {
+  const ordered = [...items].sort(
+    (a, b) =>
+      (a.effective_day < b.effective_day ? -1 : a.effective_day > b.effective_day ? 1 : 0) ||
+      a.sort_order - b.sort_order ||
+      a.id - b.id,
+  )
+  const palette = new Map<string, string>()
+  let next = 0
+  for (const item of ordered) {
+    const label = item.label.trim()
+    if (!label || palette.has(label)) continue
+    if (item.kind === 'rest') {
+      palette.set(label, 'var(--pale)')
+      continue
+    }
+    palette.set(label, LABEL_COLORS[next % LABEL_COLORS.length])
+    next += 1
+  }
+  return palette
+}
+
 export interface DayGroup {
   day: string
   items: PlanItem[]

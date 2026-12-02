@@ -45,9 +45,9 @@ export function OutcomePill({ outcome }: { outcome: PlanOutcome | null }) {
   )
 }
 
-export function LabelChip({ label }: { label: string }) {
+export function LabelChip({ label, color }: { label: string; color?: string }) {
   if (!label.trim()) return null
-  return <Pill color={labelColor(label)}>{label}</Pill>
+  return <Pill color={color ?? labelColor(label)}>{label}</Pill>
 }
 
 /** A thin done-of-total bar. */
