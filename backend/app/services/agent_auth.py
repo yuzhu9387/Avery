@@ -82,6 +82,15 @@ async def resolve(session: AsyncSession, token: str) -> AgentToken | None:
     now = datetime.now()
     if row.expires_at is not None and row.expires_at <= now:
         return None
+    if row.oauth_grant_id is not None:
+        # The grant is the authority: a refresh racing a revoke can commit a
+        # fresh access token after the revoke has marked the old ones, so the
+        # token's own revoked_at alone is not enough.
+        from app.models import OAuthGrant
+
+        grant = await session.get(OAuthGrant, row.oauth_grant_id)
+        if grant is None or grant.revoked_at is not None:
+            return None
     row.last_used_at = now
     await session.commit()
     return row

@@ -76,6 +76,7 @@ def _create_tables() -> None:
         sa.Column("scopes", sa.String(length=200), nullable=False),
         sa.Column("resource", sa.String(length=512), nullable=False),
         sa.Column("refresh_token_hash", sa.String(length=64), nullable=False, unique=True),
+        sa.Column("refresh_salt", sa.String(length=64), nullable=False),
         sa.Column("prev_refresh_token_hash", sa.String(length=64), nullable=True),
         sa.Column("refresh_rotated_at", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),

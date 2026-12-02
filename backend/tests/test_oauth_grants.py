@@ -110,7 +110,7 @@ async def test_rotate_issues_new_pair_and_old_refresh_works_only_in_grace(sessio
     issued = await _grant(session, user, now=t0)
     grant = await oauth_grants.find_by_refresh_token(session, issued.refresh_token, now=t0)
 
-    rotated = await oauth_grants.rotate(session, grant, now=t0)
+    rotated = await oauth_grants.rotate(session, grant, issued.refresh_token, now=t0)
     assert rotated.refresh_token != issued.refresh_token
     assert rotated.access_token != issued.access_token
     find = oauth_grants.find_by_refresh_token
@@ -124,8 +124,9 @@ async def test_rotate_keeps_live_access_tokens_and_deletes_expired_ones(session)
     t0 = datetime.now() - timedelta(hours=2)
     first = await _grant(session, user, now=t0)                      # expired an hour ago
     grant = (await _live(session, user))[0]
-    second = await oauth_grants.rotate(session, grant, now=datetime.now() - timedelta(minutes=1))
-    await oauth_grants.rotate(session, grant)
+    second = await oauth_grants.rotate(session, grant, first.refresh_token,
+                                       now=datetime.now() - timedelta(minutes=1))
+    await oauth_grants.rotate(session, grant, second.refresh_token)
 
     rows = (await session.scalars(
         AgentToken.__table__.select().where(AgentToken.oauth_grant_id == grant.id)
@@ -206,3 +207,47 @@ async def test_resolve_mcp_token_refuses(session, case):
     else:
         token = "nope"
     assert await oauth_grants.resolve_mcp_token(session, token, resource=RESOURCE) is None
+
+
+async def test_token_minted_across_a_revoke_does_not_survive_it(session):
+    """A refresh that loaded the grant just before a revoke can commit a fresh
+    access token afterwards, with revoked_at still NULL. It must not work."""
+    user = await _user(session)
+    await _grant(session, user)
+    (grant,) = await _live(session, user)
+    grant.revoked_at = datetime.now()          # the revoke landed...
+    await session.commit()
+    _, late = await agent_auth.issue(          # ...then the racing refresh's insert
+        session, user, name="Claude (OAuth)", workspace="personal",
+        expires_at=datetime.now() + timedelta(hours=1), oauth_grant_id=grant.id,
+    )
+    assert await agent_auth.resolve(session, late) is None
+
+
+async def test_retry_with_the_previous_token_returns_the_same_refresh_token(session):
+    """A refresh whose response was lost is retried with the old token; the
+    retry must hand back the token the first rotation issued, not a new one
+    that would leave the first dead."""
+    user = await _user(session)
+    t0 = datetime.now()
+    issued = await _grant(session, user, now=t0)
+    grant = await oauth_grants.find_by_refresh_token(session, issued.refresh_token, now=t0)
+    first = await oauth_grants.rotate(session, grant, issued.refresh_token, now=t0)
+    retry = await oauth_grants.rotate(session, grant, issued.refresh_token, now=t0 + timedelta(seconds=30))
+    assert retry.refresh_token == first.refresh_token
+    assert retry.access_token != first.access_token
+    far = t0 + timedelta(days=30)
+    assert await oauth_grants.find_by_refresh_token(session, first.refresh_token, now=far) == grant
+
+
+async def test_rotation_successor_is_not_guessable_without_the_grant(session):
+    """Two grants rotating the same-looking token get different successors:
+    the chain depends on a per-grant secret, so a stolen refresh token cannot
+    be used to compute the next one."""
+    alice, bob = await _user(session, "s1@example.com"), await _user(session, "s2@example.com")
+    a = await _grant(session, alice)
+    b = await _grant(session, bob)
+    ga = await oauth_grants.find_by_refresh_token(session, a.refresh_token)
+    gb = await oauth_grants.find_by_refresh_token(session, b.refresh_token)
+    assert ga.refresh_salt != gb.refresh_salt
+    assert len(ga.refresh_salt) >= 40

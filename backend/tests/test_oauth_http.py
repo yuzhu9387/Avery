@@ -116,6 +116,27 @@ async def test_refresh_succeeds_when_cimd_refetch_fails(remote_mcp):
     assert r.status_code == 200, r.text
 
 
+async def test_concurrent_refreshes_agree_on_the_next_refresh_token(remote_mcp):
+    import asyncio
+
+    tokens = await connect(remote_mcp, await signed_in(remote_mcp))
+    first, second = await asyncio.gather(refresh(remote_mcp, tokens), refresh(remote_mcp, tokens))
+    assert first.status_code == 200 and second.status_code == 200, (first.text, second.text)
+    assert first.json()["refresh_token"] == second.json()["refresh_token"]
+    following = await refresh(remote_mcp, {**tokens, "refresh_token": first.json()["refresh_token"]})
+    assert following.status_code == 200, following.text
+
+
+async def test_token_endpoint_never_refetches_client_metadata(remote_mcp):
+    tokens = await connect(remote_mcp, await signed_in(remote_mcp))
+    async with remote_mcp.session_factory() as s:
+        await s.execute(update(OAuthClient).values(fetched_at=datetime.now() - timedelta(days=30)))
+        await s.commit()
+    calls = remote_mcp.fetch.calls
+    assert (await refresh(remote_mcp, tokens)).status_code == 200
+    assert remote_mcp.fetch.calls == calls
+
+
 async def test_token_refuses_bad_pkce_and_changed_redirect(remote_mcp):
     browser = await signed_in(remote_mcp)
     api = remote_mcp.make()

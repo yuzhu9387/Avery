@@ -45,13 +45,27 @@ from app.models import OAuthClient, OAuthGrant
 SCOPE = "avery"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # Schemes that must never receive an authorization code: `http` except to
-# loopback (anyone on the path could read it), and the ones a browser would
-# run, render or read locally instead of handing to an app.
-REFUSED_SCHEMES = {"http", "javascript", "data", "file", "vbscript", "about", "blob"}
+# loopback (anyone on the path could read it); the ones a browser would run,
+# render or read locally instead of handing to an app; network protocols that
+# would carry the code to a remote host; and the OS/browser handlers (mail,
+# phone, settings, extensions) that are not an MCP client. Anything else is
+# treated as an app's own private-use scheme (RFC 8252 §7.1), which the
+# consent page describes as "an app on this device".
+REFUSED_SCHEMES = {
+    "http", "javascript", "data", "file", "vbscript", "about", "blob",
+    "ftp", "ftps", "ws", "wss", "gopher", "ldap", "ssh", "sftp", "smb", "nfs",
+    "mailto", "tel", "sms", "mms", "facetime", "callto", "skype",
+    "view-source", "filesystem", "chrome", "chrome-extension", "edge",
+    "moz-extension", "resource", "intent", "jar", "ms-msdt", "ms-settings",
+    "search-ms",
+}
 
 CIMD_MAX_BYTES = 65_536
 CIMD_TIMEOUT_SECONDS = 5.0
 CIMD_REFRESH_AFTER = timedelta(hours=24)
+# The whole fetch, not per read: a host trickling one byte at a time must not
+# hold a request open for long.
+CIMD_FETCH_DEADLINE_SECONDS = 8.0
 DCR_PRUNE_AFTER = timedelta(hours=24)
 
 
@@ -244,57 +258,69 @@ async def default_fetch(url: str) -> AveryClientInfo:
 # ---------------------------------------------------------------- client store
 
 
-def _load(row: OAuthClient) -> AveryClientInfo:
-    return AveryClientInfo.model_validate_json(row.client_info)
-
-
 def _dump(info: AveryClientInfo) -> str:
     return info.model_dump_json(exclude={"client_secret", "client_secret_expires_at"}, exclude_none=True)
 
 
 class ClientStore:
+    """Clients by id. `refetch_stale=False` (the token endpoint) never fetches:
+    a refresh uses whatever copy was stored when the user connected, so it can
+    never wait on, or fail because of, the client's website."""
+
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
         *,
         fetch: Callable[[str], Awaitable[AveryClientInfo]],
         now: Callable[[], datetime] = datetime.now,
+        refetch_stale: bool = True,
+        fetch_deadline: float = CIMD_FETCH_DEADLINE_SECONDS,
     ) -> None:
         self._sessions = session_factory
         self._fetch = fetch
         self._now = now
+        self._refetch_stale = refetch_stale
+        self._deadline = fetch_deadline
 
     async def get_client(self, client_id: str) -> AveryClientInfo | None:
+        # Read and close the session before any network I/O: a slow metadata
+        # host must never pin a pooled database connection (anyone can make
+        # this server fetch a URL of their choosing, unauthenticated).
         async with self._sessions() as session:
             row = await session.get(OAuthClient, client_id)
-            if not client_id.startswith("https://"):
-                return _load(row) if row is not None and row.kind == "dcr" else None
-            return await self._get_cimd(session, client_id, row)
+            kind = row.kind if row is not None else None
+            info = row.client_info if row is not None else None
+            fetched_at = row.fetched_at if row is not None else None
+        if not client_id.startswith("https://"):
+            return AveryClientInfo.model_validate_json(info) if kind == "dcr" else None
 
-    async def _get_cimd(
-        self, session: AsyncSession, client_id: str, row: OAuthClient | None
-    ) -> AveryClientInfo | None:
         allowed = settings.mcp_client_metadata_host_list()
         if allowed and urlsplit(client_id).hostname not in allowed:
             return None
-        stored = row if row is not None and row.kind == "cimd" else None
+        stored = AveryClientInfo.model_validate_json(info) if kind == "cimd" else None
         now = self._now()
-        if stored is not None and stored.fetched_at and now - stored.fetched_at < CIMD_REFRESH_AFTER:
-            return _load(stored)
+        fresh = stored is not None and fetched_at is not None and now - fetched_at < CIMD_REFRESH_AFTER
+        if fresh or (stored is not None and not self._refetch_stale):
+            return stored
+        if not self._refetch_stale:
+            return None
         try:
-            info = await self._fetch(client_id)
-        except ClientMetadataError:
-            # A copy we validated before beats failing a refresh because the
-            # client's website is slow or challenges our request.
-            return _load(stored) if stored is not None else None
-        if row is None:
-            row = OAuthClient(client_id=client_id, kind="cimd", created_at=now)
-            session.add(row)
-        row.kind = "cimd"
-        row.client_info = _dump(info)
-        row.fetched_at = now
-        await session.commit()
-        return info
+            async with asyncio.timeout(self._deadline):
+                fetched = await self._fetch(client_id)
+        except (ClientMetadataError, TimeoutError):
+            # A copy we validated before beats failing because the client's
+            # website is slow or challenges our request.
+            return stored
+        async with self._sessions() as session:
+            row = await session.get(OAuthClient, client_id)
+            if row is None:
+                row = OAuthClient(client_id=client_id, kind="cimd", created_at=now)
+                session.add(row)
+            row.kind = "cimd"
+            row.client_info = _dump(fetched)
+            row.fetched_at = now
+            await session.commit()
+        return fetched
 
     async def register(self, info: OAuthClientInformationFull) -> None:
         """DCR. The secret the SDK issued goes back to the client untouched but

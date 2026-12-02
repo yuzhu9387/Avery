@@ -18,6 +18,9 @@ where the user can disconnect stale ones.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -42,6 +45,17 @@ class IssuedTokens:
     access_token: str
     refresh_token: str
     expires_in: int
+
+
+def _successor(salt: str, token: str) -> str:
+    """The refresh token that follows `token` in this grant's chain.
+
+    Deterministic, so two refreshes racing with the same token, or a retry
+    after a lost response, all receive the same next token instead of each
+    invalidating the other's. Keyed by the grant's secret salt, so knowing a
+    token does not reveal its successor."""
+    digest = hmac.new(salt.encode(), token.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
 def redirect_host_of(redirect_uri: str) -> str | None:
@@ -113,6 +127,7 @@ async def create_grant(
         scopes=" ".join(scopes),
         resource=resource,
         refresh_token_hash=_hash(refresh),
+        refresh_salt=secrets.token_urlsafe(32),
         created_at=now,
         last_used_at=now,
     )
@@ -152,16 +167,28 @@ async def find_by_refresh_token(
 
 
 async def rotate(
-    session: AsyncSession, grant: OAuthGrant, *, now: datetime | None = None
+    session: AsyncSession,
+    grant: OAuthGrant,
+    presented: str,
+    *,
+    now: datetime | None = None,
 ) -> IssuedTokens:
-    """New refresh token and access token. Access tokens still within their
-    hour stay valid, so two overlapping refreshes cannot cut each other off;
-    only expired ones are cleared out."""
+    """A new access token, and the refresh token that follows `presented`.
+
+    Presenting the current token advances the chain (it becomes "previous",
+    still accepted for REFRESH_GRACE). Presenting the previous token within
+    the grace window is a retry of that same step: the successor is already
+    current, so it is returned again and nothing advances. Either way, two
+    overlapping refreshes end up holding the same, valid refresh token.
+    Access tokens still within their hour stay valid; expired ones are
+    cleared out."""
     now = now or datetime.now()
-    refresh = secrets.token_urlsafe(32)
-    grant.prev_refresh_token_hash = grant.refresh_token_hash
-    grant.refresh_token_hash = _hash(refresh)
-    grant.refresh_rotated_at = now
+    digest = _hash(presented)
+    successor = _successor(grant.refresh_salt, presented)
+    if digest == grant.refresh_token_hash:
+        grant.prev_refresh_token_hash = digest
+        grant.refresh_token_hash = _hash(successor)
+        grant.refresh_rotated_at = now
     grant.last_used_at = now
     await session.execute(
         delete(AgentToken).where(
@@ -170,7 +197,7 @@ async def rotate(
     )
     access, ttl = await _mint_access(session, grant, now)
     await session.commit()
-    return IssuedTokens(access_token=access, refresh_token=refresh, expires_in=ttl)
+    return IssuedTokens(access_token=access, refresh_token=successor, expires_in=ttl)
 
 
 async def revoke_grant(

@@ -58,6 +58,18 @@ def test_redirect_policy_allows(uri):
         "https://claude.ai/cb#frag",
         "https:///no-host",
         "not a uri",
+        "ftp://evil.com/x",
+        "ws://evil.com/x",
+        "wss://evil.com/x",
+        "mailto:attacker@evil.com",
+        "tel:+15555550100",
+        "sms:+15555550100",
+        "view-source:https://evil.com",
+        "filesystem:https://evil.com/x",
+        "chrome://settings",
+        "chrome-extension://abc/cb",
+        "intent://x#Intent;end",
+        "ms-msdt:/id",
     ],
 )
 def test_redirect_policy_refuses(uri):
@@ -291,7 +303,7 @@ async def test_ungranted_dcr_clients_are_pruned_after_24h(session_factory, sessi
     session.add(OAuthGrant(
         user_id=user.id, client_id="in-use", client_name="ChatGPT", client_kind="dcr",
         redirect_host="chatgpt.com", scopes="avery", resource="https://avery.test/mcp",
-        refresh_token_hash="r" * 64,
+        refresh_token_hash="r" * 64, refresh_salt="s" * 43,
     ))
     await session.commit()
 
@@ -300,3 +312,63 @@ async def test_ungranted_dcr_clients_are_pruned_after_24h(session_factory, sessi
     assert await store.get_client("abandoned") is None
     assert await store.get_client("in-use") is not None
     assert await store.get_client("fresh") is not None
+
+
+# ------------------------------------------------- the fetch never holds the DB
+
+
+def _tracking(session_factory):
+    """A session factory that counts sessions open right now."""
+    from contextlib import asynccontextmanager
+
+    state = {"open": 0}
+
+    @asynccontextmanager
+    async def factory():
+        state["open"] += 1
+        try:
+            async with session_factory() as s:
+                yield s
+        finally:
+            state["open"] -= 1
+
+    return factory, state
+
+
+async def test_no_database_session_is_held_while_fetching(session_factory):
+    """A slow metadata host must not pin a pooled connection: the fetch runs
+    with no session open."""
+    factory, state = _tracking(session_factory)
+    inner = fake_cimd()
+    seen_open = []
+
+    async def fetch(url):
+        seen_open.append(state["open"])
+        return await inner(url)
+
+    store = ClientStore(factory, fetch=fetch)
+    assert await store.get_client(CLAUDE_CIMD_URL) is not None
+    assert seen_open == [0]
+
+
+async def test_slow_fetch_is_cut_off_at_the_deadline(session_factory):
+    import asyncio
+    import time
+
+    async def stalls(url):
+        await asyncio.sleep(30)
+
+    store = ClientStore(session_factory, fetch=stalls, fetch_deadline=0.05)
+    started = time.monotonic()
+    assert await store.get_client(CLAUDE_CIMD_URL) is None
+    assert time.monotonic() - started < 2
+
+
+async def test_without_refetch_a_stale_copy_is_used_as_is(session_factory):
+    fetch = fake_cimd()
+    now = datetime.now()
+    await ClientStore(session_factory, fetch=fetch, now=lambda: now).get_client(CLAUDE_CIMD_URL)
+    later = ClientStore(session_factory, fetch=fetch, now=lambda: now + timedelta(days=30),
+                        refetch_stale=False)
+    assert (await later.get_client(CLAUDE_CIMD_URL)).client_name == "Claude"
+    assert fetch.calls == 1

@@ -44,7 +44,7 @@ WELL_KNOWN_AS = "/.well-known/oauth-authorization-server"
 WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource"
 AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"]
 
-_state = SimpleNamespace(provider=None, manager=None)
+_state = SimpleNamespace(provider=None, token_provider=None, manager=None)
 
 
 def configure(
@@ -58,14 +58,25 @@ def configure(
         from app.database import SessionLocal
 
         session_factory = SessionLocal
-    clients = ClientStore(session_factory, fetch=fetch or default_fetch)
-    _state.provider = AveryOAuthProvider(session_factory, clients)
+    fetch = fetch or default_fetch
+    _state.provider = AveryOAuthProvider(session_factory, ClientStore(session_factory, fetch=fetch))
+    # The token endpoint never fetches client metadata: a refresh must not
+    # wait on, or fail because of, the client's website.
+    _state.token_provider = AveryOAuthProvider(
+        session_factory, ClientStore(session_factory, fetch=fetch, refetch_stale=False)
+    )
 
 
 def provider() -> AveryOAuthProvider:
     if _state.provider is None:
         configure()
     return _state.provider
+
+
+def token_provider() -> AveryOAuthProvider:
+    if _state.token_provider is None:
+        configure()
+    return _state.token_provider
 
 
 # ------------------------------------------------------------------ discovery
@@ -131,7 +142,7 @@ async def _authorize(request: Request) -> Response:
 
 
 async def _token(request: Request) -> Response:
-    p = provider()
+    p = token_provider()
     return await TokenHandler(p, ClientAuthenticator(p)).handle(request)
 
 
@@ -187,6 +198,16 @@ async def running() -> AsyncIterator[None]:
             _state.manager = None
 
 
+def _host_ok(host: str) -> bool:
+    """Host names are case-insensitive and a default port is the same host, so
+    `AVERY.example.com:443` is `avery.example.com`."""
+    host = host.strip().lower()
+    for default_port in (":443", ":80"):
+        if host.endswith(default_port):
+            host = host[: -len(default_port)]
+    return _matches(host, [entry.lower() for entry in settings.mcp_allowed_host_list()])
+
+
 def _matches(value: str, allowed: list[str]) -> bool:
     for entry in allowed:
         if entry.endswith(":*"):
@@ -223,7 +244,7 @@ class McpEndpoint:
             response = _not_found()
         elif request.method != "POST":
             response = JSONResponse({"detail": "Method Not Allowed"}, status_code=405, headers={"Allow": "POST"})
-        elif not _matches(request.headers.get("host", ""), settings.mcp_allowed_host_list()):
+        elif not _host_ok(request.headers.get("host", "")):
             response = Response("Invalid Host header", status_code=421)
         elif "origin" in request.headers and not _matches(request.headers["origin"], _allowed_origins()):
             response = Response("Invalid Origin header", status_code=403)

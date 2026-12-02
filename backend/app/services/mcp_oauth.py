@@ -200,7 +200,7 @@ class AveryOAuthProvider:
             if grant is None or grant.client_id != client.client_id:
                 raise TokenError(error="invalid_grant", error_description="refresh token is invalid")
             granted = grant.scopes.split()
-            tokens = await oauth_grants.rotate(session, grant, now=now)
+            tokens = await oauth_grants.rotate(session, grant, refresh_token.token, now=now)
         return _token(tokens, granted)
 
     # ------------------------------------------------------------ verification

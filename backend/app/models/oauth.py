@@ -81,6 +81,10 @@ class OAuthGrant(Base):
     scopes: Mapped[str] = mapped_column(String(200), nullable=False)
     resource: Mapped[str] = mapped_column(String(512), nullable=False)
     refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # Per-grant secret: each refresh token is HMAC(salt, previous token), so a
+    # retried or concurrent refresh gets the same successor, and a stolen
+    # token alone cannot predict the next one.
+    refresh_salt: Mapped[str] = mapped_column(String(64), nullable=False)
     prev_refresh_token_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True, index=True
     )

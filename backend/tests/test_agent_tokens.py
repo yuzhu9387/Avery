@@ -255,7 +255,7 @@ async def test_list_hides_oauth_access_tokens(session):
     grant = OAuthGrant(
         user_id=user.id, client_id="https://claude.ai/oauth/x", client_name="Claude",
         client_kind="cimd", redirect_host="claude.ai", scopes="avery",
-        resource="https://avery.test/mcp", refresh_token_hash="h" * 64,
+        resource="https://avery.test/mcp", refresh_token_hash="h" * 64, refresh_salt="s" * 43,
     )
     session.add(grant)
     await session.flush()

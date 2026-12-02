@@ -110,6 +110,12 @@ async def test_wrong_host_is_421_before_auth(mcp_env):
     assert r.status_code == 421
 
 
+@pytest.mark.parametrize("host", ["AVERY.TEST", "avery.test:443", "Avery.Test:443"])
+async def test_host_check_ignores_case_and_the_default_port(mcp_env, host):
+    r = await mcp_rpc(mcp_env.make(), None, "tools/list", headers={"Host": host})
+    assert r.status_code == 401
+
+
 async def test_allowed_hosts_setting_overrides(mcp_env, monkeypatch):
     monkeypatch.setattr(settings, "mcp_allowed_hosts", "avery-xyz.a.run.app")
     r = await mcp_rpc(mcp_env.make(), None, "tools/list", headers={"Host": "avery-xyz.a.run.app"})
