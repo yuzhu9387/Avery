@@ -97,6 +97,16 @@ async def revoke(session: AsyncSession, user: User, token_id: int) -> bool:
     row = (await session.scalars(stmt)).first()
     if row is None or row.revoked_at is not None:
         return False
+    if row.oauth_grant_id is not None:
+        # An OAuth access token: revoking just this row would only last until
+        # the client's next refresh. Revoke the whole grant instead.
+        from app.models import OAuthGrant
+        from app.services import oauth_grants
+
+        grant = await session.get(OAuthGrant, row.oauth_grant_id)
+        if grant is not None:
+            await oauth_grants.revoke_grant(session, grant)
+            return True
     row.revoked_at = datetime.now()
     await session.commit()
     return True
