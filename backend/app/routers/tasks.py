@@ -114,8 +114,8 @@ async def update_task(task_id: int, data: TaskUpdate, scope: Scope = "this",
 @router.put("/{task_id}/repeat", response_model=RepeatChangeOut)
 async def set_repeat(task_id: int, data: RepeatSet, session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)):
-    """Start, change or stop this task's series. A change applies to the whole
-    series (past included); null stops it from this occurrence on."""
+    """Start, change or stop this task's series. A change applies from today on
+    (the past is left as it was); null stops it from this occurrence on."""
     try:
         result = await service.set_repeat(session, task_id, user.id, data.repeat)
     except ValueError as exc:

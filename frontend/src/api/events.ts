@@ -15,7 +15,7 @@ export const createEvent = (body: Partial<AveryEvent> & { repeat?: RepeatSpec })
 export const updateEvent = (id: number, body: Partial<AveryEvent>, scope?: SeriesScope) =>
   apiSend<AveryEvent>('PATCH', `/events/${id}${scopeQuery(scope)}`, body)
 
-/** Start, change (whole series) or, with null, stop the event's repeat. */
+/** Start, change (from today on) or, with null, stop the event's repeat. */
 export const setEventRepeat = (id: number, repeat: RepeatSpec | null) =>
   apiSend<RepeatChange>('PUT', `/events/${id}/repeat`, { repeat })
 

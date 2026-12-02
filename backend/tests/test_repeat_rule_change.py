@@ -38,88 +38,103 @@ async def _put(client, kind, row_id, repeat):
     return await client.put(f"/api/{kind}/{row_id}/repeat", json={"repeat": repeat})
 
 
-async def test_rule_change_keeps_matching_completion(client, session):
-    first = await _weekly_event(client)
-    rule_id = first["repeat_rule_id"]
-    rows = await _by_day(session, Event, rule_id)
-    monday_done = rows[START]
-    await client.post(f"/api/events/{monday_done.id}/complete")
+async def _series_by_day(session, model, name_field, name):
+    """Every occurrence of the series across the rule split a change makes (past on
+    the old rule, today on on the new one), keyed by index date."""
+    session.expire_all()
+    rows = (await session.scalars(
+        select(model).where(getattr(model, name_field) == name, model.repeat_index_date.is_not(None))
+    )).all()
+    return {r.repeat_index_date: r for r in rows}
+
+
+NEXT_MONDAY = MONDAY + timedelta(weeks=1)
+
+
+async def test_rule_change_applies_from_today_and_leaves_the_past(client, session):
+    """User ruling: changing the rule rewrites nothing before today — past
+    occurrences keep their days, completion and notes; no past dates are added."""
+    first = await _weekly_event(client)  # Mon + Wed since two weeks back
+    rows = await _by_day(session, Event, first["repeat_rule_id"])
+    done_id = rows[START].id
+    await client.post(f"/api/events/{done_id}/complete")
+    past_wednesday = START + timedelta(days=2)
+
     resp = await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1, 5]})
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["rule"]["weekdays"] == [1, 5]
-    assert body["item_id"] == first["id"]
-    rows = await _by_day(session, Event, rule_id)
-    assert rows[START].id == monday_done.id
-    assert rows[START].completed_at is not None
+    assert resp.json()["rule"]["weekdays"] == [1, 5]
 
-
-async def test_rule_change_removes_non_matching_and_generates_missing(client, session):
-    first = await _weekly_event(client)
-    rule_id = first["repeat_rule_id"]
-    await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1, 5]})
-    rows = await _by_day(session, Event, rule_id)
-    assert {d.isoweekday() for d in rows} == {1, 5}
-    # Past Fridays are generated too: a rule change is "all", past included.
-    assert START + timedelta(days=4) in rows
-    assert all(r.start_at.hour == 7 for r in rows.values())
+    rows = await _series_by_day(session, Event, "title", "Gym")
+    past = {d: r for d, r in rows.items() if d < TODAY}
+    future = {d: r for d, r in rows.items() if d >= TODAY}
+    assert rows[START].id == done_id and rows[START].completed_at is not None
+    assert past_wednesday in past  # a past Wednesday survives the switch to Mon/Fri
+    assert not any(d.isoweekday() == 5 for d in past)  # no past Fridays generated
+    assert {d.isoweekday() for d in future} == {1, 5}
 
 
 async def test_rule_change_keeps_detached(client, session):
     first = await _weekly_event(client)
-    rule_id = first["repeat_rule_id"]
-    rows = await _by_day(session, Event, rule_id)
-    wed = rows[START + timedelta(days=2)]
-    await client.patch(f"/api/events/{wed.id}", json={"title": "Gym with Sam"})
+    rows = await _by_day(session, Event, first["repeat_rule_id"])
+    wed_id = rows[NEXT_MONDAY + timedelta(days=2)].id
+    await client.patch(f"/api/events/{wed_id}", json={"title": "Gym with Sam"})
     await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1]})
-    rows = await _by_day(session, Event, rule_id)
-    assert rows[START + timedelta(days=2)].title == "Gym with Sam"
-    assert {d.isoweekday() for d, r in rows.items() if not r.repeat_detached} == {1}
+    session.expire_all()
+    kept = await session.get(Event, wed_id)
+    assert kept.title == "Gym with Sam"
+    rows = await _series_by_day(session, Event, "title", "Gym")
+    assert {d.isoweekday() for d, r in rows.items() if d >= TODAY and not r.repeat_detached} == {1}
+
+
+async def test_rule_change_from_a_past_occurrence_points_at_the_next_one(client, session):
+    first = await _weekly_event(client)
+    resp = await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1]})
+    body = resp.json()
+    shown = await session.get(Event, body["item_id"])
+    assert shown.repeat_index_date >= TODAY
+    assert shown.repeat_index_date.isoweekday() == 1
 
 
 async def test_rule_change_deleting_the_viewed_row_points_at_the_nearest(client, session):
     first = await _weekly_event(client)
     rows = await _by_day(session, Event, first["repeat_rule_id"])
-    wed = rows[MONDAY + timedelta(days=2)]
+    wed = rows[NEXT_MONDAY + timedelta(days=2)]
     resp = await _put(client, "events", wed.id, {"freq": "weekly", "weekdays": [1]})
     body = resp.json()
     assert body["item_id"] != wed.id
     nearest = await session.get(Event, body["item_id"])
-    assert nearest.repeat_index_date == MONDAY + timedelta(weeks=1)
+    assert nearest.repeat_index_date == NEXT_MONDAY + timedelta(weeks=1)
 
 
 async def test_until_change_trims_and_extends(client, session):
     first = await _weekly_event(client, weekdays=(1,))
-    rule_id = first["repeat_rule_id"]
-    until = MONDAY + timedelta(weeks=1)
+    until = MONDAY + timedelta(weeks=2)
     await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1], "until": until.isoformat()})
-    assert max(await _by_day(session, Event, rule_id)) == until
+    assert max(await _series_by_day(session, Event, "title", "Gym")) == until
     await _put(client, "events", first["id"], {"freq": "weekly", "weekdays": [1]})
-    assert max(await _by_day(session, Event, rule_id)) > until
+    assert max(await _series_by_day(session, Event, "title", "Gym")) > until
 
 
-async def test_task_rule_change_archives_and_unlinks_non_matching(client, session):
+async def test_task_rule_change_keeps_past_and_archives_future_non_matching(client, session):
     task = (
         await client.post(
             "/api/tasks",
             json={"name": "Stretch", "planned_date": START.isoformat(), "repeat": {"freq": "daily"}},
         )
     ).json()
-    rule_id = task["repeat_rule_id"]
-    rows = await _by_day(session, Task, rule_id)
-    tuesday_id = rows[START + timedelta(days=1)].id
-    await client.patch(f"/api/tasks/{tuesday_id}", json={"status": "done"})
+    rows = await _by_day(session, Task, task["repeat_rule_id"])
+    past_tuesday_id = rows[START + timedelta(days=1)].id
+    future_tuesday_id = rows[NEXT_MONDAY + timedelta(days=1)].id
+    await client.patch(f"/api/tasks/{past_tuesday_id}", json={"status": "done"})
     resp = await _put(client, "tasks", task["id"], {"freq": "weekly", "weekdays": [1, 3]})
     assert resp.status_code == 200, resp.text
-    rows = await _by_day(session, Task, rule_id)
-    assert {d.isoweekday() for d in rows} == {1, 3}
     session.expire_all()
-    gone = await session.get(Task, tuesday_id)
+    past = await session.get(Task, past_tuesday_id)
+    assert (past.status, past.repeat_rule_id is not None) == ("done", True)
+    gone = await session.get(Task, future_tuesday_id)
     assert (gone.status, gone.repeat_rule_id) == ("archived", None)
-    assert gone.completed_at is not None
-    # Unlinked, so a later change back to daily regenerates Tuesdays.
-    await _put(client, "tasks", task["id"], {"freq": "daily"})
-    assert START + timedelta(days=1) in await _by_day(session, Task, rule_id)
+    rows = await _series_by_day(session, Task, "name", "Stretch")
+    assert {d.isoweekday() for d, r in rows.items() if d >= TODAY} == {1, 3}
 
 
 async def test_set_repeat_on_plain_event_starts_series_here(client, session):

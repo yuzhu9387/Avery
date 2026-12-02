@@ -77,7 +77,8 @@ async def avery_tasks(
     changes the rest, "all" every occurrence, past ones included. A status
     change is always just that occurrence's. Moving to another planned_date
     is "this" only. To change the pattern itself (days, interval, end date),
-    pass `repeat` on update -- that always applies to the whole series;
+    pass `repeat` on update -- that applies to the series from today on
+    (the past stays as it was);
     {"freq": "none"} stops it from this occurrence on. Archive with scope
     "all" ends the series. action="series" lists an occurrence's next 10 and
     last 10 siblings (done or missed).

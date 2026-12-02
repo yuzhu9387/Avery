@@ -17,8 +17,9 @@ const SURFACE = { background: 'var(--surface)' }
 /**
  * The Repeat row: None / Daily / Weekly (weekday picker) / Monthly, every N, ends
  * never or on a date. Unlike the other rows it does not save itself on every
- * change: a rule change reaches every occurrence (past ones included) and removes
- * the ones that no longer match, so a half-made choice must never be applied. The
+ * change: a rule change reaches every occurrence from today on (the past is left as
+ * it was) and removes the ones that no longer match, so a half-made choice must
+ * never be applied. The
  * draft is applied with Save; Cancel puts it back.
  *
  * `day` is the item's own day: a new rule's weekday / day of month default to it,
@@ -171,7 +172,7 @@ export function RepeatEditor({
             onClick={() => onSave(spec ?? null)}
             className="rounded-[8px] bg-[var(--pale)] px-2 py-0.5 font-medium text-ink transition-opacity hover:opacity-80 disabled:opacity-50"
           >
-            {pending ? 'Saving…' : saved && spec ? 'Save for all' : 'Save'}
+            {pending ? 'Saving…' : saved && spec ? 'Save from today' : 'Save'}
           </button>
           <button
             type="button"

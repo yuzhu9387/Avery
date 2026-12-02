@@ -12,7 +12,7 @@ export const createTask = (body: Partial<Task> & { after_id?: number; repeat?: R
 export const updateTask = (id: number, body: TaskPatch, scope?: SeriesScope) =>
   apiSend<Task>('PATCH', `/tasks/${id}${scopeQuery(scope)}`, body)
 
-/** Start, change (whole series) or, with null, stop the task's repeat. */
+/** Start, change (from today on) or, with null, stop the task's repeat. */
 export const setTaskRepeat = (id: number, repeat: RepeatSpec | null) =>
   apiSend<RepeatChange>('PUT', `/tasks/${id}/repeat`, { repeat })
 

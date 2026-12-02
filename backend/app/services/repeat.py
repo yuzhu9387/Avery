@@ -604,10 +604,12 @@ async def change_repeat(
     stopped) and the id of the occurrence to show next. Flushes, never commits.
 
     - Not in a series + spec: start one from this row (see `start_series`).
-    - In a series + spec: a rule change is "all" by definition — the series keeps
-      its start; non-detached occurrences that no longer match are removed, the
-      missing ones generated, matching ones kept exactly as they are (completion
-      included). Detached occurrences always stay.
+    - In a series + spec: a rule change applies from today on (user ruling). Past
+      occurrences stay untouched on the old rule, which ends yesterday; from today,
+      non-detached occurrences that no longer match are removed, the missing ones
+      generated, matching ones kept exactly as they are (completion included).
+      Detached occurrences always stay. Changed from a past occurrence, the item to
+      show next is the nearest one on the new rule.
     - In a series + null: stop repeating from here — the series ends the day
       before, later non-detached occurrences are removed (tasks archived), and
       this row becomes a standalone item.
@@ -636,7 +638,13 @@ async def change_repeat(
             await session.flush()
         return None, row.id
 
-    pattern = spec_pattern(spec, rule.starts_on, anchor=row.repeat_index_date)
+    # User ruling: a rule change applies from today on. Occurrences before today stay
+    # exactly as they are (days, completion, notes) on the old rule, which now ends
+    # yesterday; the change lands on a continuation of the series starting today, so
+    # nothing in the past is removed or generated.
+    if rule.starts_on < today:
+        rule = await split(session, rule, today)
+    pattern = spec_pattern(spec, rule.starts_on, anchor=max(row.repeat_index_date, today))
     rule.freq = pattern.freq
     rule.interval = pattern.interval
     rule.weekdays = list(pattern.weekdays)
@@ -651,7 +659,7 @@ async def change_repeat(
         await _remove(session, other)
     await session.flush()
     await extend_rule(session, rule, horizon(today))
-    if not removed_self:
+    if not removed_self and row.repeat_rule_id == rule.id:
         return rule, row.id
     left = await occurrences(session, rule)
     after = [o for o in left if o.repeat_index_date >= viewed]

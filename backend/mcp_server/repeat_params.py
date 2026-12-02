@@ -20,7 +20,8 @@ REPEAT_DESCRIPTION = (
     'default the item\'s own weekday), "month_day": 1..31 (monthly only; default the '
     'item\'s own day; months without that day are skipped), "until": "YYYY-MM-DD" '
     '(last day, optional)}. On create: makes a series starting on the item\'s own day. '
-    'On update: changes the WHOLE series\' rule (past included; done states kept), '
+    'On update: changes the series\' rule from today on (occurrences before today stay '
+    'exactly as they were), '
     'or starts one from this item. {"freq": "none"} stops repeating from this '
     "occurrence on."
 )
