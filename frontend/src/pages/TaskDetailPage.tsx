@@ -8,6 +8,7 @@ import type { Channel, Reminder, TaskStatus } from '../api/types'
 import { Field } from '../components/Field'
 import { Modal } from '../components/Modal'
 import { TagChip } from '../components/TagChip'
+import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
 import { TaskForm } from '../components/TaskForm'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
 import { useTagMap } from '../hooks/useTags'
@@ -146,6 +147,8 @@ function TaskDetail({ taskId }: { taskId: number }) {
           className={INPUT}
         />
       </Field>
+
+      <TaskFieldsSection task={task} />
 
       {/* The number the user came for. It comes from the API, not a client-side
        *  sum over events, so it can never disagree with the Review page's ratios —
