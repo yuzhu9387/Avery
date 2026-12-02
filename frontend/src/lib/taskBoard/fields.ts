@@ -53,7 +53,9 @@ function make(
 }
 
 const BUILT_INS: BoardField[] = [
-  make('start', 'Start time', 'date', false),
+  // Key kept as 'start' so saved view settings keep working; it is the task's own
+  // planned day and time now.
+  make('start', 'Planned', 'date', false),
   make('due', 'Due date', 'date', true),
   make('category', 'Category', 'category', false),
   make('priority', 'Priority', 'priority', true),

@@ -3,7 +3,7 @@ import type { Tag, TaskField } from '../../api/types'
 import type { updateTask } from '../../api/tasks'
 import { boardFields } from './fields'
 import { dropPatch, groupTasks, visibleGroups } from './group'
-import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
+import { mkCtx, mkTask } from './helpers.testutil'
 
 const tag = (id: number, over: Partial<Tag> = {}): Tag => ({
   id,
@@ -108,10 +108,9 @@ describe('groupTasks', () => {
     expect(gs.every((g) => g.drop === null)).toBe(true)
   })
 
-  it('due falls back to the latest event end', () => {
-    const c = mkCtx('2026-12-02', [mkEvent(1, '2026-12-03T09:00:00', '2026-12-03T10:00:00')])
-    const gs = groupTasks([mkTask({ id: 1 })], 'due', { ...base, ctx: c })
-    expect(keys(gs)).toEqual(['this_week'])
+  it('due never falls back to a planned day or a linked event', () => {
+    const gs = groupTasks([mkTask({ id: 1, planned_date: '2026-12-03' })], 'due', base)
+    expect(keys(gs)).toEqual(['none'])
   })
 
   it('weeks start Monday for this_week / next_week buckets', () => {
@@ -130,13 +129,14 @@ describe('groupTasks', () => {
     ])
   })
 
-  it('start buckets use the earliest event start date', () => {
-    const c = mkCtx('2026-12-02', [
-      mkEvent(1, '2026-12-01T23:00:00', '2026-12-02T01:00:00'),
-      mkEvent(2, '2026-12-02T09:00:00', '2026-12-02T10:00:00'),
-      mkEvent(3, '2026-12-20T09:00:00', '2026-12-20T10:00:00'),
-    ])
-    const gs = groupTasks([1, 2, 3, 4].map((id) => mkTask({ id })), 'start', { ...base, ctx: c })
+  it('start buckets use the planned date', () => {
+    const ts = [
+      mkTask({ id: 1, planned_date: '2026-12-01', planned_time: '23:00:00' }),
+      mkTask({ id: 2, planned_date: '2026-12-02' }),
+      mkTask({ id: 3, planned_date: '2026-12-20', planned_time: '09:00:00' }),
+      mkTask({ id: 4 }),
+    ]
+    const gs = groupTasks(ts, 'start', base)
     expect(keys(gs)).toEqual(['past', 'today', 'later', 'none'])
   })
 })

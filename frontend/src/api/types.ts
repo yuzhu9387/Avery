@@ -2,7 +2,6 @@ export type Verdict = 'pass' | 'over' | 'under'
 export type TaskStatus = 'todo' | 'doing' | 'done' | 'archived'
 export type Priority = 'low' | 'normal' | 'high'
 export type EventSource = 'routine' | 'manual' | 'agent' | 'google' | 'lark'
-export type EventKind = 'event' | 'task'
 export type Channel = 'inapp' | 'lark' | 'both'
 
 export interface Tag {
@@ -22,8 +21,11 @@ export interface Task {
   status: TaskStatus
   due_date: string | null
   est_minutes: number | null
-  is_floating: boolean
   priority: Priority
+  /** The day the task shows on the calendar ("YYYY-MM-DD"); null = unscheduled. */
+  planned_date: string | null
+  /** Optional start time on planned_date ("HH:MM:SS"); it then spans est_minutes. */
+  planned_time: string | null
   created_at: string
   completed_at: string | null
   updated_at: string
@@ -31,6 +33,11 @@ export interface Task {
   custom_fields: Record<string, CustomFieldValue>
   /** Set when the task is a session of a plan. */
   plan_id?: number | null
+  /** Set on an occurrence of a repeating series (the rule, and the day it was made
+   *  for); `repeat_detached` once it was edited on its own. */
+  repeat_rule_id?: number | null
+  repeat_index_date?: string | null
+  repeat_detached?: boolean
 }
 
 export type CustomFieldValue = string | number | boolean | string[]
@@ -166,9 +173,7 @@ export interface TaskViewSettingsDoc {
 
 export interface AveryEvent {
   id: number
-  /** `null` for a plain calendar event or a routine-materialized event — only a
-   *  `kind: 'task'` card (or an event explicitly scheduled onto an existing to-do)
-   *  carries a Task. */
+  /** Optional: the to-do this time was spent on (hour totals only). */
   task_id: number | null
   /** The event's own display name — always non-empty, regardless of whether it has
    *  a linked Task. */
@@ -184,8 +189,49 @@ export interface AveryEvent {
    *  the top of its day and excluded from every ratio. */
   all_day: boolean
   notes: string
-  kind: EventKind
   completed_at: string | null
+  /** Set on an occurrence of a repeating series (the rule, and the day it was made
+   *  for); `repeat_detached` once it was edited on its own. */
+  repeat_rule_id?: number | null
+  repeat_index_date?: string | null
+  repeat_detached?: boolean
+}
+
+export type RepeatFreq = 'daily' | 'weekly' | 'monthly'
+
+/** How a series repeats; it starts on the item's own day. */
+export interface RepeatSpec {
+  freq: RepeatFreq
+  interval: number
+  /** ISO weekdays, 1 = Mon .. 7 = Sun (weekly). */
+  weekdays: number[]
+  /** Day of the month (monthly); months without it are skipped. */
+  month_day: number | null
+  /** Last day (inclusive), or null for never. */
+  until: string | null
+}
+
+export interface RepeatRule extends RepeatSpec {
+  id: number
+  kind: 'event' | 'task'
+  starts_on: string
+  reminder_offsets: number[]
+}
+
+/** How far an edit or delete of a series occurrence reaches. */
+export type SeriesScope = 'this' | 'following' | 'all'
+
+export interface RepeatChange {
+  rule: RepeatRule | null
+  /** The occurrence to show now (the edited one unless the change removed it). */
+  item_id: number | null
+}
+
+/** A series' other occurrences: the next 10 and the last 10. */
+export interface Series<T> {
+  rule: RepeatRule | null
+  upcoming: T[]
+  past: T[]
 }
 
 export interface RoutineBlock {
@@ -291,13 +337,51 @@ export interface Report {
   created_at: string
 }
 
+/** A reminder is about exactly one event or one task (the other id is null). */
 export interface Reminder {
   id: number
-  task_id: number
+  task_id: number | null
+  event_id: number | null
+  /** The stored fire time. Derived from the target's start when `offset_minutes`
+   *  is set (and moved with it until sent); fixed otherwise. */
   remind_at: string
+  /** Minutes before the target's start, or null for a fixed-time reminder. */
+  offset_minutes: number | null
   channel: Channel
   sent_at: string | null
+  read_at: string | null
   dismissed_at: string | null
+}
+
+/** Exactly one target and exactly one time. */
+export type ReminderTarget = { event_id: number } | { task_id: number }
+export type ReminderCreate = ReminderTarget & ({ offset_minutes: number } | { remind_at: string })
+
+export interface ReminderUpdate {
+  remind_at?: string
+  offset_minutes?: number
+  dismissed_at?: string | null
+  read?: boolean
+}
+
+/** A delivered reminder (sent, not dismissed), as the notification bell lists it. */
+export interface AppNotification {
+  /** The reminder's id. */
+  id: number
+  remind_at: string
+  sent_at: string
+  read_at: string | null
+  offset_minutes: number | null
+  target: {
+    kind: 'event' | 'task'
+    id: number
+    title: string
+    /** The target's start; for an untimed task (`timed: false`) its day at 09:00;
+     *  null for a task with no planned day. */
+    start_at: string | null
+    timed: boolean
+    done: boolean
+  }
 }
 
 export interface WeekPayload {
@@ -305,6 +389,8 @@ export interface WeekPayload {
   week_end: string
   materialized: boolean
   events: AveryEvent[]
+  /** Planned in the week, overdue (current week), or finished late in the week. */
+  tasks: Task[]
 }
 
 export interface MonthDay {

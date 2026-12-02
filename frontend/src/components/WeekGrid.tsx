@@ -1,6 +1,9 @@
 import { useCallback, useRef } from 'react'
 
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem, StripEntry } from '../lib/calendarItems'
+import type { Task } from '../api/types'
+import { TaskStrip } from './TaskStrip'
 import type { DragDraft } from '../hooks/useEventDrag'
 import type { GestureOrigin } from '../hooks/useCardGestures'
 import { useCardGestures } from '../hooks/useCardGestures'
@@ -48,7 +51,7 @@ function GridCard({
   onDragStart,
   onPointerDownResize,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string
@@ -61,9 +64,9 @@ function GridCard({
   columnSpan: number
   isDragging: boolean
   dragOffset?: { dx: number; dy: number }
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onPointerDownResize?: (e: React.PointerEvent, edge: 'start' | 'end') => void
 }) {
   // Open and toggle-complete are deferred (up to DOUBLE_CLICK_MS after pointer-up),
@@ -165,19 +168,27 @@ export function WeekGrid({
   pxPerHour,
   columnPx,
   scrollRef,
+  strip,
+  onStripToggle,
+  onStripOpen,
 }: {
   weekStart: Date
-  events: AveryEvent[]
+  events: CalendarItem[]
+  /** Untimed / overdue / late-finished tasks per day ("YYYY-MM-DD"), shown in a
+   *  fixed-height strip under the date. Omitted or empty: no strip at all. */
+  strip?: Map<string, StripEntry[]>
+  onStripToggle?: (task: Task, point: { x: number; y: number }) => void
+  onStripOpen?: (task: Task) => void
   tagMap: Map<number, Tag>
   /** Opens the detail page for a card after a single, un-repeated press. */
-  onOpen: (event: AveryEvent) => void
+  onOpen: (event: CalendarItem) => void
   /** Toggles completion; `point` is the viewport coordinate the confetti burst
    *  should originate from. */
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
   /** A press held past the long-press threshold — the card has lifted into a drag. */
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onEventPointerDownResize?: (
-    event: AveryEvent,
+    event: CalendarItem,
   ) => (e: React.PointerEvent, edge: 'start' | 'end') => void
   /** A press that reached the empty column — including the gutter strip every card
    *  leaves free down its right side — rather than a card or resize handle. */
@@ -195,6 +206,8 @@ export function WeekGrid({
   scrollRef?: React.Ref<HTMLDivElement>
 }) {
   const marks = hourMarks()
+  // Every day gets the same strip height (or none), so the header row stays even.
+  const showStrip = !!strip && strip.size > 0
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
   const todayKey = formatDate(new Date())
   const todayIndex = days.findIndex((d) => formatDate(d) === todayKey)
@@ -209,15 +222,15 @@ export function WeekGrid({
   // background bands and stay OUT of the overlap layout, so a real event placed on
   // top of "Work" does not split into columns against it — the band is the ground
   // the day is drawn on, the events are what actually happened.
-  const backgroundByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
+  const backgroundByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
     { length: 7 },
     () => [],
   )
-  const segmentsByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
+  const segmentsByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
     { length: 7 },
     () => [],
   )
-  const allDayByDay: AveryEvent[][] = Array.from({ length: 7 }, () => [])
+  const allDayByDay: CalendarItem[][] = Array.from({ length: 7 }, () => [])
   for (const event of events) {
     if (event.all_day) {
       // A day marker, not allocated time: pin it as a banner instead of a block —
@@ -247,7 +260,7 @@ export function WeekGrid({
   // it was given them, so this zips back onto `event` positionally rather than
   // by any id.
 
-  const laidOutByDay: { event: AveryEvent; segment: LaidOutSegment }[][] = segmentsByDay.map(
+  const laidOutByDay: { event: CalendarItem; segment: LaidOutSegment }[][] = segmentsByDay.map(
     (dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -260,7 +273,7 @@ export function WeekGrid({
   // a real event laid on top of a routine block still renders full-span — only two
   // routine blocks overlapping *each other* now split width instead of drawing on
   // top of one another.
-  const laidOutBackgroundByDay: { event: AveryEvent; segment: LaidOutSegment }[][] =
+  const laidOutBackgroundByDay: { event: CalendarItem; segment: LaidOutSegment }[][] =
     backgroundByDay.map((dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -323,6 +336,10 @@ export function WeekGrid({
                 <button
                   key={`allday-${event.id}`}
                   type="button"
+                  // The popover anchors here, and a second click closes it rather
+                  // than counting as an outside click.
+                  data-event-id={event.id}
+                  data-panel-anchor=""
                   onClick={() => onOpen(event)}
                   className="mt-0.5 block w-full truncate rounded-[4px] px-1 text-left text-[9px] font-medium leading-[14px] text-white"
                   style={{
@@ -339,6 +356,13 @@ export function WeekGrid({
                 </button>
               ))}
               </div>
+              {showStrip && (
+                <TaskStrip
+                  entries={strip?.get(formatDate(d)) ?? []}
+                  onToggle={(task, point) => onStripToggle?.(task, point)}
+                  onOpen={(task) => onStripOpen?.(task)}
+                />
+              )}
             </div>
           )
         })}
@@ -526,7 +550,7 @@ function RoutineBand({
   columnSpan,
   tagMap,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   /** Which of `columnCount` side-by-side slots this band sits in, when it
    *  overlaps another routine block in time. */

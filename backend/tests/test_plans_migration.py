@@ -14,7 +14,7 @@ from app.config import settings
 
 BACKEND = Path(__file__).resolve().parent.parent
 PLAN_TABLES = {"plans", "plan_checkins"}
-TASK_COLUMNS = {"plan_id", "planned_time", "result"}
+TASK_COLUMNS = {"plan_id", "result"}
 
 
 def _config() -> Config:
@@ -49,7 +49,7 @@ def test_upgrade_downgrade_upgrade(tmp_path, monkeypatch):
     assert {"description", "goals", "day_notes"} <= plan_columns
     assert not ({"goal", "why"} & plan_columns)
 
-    command.downgrade(_config(), "5c1e0a7b3d92")
+    command.downgrade(_config(), "e5b9d3a7c1f2")
     tables, task_columns, _ = _inspect(db_file)
     assert not (PLAN_TABLES & tables)
     assert not (TASK_COLUMNS & task_columns)

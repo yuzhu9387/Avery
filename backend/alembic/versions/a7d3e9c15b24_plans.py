@@ -1,12 +1,12 @@
 """plans, plan_checkins, and the plan columns on tasks
 
-A plan's sessions are ordinary tasks: `tasks.plan_id` links one to its plan,
-`planned_time` is when it is meant to happen until it is on the calendar, and
-`result` is what happened. Goals, criteria, phases and day notes are small JSON
-lists on the plan itself.
+A plan's sessions are ordinary tasks: `tasks.plan_id` links one to its plan and
+`result` is what happened. When a session is meant to happen is the task's own
+planned date and time (a1c4e7d2b9f0). Goals, criteria, phases and day notes are
+small JSON lists on the plan itself.
 
 Revision ID: a7d3e9c15b24
-Revises: 5c1e0a7b3d92
+Revises: e5b9d3a7c1f2
 """
 
 import sqlalchemy as sa
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a7d3e9c15b24"
-down_revision = "5c1e0a7b3d92"
+down_revision = "e5b9d3a7c1f2"
 branch_labels = None
 depends_on = None
 
@@ -77,7 +77,6 @@ def upgrade() -> None:
         _create_tables()
     with op.batch_alter_table("tasks") as batch:
         batch.add_column(sa.Column("plan_id", sa.Integer(), nullable=True))
-        batch.add_column(sa.Column("planned_time", sa.Time(), nullable=True))
         batch.add_column(sa.Column("result", sa.Text(), nullable=False, server_default=""))
         batch.create_foreign_key(
             "fk_tasks_plan_id", "plans", ["plan_id"], ["id"], ondelete="SET NULL"
@@ -90,7 +89,6 @@ def downgrade() -> None:
         batch.drop_index("ix_tasks_plan_id")
         batch.drop_constraint("fk_tasks_plan_id", type_="foreignkey")
         batch.drop_column("result")
-        batch.drop_column("planned_time")
         batch.drop_column("plan_id")
     op.drop_index("ix_plan_checkins_plan_id", table_name="plan_checkins")
     op.drop_table("plan_checkins")

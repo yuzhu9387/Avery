@@ -11,7 +11,7 @@ def _event(**over) -> dict:
     base = {
         "id": 1, "task_id": None, "title": "Dentist",
         "start_at": "2026-08-12T09:00:00", "end_at": "2026-08-12T10:00:00",
-        "tag_ids": [], "kind": "event", "completed_at": None, "source": "agent",
+        "tag_ids": [], "completed_at": None, "source": "agent",
         "routine_block_id": None, "external_id": None, "all_day": False, "notes": "",
     }
     base.update(over)
@@ -39,21 +39,7 @@ async def test_create_sends_agent_source_and_naive_times():
     assert (method, path) == ("POST", "/api/events")
     assert body["title"] == "Dentist"
     assert body["source"] == "agent"
-    assert body["kind"] == "event"
-
-
-async def test_create_task_card_sends_name_as_both_title_and_task_name():
-    """kind='task' mints a backing Task. Avery <=2026-08-17 read the name only
-    from task_name and 500'd on a title-only body; sending both is correct on
-    every version."""
-    calls = _install(lambda r: httpx.Response(201, json=_event(kind="task")))
-    await avery_events(
-        action="create", title="Renew passport", kind="task",
-        start_at="2026-08-12T09:00:00", end_at="2026-08-12T10:00:00",
-    )
-    body = calls[0][3]
-    assert body["title"] == "Renew passport"
-    assert body["task_name"] == "Renew passport"
+    assert "kind" not in body
 
 
 async def test_create_with_task_id_does_not_require_title():
@@ -107,13 +93,6 @@ async def test_complete_and_uncomplete_hit_their_routes():
     await avery_events(action="uncomplete", event_id=1)
     assert calls[0][:2] == ("POST", "/api/events/1/complete")
     assert calls[1][:2] == ("POST", "/api/events/1/uncomplete")
-
-
-async def test_roll_over_posts_ids_and_target_date():
-    calls = _install(lambda r: httpx.Response(200, json=[_event()]))
-    await avery_events(action="roll_over", event_ids=[1, 2], to_date="2026-08-13")
-    assert calls[0][:2] == ("POST", "/api/events/roll-over")
-    assert calls[0][3] == {"event_ids": [1, 2], "to_date": "2026-08-13"}
 
 
 async def test_unknown_action_lists_the_valid_ones_without_calling_avery():

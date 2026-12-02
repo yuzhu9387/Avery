@@ -3,13 +3,21 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { errorMessage } from '../api/client'
-import { deleteEvent, getEvent, updateEvent } from '../api/events'
+import { deleteEvent, getEvent, getEventSeries, setEventRepeat, updateEvent } from '../api/events'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
+import type { RepeatSpec, SeriesScope } from '../api/types'
+import { RepeatEditor, repeatEditorKey } from '../components/RepeatEditor'
+import { SeriesLists } from '../components/SeriesLists'
+import { useSeriesScope } from '../components/SeriesScopeDialog'
+import { RemindersRow } from '../components/RemindersRow'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
+import { useTasks } from '../hooks/useTasks'
+import { sourceLabel } from '../lib/cardPopover'
 import { parseLocal, resolveDayTimeRange } from '../lib/datetime'
+import { canRepeatEvent, eventSeriesEntry, specFromRule } from '../lib/repeatDraft'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const toTimeInput = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`
@@ -43,9 +51,26 @@ export default function EventDetailPage() {
   const [tagIdsDraft, setTagIdsDraft] = useState<number[] | null>(null)
 
   const event = useQuery({ queryKey: qk.event(id), queryFn: () => getEvent(id) })
+  const repeatable = !!event.data && canRepeatEvent(event.data)
+  const inSeries = event.data?.repeat_rule_id != null
+  // The series' rule (for the Repeat row) and its other occurrences (Upcoming / Past).
+  const series = useQuery({
+    queryKey: qk.eventSeries(id),
+    queryFn: () => getEventSeries(id),
+    enabled: repeatable,
+  })
+  // Edits and the delete of a series occurrence ask how far they reach.
+  const { ask, dialog } = useSeriesScope(inSeries, 'event')
+  // The to-dos this time could have been spent on. Peers: linking only records it.
+  const tasksQuery = useTasks({ include_archived: false })
+
+  const saveLink = useMutation({
+    mutationFn: ({ body, scope }: { body: { task_id: number | null }; scope: SeriesScope }) => updateEvent(id, body, scope),
+    onSuccess: () => invalidateCalendar(queryClient),
+  })
 
   const remove = useMutation({
-    mutationFn: () => deleteEvent(id),
+    mutationFn: (scope: SeriesScope) => deleteEvent(id, scope),
     onSuccess: () => {
       invalidateCalendar(queryClient)
       navigate('/')
@@ -55,23 +80,33 @@ export default function EventDetailPage() {
   // `updateEvent` isn't wrapped by `useEventMutations`, so this page wires its own
   // invalidation through the same shared helper every other write uses.
   const saveTimes = useMutation({
-    mutationFn: (body: { start_at: string; end_at: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { start_at: string; end_at: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveName = useMutation({
-    mutationFn: (body: { title: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { title: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveTags = useMutation({
-    mutationFn: (body: { tag_ids: number[] }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { tag_ids: number[] }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveNotes = useMutation({
-    mutationFn: (body: { notes: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { notes: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
+  })
+
+  // Start, change (whole series) or stop the repeat. A change can remove the very
+  // occurrence on screen; the server then names the nearest one to show instead.
+  const setRepeat = useMutation({
+    mutationFn: (spec: RepeatSpec | null) => setEventRepeat(id, spec),
+    onSuccess: (result) => {
+      invalidateCalendar(queryClient)
+      if (result.item_id !== id) navigate(result.item_id ? `/events/${result.item_id}` : '/')
+    },
   })
 
   if (event.isLoading) return <p className="p-6 text-sm text-ink-faint">Loading…</p>
@@ -89,6 +124,7 @@ export default function EventDetailPage() {
   // once. `routine_block_id` is always set alongside this (see
   // `services/routines.py`'s `materialize_week`), so the two checks agree.
   const isRoutine = data.source === 'routine'
+  const canRemind = data.source === 'manual' || data.source === 'agent'
 
   // "Adjusting state during rendering" (a React-documented pattern): when the
   // loaded event changes, re-derive the time drafts from its data before this
@@ -133,12 +169,14 @@ export default function EventDetailPage() {
     // this should never see changed text, but a mutation guard costs nothing.
     if (isRoutine) return
     const trimmed = displayName.trim()
-    if (trimmed && trimmed !== data.title) saveName.mutate({ title: trimmed })
+    if (trimmed && trimmed !== data.title)
+      ask({ run: (scope) => saveName.mutate({ body: { title: trimmed }, scope }), cancel: () => setNameDraft(null) })
   }
 
   const commitNotes = () => {
     if (isRoutine) return
-    if (displayNotes !== data.notes) saveNotes.mutate({ notes: displayNotes })
+    if (displayNotes !== data.notes)
+      ask({ run: (scope) => saveNotes.mutate({ body: { notes: displayNotes }, scope }), cancel: () => setNotesDraft(null) })
   }
 
   const toggleTag = (tagId: number) => {
@@ -146,10 +184,36 @@ export default function EventDetailPage() {
     const next = displayTagIds.includes(tagId)
       ? displayTagIds.filter((t) => t !== tagId)
       : [...displayTagIds, tagId]
+    // Saved on every toggle. The draft keeps the chip lit while the request is in
+    // flight and is dropped once the server copy agrees; a failed save also drops
+    // it, so the chips fall back to what is actually stored.
     setTagIdsDraft(next)
+    ask({
+      run: (scope) =>
+        saveTags.mutate(
+          { body: { tag_ids: next }, scope },
+          { onSettled: () => setTagIdsDraft((cur) => (cur === next ? null : cur)) },
+        ),
+      cancel: () => setTagIdsDraft(null),
+    })
   }
 
-  const saveTagsDirty = tagIdsDraft !== null
+  const commitTimes = () => {
+    if (isRoutine) return
+    const start = parseLocal(data.start_at)
+    const end = parseLocal(data.end_at)
+    const savedStart = start.getHours() * 60 + start.getMinutes()
+    const savedEnd = end.getHours() * 60 + end.getMinutes()
+    if (startMinutes === savedStart && endMinutes === savedEnd) return
+    const body = resolveDayTimeRange(day, startMinutes, endMinutes)
+    ask({
+      run: (scope) => saveTimes.mutate({ body, scope }),
+      cancel: () => {
+        setStartMinutes(savedStart)
+        setEndMinutes(savedEnd)
+      },
+    })
+  }
 
   return (
     <div className="mx-auto max-w-lg p-6">
@@ -183,6 +247,34 @@ export default function EventDetailPage() {
         </p>
       )}
 
+      {/* Done state in the same place as the task page's status bar. A routine
+       *  occurrence doesn't own its completion, so it gets the explanation instead. */}
+      {!isRoutine && (
+        <div className="mt-2 flex w-full max-w-[12rem] overflow-hidden rounded-full border border-line text-xs">
+          {([false, true] as const).map((done, i) => (
+            <button
+              key={String(done)}
+              type="button"
+              aria-pressed={isDone === done}
+              onClick={() => isDone !== done && toggleDone()}
+              className={`flex-1 px-3 py-1 transition-colors ${i > 0 ? 'border-l border-line' : ''} ${
+                isDone === done ? 'font-bold text-ink' : 'text-ink-muted hover:text-ink'
+              }`}
+              style={{
+                background:
+                  isDone && done
+                    ? 'color-mix(in srgb, var(--sage) 60%, var(--surface))'
+                    : !isDone && !done
+                      ? 'color-mix(in srgb, var(--ink-faint) 30%, var(--surface))'
+                      : 'var(--surface)',
+              }}
+            >
+              {done ? 'Done' : 'Not done'}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* The one-line "why", per the requirement that a routine occurrence must
        *  explain itself rather than just silently ignoring edits — every disabled
        *  control below is inert, not broken, and this is the sentence that says so. */}
@@ -193,44 +285,68 @@ export default function EventDetailPage() {
       )}
 
       <dl className="mt-4 grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
-        <dt className="text-ink-faint">Kind</dt>
-        <dd className="capitalize">{data.kind}</dd>
         <dt className="text-ink-faint">When</dt>
-        <dd className="flex flex-wrap items-center gap-2">
-          <span>{day.toDateString()}</span>
+        <dd className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
+          <span>{day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>
+          {/* Times save themselves when the field loses focus — no Save button. Saving
+           *  on every keystroke would PATCH half-typed times ("01:0") mid-edit. */}
           <input
             type="time"
             step={60}
             value={toTimeInput(startMinutes)}
+            aria-label="Start time"
             className="rounded-[8px] px-2 py-1 disabled:opacity-60"
             style={{ background: 'var(--surface)' }}
             disabled={isRoutine}
-            onChange={(e) => setStartMinutes(fromTimeInput(e.target.value))}
+            onChange={(e) => {
+              if (!e.target.value) return
+              // Keep the duration, as other calendars do: moving 1–2pm to start at 3
+              // gives 3–4pm, not a 3pm-to-2am overnight event.
+              const next = fromTimeInput(e.target.value)
+              const duration = (endMinutes - startMinutes + 1440) % 1440 || 1440
+              setStartMinutes(next)
+              setEndMinutes((next + duration) % 1440)
+            }}
+            onBlur={commitTimes}
           />
           <span className="text-ink-faint">–</span>
           <input
             type="time"
             step={60}
             value={toTimeInput(endMinutes)}
+            aria-label="End time"
             className="rounded-[8px] px-2 py-1 disabled:opacity-60"
             style={{ background: 'var(--surface)' }}
             disabled={isRoutine}
-            onChange={(e) => setEndMinutes(fromTimeInput(e.target.value))}
+            onChange={(e) => e.target.value && setEndMinutes(fromTimeInput(e.target.value))}
+            onBlur={commitTimes}
           />
-          {/* No Save button for a routine occurrence: the inputs above are disabled,
-           *  so there is never anything for it to commit. */}
-          {!isRoutine && (
-            <button
-              type="button"
-              className="rounded-[8px] px-2 py-1 text-xs font-bold disabled:opacity-50"
-              style={{ background: 'var(--pale)' }}
-              disabled={saveTimes.isPending}
-              onClick={() => saveTimes.mutate(resolveDayTimeRange(day, startMinutes, endMinutes))}
-            >
-              {saveTimes.isPending ? 'Saving…' : 'Save'}
-            </button>
-          )}
+          {saveTimes.isPending && <span className="text-xs text-ink-faint">Saving…</span>}
         </dd>
+        {/* Only events the user made repeat: the routine and synced calendars own
+         *  their own schedules. */}
+        {repeatable && (
+          <>
+            <dt className="text-ink-faint">Repeat</dt>
+            <dd>
+              {series.isLoading ? (
+                <span className="text-ink-faint">…</span>
+              ) : (
+                <RepeatEditor
+                  key={repeatEditorKey(specFromRule(series.data?.rule))}
+                  saved={specFromRule(series.data?.rule)}
+                  day={data.repeat_index_date ?? data.start_at.slice(0, 10)}
+                  pending={setRepeat.isPending}
+                  error={setRepeat.isError ? errorMessage(setRepeat.error) : null}
+                  onSave={(spec) => setRepeat.mutate(spec)}
+                />
+              )}
+            </dd>
+          </>
+        )}
+        {/* Routine occurrences are regenerated from their block, and Google/Lark
+         *  events have their provider's own reminders: neither can carry one. */}
+        {canRemind && <RemindersRow target={{ event_id: data.id }} />}
         <dt className="text-ink-faint">Categories</dt>
         <dd>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -252,19 +368,6 @@ export default function EventDetailPage() {
             {tagsQuery.isSuccess && (tagsQuery.data ?? []).length === 0 && (
               <span className="text-xs text-ink-faint">No tags yet.</span>
             )}
-            {saveTagsDirty && !isRoutine && (
-              <button
-                type="button"
-                className="rounded-[8px] px-2 py-1 text-xs font-bold disabled:opacity-50"
-                style={{ background: 'var(--pale)' }}
-                disabled={saveTags.isPending}
-                onClick={() =>
-                  saveTags.mutate({ tag_ids: displayTagIds }, { onSuccess: () => setTagIdsDraft(null) })
-                }
-              >
-                {saveTags.isPending ? 'Saving…' : 'Save'}
-              </button>
-            )}
           </div>
           {saveTags.isError && (
             <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
@@ -272,8 +375,6 @@ export default function EventDetailPage() {
             </p>
           )}
         </dd>
-        <dt className="text-ink-faint">Source</dt>
-        <dd>{data.source}</dd>
         <dt className="text-ink-faint">Notes</dt>
         <dd>
           <textarea
@@ -283,7 +384,9 @@ export default function EventDetailPage() {
             rows={3}
             readOnly={isRoutine}
             aria-readonly={isRoutine}
-            className={`w-full rounded-[8px] px-2 py-1 text-sm${isRoutine ? ' cursor-default opacity-60' : ''}`}
+            aria-label="Notes"
+            placeholder={isRoutine ? '' : 'Add notes…'}
+            className={`w-full rounded-[8px] border border-line px-2.5 py-1.5 text-sm outline-none placeholder:text-ink-faint focus:border-ink-muted${isRoutine ? ' cursor-default opacity-60' : ''}`}
             style={{ background: 'var(--surface)' }}
           />
           {saveNotes.isError && (
@@ -300,65 +403,82 @@ export default function EventDetailPage() {
         </p>
       )}
 
-      {/* The two actions that change or remove *this* event sit together on the left;
-       *  the links that navigate elsewhere are grouped to the right. Delete used to
-       *  carry `ml-auto`, which pushed it to the far edge — a long way from the other
-       *  control acting on the same event. */}
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        {/* Completion is a mutation like any other field above: a routine
-         *  occurrence doesn't own it, so the button that would fire it is gone
-         *  rather than present-but-disabled. */}
-        {!isRoutine && (
-          <button
-            type="button"
-            className="rounded-[8px] px-3 py-1.5 text-sm font-bold"
-            style={{ background: 'var(--pale)' }}
-            onClick={toggleDone}
+      {/* Same shape as the task page: the rows both kinds have above, the ones only
+       *  an event has in their own section, the destructive action alone at the end. */}
+      <section className="mt-6 border-t border-line pt-4">
+        <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-ink-faint">Event details</h2>
+        <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt className="text-ink-faint">Time spent on</dt>
+        <dd>
+          <select
+            aria-label="Time spent on"
+            value={data.task_id ?? ''}
+            disabled={saveLink.isPending}
+            onChange={(e) => {
+              const body = { task_id: e.target.value === '' ? null : Number(e.target.value) }
+              ask({ run: (scope) => saveLink.mutate({ body, scope }) })
+            }}
+            className="max-w-full rounded-[8px] px-2 py-1 text-sm"
+            style={{ background: 'var(--surface)' }}
           >
-            {isDone ? 'Mark not done' : 'Mark done'}
-          </button>
+            <option value="">None</option>
+            {(tasksQuery.data ?? [])
+              .filter((t) => t.status !== 'done' || t.id === data.task_id)
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </select>
+          {data.task_id !== null && (
+            <Link to={`/tasks/${data.task_id}`} className="ml-2 text-xs text-ink-muted hover:text-ink">
+              Open the task ›
+            </Link>
+          )}
+          {saveLink.isError && (
+            <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
+              {errorMessage(saveLink.error)}
+            </p>
+          )}
+        </dd>
+          <dt className="text-ink-faint">Source</dt>
+          <dd className="text-ink-muted">{sourceLabel(data.source)}</dd>
+          {/* A routine occurrence's schedule belongs to its block, edited on the
+           *  Routine page; `?block=` lands on that block. */}
+          {data.routine_block_id !== null && (
+            <>
+              <dt className="text-ink-faint">Routine</dt>
+              <dd>
+                <Link to={`/routine?block=${data.routine_block_id}`} className="text-ink hover:underline">
+                  Edit routine block ›
+                </Link>
+              </dd>
+            </>
+          )}
+        </dl>
+        {series.data?.rule && (
+          <SeriesLists
+            upcoming={series.data.upcoming.map(eventSeriesEntry)}
+            past={series.data.past.map(eventSeriesEntry)}
+            missedLabel={null}
+            busy={complete.isPending || uncomplete.isPending}
+            onToggle={(entry) => (entry.done ? uncomplete.mutate(entry.id) : complete.mutate(entry.id))}
+          />
         )}
+      </section>
+
+      <div className="mt-6">
         <button
           type="button"
           className="rounded-[8px] px-3 py-1.5 text-sm transition-colors hover:bg-[var(--blush)]/40"
           style={{ color: 'var(--over)' }}
           disabled={remove.isPending}
-          onClick={() => remove.mutate()}
+          onClick={() =>
+            ask({ run: (scope) => remove.mutate(scope), title: 'Delete repeating event', confirmLabel: 'Delete' })
+          }
         >
           {remove.isPending ? 'Deleting…' : 'Delete'}
         </button>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-        {data.task_id !== null && (
-          <Link
-            to={`/tasks/${data.task_id}`}
-            className="rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50 hover:text-ink"
-          >
-            Open the task
-          </Link>
-        )}
-        {/* Routine-born events don't own their own schedule — the block that
-         *  generated them does, and only the Routine page edits blocks. Passed as a
-         *  `?block=<id>` query param on the route rather than router state, so the
-         *  link works even if the Routine page is opened directly (a state object
-         *  would be lost on a hard navigation or reload). Styled as the primary
-         *  action (matching "Mark done"'s pale button, above) when this page is
-         *  read-only — it is the ONLY way to actually change anything from here,
-         *  so it needs to read as more than an ordinary muted nav link. */}
-        {data.routine_block_id !== null && (
-          <Link
-            to={`/routine?block=${data.routine_block_id}`}
-            className={
-              isRoutine
-                ? 'rounded-[8px] px-3 py-1.5 text-sm font-bold'
-                : 'rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50 hover:text-ink'
-            }
-            style={isRoutine ? { background: 'var(--pale)' } : undefined}
-          >
-            Edit routine block
-          </Link>
-        )}
-        </div>
       </div>
 
       {(complete.isError || uncomplete.isError) && (
@@ -372,6 +492,8 @@ export default function EventDetailPage() {
           {errorMessage(remove.error)}
         </p>
       )}
+
+      {dialog}
     </div>
   )
 }

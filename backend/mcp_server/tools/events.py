@@ -7,8 +7,6 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from mcp_server.shared import (
-    _KIND_EVENT,
-    _KIND_TASK,
     _SOURCE_AGENT,
     _check_action,
     _get_client,
@@ -16,10 +14,17 @@ from mcp_server.shared import (
     _require_naive_local,
     mcp,
 )
+from mcp_server.repeat_params import (
+    REPEAT_DESCRIPTION,
+    SCOPE_DESCRIPTION,
+    check_scope,
+    repeat_body,
+    scope_params,
+)
 
 _ACTIONS = (
     "list", "get", "create", "update", "delete",
-    "move", "complete", "uncomplete", "roll_over",
+    "move", "complete", "uncomplete", "series", "roll_over",
 )
 
 
@@ -32,54 +37,65 @@ def _require(value: Any, name: str, action: str) -> Any:
 @mcp.tool()
 async def avery_events(
     action: Annotated[str, Field(description=f"One of: {', '.join(_ACTIONS)}.")],
-    event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete.")] = None,
-    title: Annotated[str | None, Field(description='What to call this slot, e.g. "Dentist appointment". On a task card this is the to-do\'s own name.')] = None,
+    event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete, series.")] = None,
+    title: Annotated[str | None, Field(description='What to call this event, e.g. "Dentist appointment". With task_id and no title, the to-do\'s name is copied once.')] = None,
     start_at: Annotated[str | None, Field(description='Naive local start, "YYYY-MM-DDTHH:MM:SS". No "Z", no "+HH:MM".')] = None,
     end_at: Annotated[str | None, Field(description='Naive local end, "YYYY-MM-DDTHH:MM:SS".')] = None,
-    kind: Annotated[str | None, Field(description='"event" (time you spent) or "task" (a to-do with a slot and a checkbox). Defaults to "event".')] = None,
     tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags.")] = None,
     notes: Annotated[str | None, Field(description="Free text.")] = None,
-    task_id: Annotated[int | None, Field(description="Schedule an EXISTING to-do into this slot. Omit unless the user explicitly ties them together.")] = None,
+    task_id: Annotated[int | None, Field(description="Optional: the to-do this time was spent on. Links for hour totals only; does not change the to-do. Omit unless the user explicitly ties them together.")] = None,
     start: Annotated[str | None, Field(description='action="list": window start, naive local.')] = None,
     end: Annotated[str | None, Field(description='action="list": window end, naive local.')] = None,
-    event_ids: Annotated[list[int] | None, Field(description='action="roll_over": which events to move.')] = None,
-    to_date: Annotated[str | None, Field(description='action="roll_over": target day, "YYYY-MM-DD".')] = None,
+    repeat: Annotated[dict[str, Any] | None, Field(description=REPEAT_DESCRIPTION)] = None,
+    scope: Annotated[str | None, Field(description=SCOPE_DESCRIPTION)] = None,
 ) -> object:
-    """Create, read, change, move, complete and delete calendar slots.
+    """Create, read, change, move, complete and delete calendar events.
 
-    An Event is a slot on the calendar; a Task is a to-do. They are separate
-    lists and one does not create the other. Booking a meeting must NOT also
-    put an entry on the to-do list -- pass task_id only when the user
-    explicitly says this slot is for an existing to-do. To record a to-do with
-    no time attached, use avery_tasks, not this tool.
-
-    kind="task" is the exception: it creates a task CARD, a to-do that also
-    occupies a slot, and Avery mints the backing Task itself. Do not also call
-    avery_tasks for it. A card's title, notes and done-state ARE its to-do's:
-    update title or notes on a card and you rename or re-note the to-do on the
-    Tasks list; complete the card and the to-do is done. Times and tag_ids stay
-    with the card. A card's title must be 1-200 characters.
+    An Event is time on the calendar (a meeting, an appointment, a work
+    session); a Task is a thing to do (avery_tasks). They are peers: one never
+    creates, renames, completes or re-notes the other. Booking a meeting must
+    NOT also put an entry on the to-do list. To put a to-do on the calendar,
+    give the to-do a planned date (and time) with avery_tasks -- not this tool.
+    task_id here only records which to-do this time was spent on, for hour
+    totals.
 
     delete is permanent and there is no undo. Confirm with the user before
     calling it; to clear a completed slot, prefer leaving it as history.
 
+    Repeating events: pass `repeat` on create to make a series (each
+    occurrence is its own event, materialized 8 weeks ahead). Routine and
+    synced (Google/Lark) events cannot repeat. On an occurrence, `scope`
+    says how far update or delete reaches: "this" (default) changes only
+    that occurrence, "following" splits the series there and changes the
+    rest, "all" changes every occurrence, past ones included. A time change
+    with "following"/"all" keeps each occurrence on its own day; moving to
+    another day is "this" only. Completion is never copied. To change the
+    pattern itself (days, interval, end date), pass `repeat` on update --
+    that always applies to the whole series; {"freq": "none"} stops it from
+    this occurrence on. action="series" lists an occurrence's next 10 and
+    last 10 siblings.
+
     Args:
         action: Which operation. One of list, get, create, update, delete,
-            move, complete, uncomplete, roll_over.
+            move, complete, uncomplete, series. (roll_over moved to
+            avery_tasks action="re_plan".)
         event_id: Which event, for the single-event actions.
-        title: The slot's name.
+        title: The event's name.
         start_at: Naive local start time.
         end_at: Naive local end time.
-        kind: "event" or "task".
         tag_ids: Category ids.
         notes: Free text.
-        task_id: An existing to-do to attach.
+        task_id: Optional to-do this time was spent on.
         start: Window start for list.
         end: Window end for list.
-        event_ids: Which events roll_over moves.
-        to_date: The day roll_over moves them to.
+        repeat: How the event repeats (create), or the series' new rule
+            (update); {"freq": "none"} stops it.
+        scope: this | following | all, for update and delete on an
+            occurrence of a repeating series.
     """
     _check_action(action, _ACTIONS, "avery_events")
+    check_scope(scope)
+    repeat_given, repeat_spec = repeat_body(repeat)
     client = _get_client()
 
     if start_at is not None:
@@ -111,17 +127,12 @@ async def avery_events(
             "title": title,
             "start_at": start_at,
             "end_at": end_at,
-            "kind": kind or _KIND_EVENT,
             "source": _SOURCE_AGENT,
             "tag_ids": tag_ids,
             "notes": notes,
             "task_id": task_id,
+            "repeat": repeat_spec,
         })
-        # A task card's backing Task takes its name from task_name on Avery
-        # versions predating 2026-08-17; sending both is correct on every
-        # version and never creates a second Task.
-        if body["kind"] == _KIND_TASK and task_id is None:
-            body["task_name"] = title
         return await client.post("/api/events", json=body)
 
     if action == "update":
@@ -130,12 +141,26 @@ async def avery_events(
             "title": title, "start_at": start_at, "end_at": end_at,
             "tag_ids": tag_ids, "notes": notes,
         })
-        return await client.patch(f"/api/events/{event_id}", json=body)
+        if not repeat_given:
+            return await client.patch(
+                f"/api/events/{event_id}", json=body, params=scope_params(scope)
+            )
+        updated = None
+        if body:
+            updated = await client.patch(
+                f"/api/events/{event_id}", json=body, params=scope_params(scope)
+            )
+        change = await client.put(f"/api/events/{event_id}/repeat", json={"repeat": repeat_spec})
+        return {"event": updated, "repeat": change} if body else change
 
     if action == "delete":
         _require(event_id, "event_id", action)
-        await client.delete(f"/api/events/{event_id}")
-        return {"deleted": event_id}
+        await client.delete(f"/api/events/{event_id}", params=scope_params(scope))
+        return _omit_none({"deleted": event_id, "scope": scope})
+
+    if action == "series":
+        _require(event_id, "event_id", action)
+        return await client.get(f"/api/events/{event_id}/series")
 
     if action == "move":
         _require(event_id, "event_id", action)
@@ -148,8 +173,6 @@ async def avery_events(
         _require(event_id, "event_id", action)
         return await client.post(f"/api/events/{event_id}/{action}")
 
-    _require(event_ids, "event_ids", action)
-    _require(to_date, "to_date", action)
-    return await client.post(
-        "/api/events/roll-over", json={"event_ids": event_ids, "to_date": to_date}
+    raise ValueError(
+        'roll_over moved: use avery_tasks action="re_plan" with task_ids and to_date'
     )

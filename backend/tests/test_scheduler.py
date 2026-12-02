@@ -83,3 +83,34 @@ async def test_sweep_ignores_future_reminders(client, session):
     future = (datetime.now() + timedelta(days=30)).isoformat(timespec="seconds")
     await client.post("/api/reminders", json={"task_id": task_id, "remind_at": future})
     assert await sweep_reminders(session, datetime.now()) == []
+
+
+def test_sweep_runs_every_minute():
+    """In-app delivery is the sweep: a reminder for 09:45 should show at 09:45, not
+    at the next quarter hour."""
+    from app.scheduler.jobs import REMINDER_SWEEP_TRIGGER
+
+    fields = {f.name: str(f) for f in REMINDER_SWEEP_TRIGGER.fields}
+    assert fields["minute"] == "*"
+    assert fields["hour"] == "*"
+
+
+async def test_sweep_skips_a_reminder_another_sweep_already_sent(client, session, monkeypatch):
+    from app.services import reminders as reminder_service
+
+    task_id = (await client.post("/api/tasks", json={"name": "Once"})).json()["id"]
+    reminder_id = (
+        await client.post(
+            "/api/reminders", json={"task_id": task_id, "remind_at": "2026-08-01T09:00:00"}
+        )
+    ).json()["id"]
+    now = datetime(2026, 8, 10, 12, 0)
+    due = await reminder_service.list_due(session, now)
+    # Another sweep wins the race between this one's select and its update.
+    await reminder_service.mark_sent(session, reminder_id, now)
+
+    async def stale_list_due(_session, _now):
+        return due
+
+    monkeypatch.setattr(reminder_service, "list_due", stale_list_due)
+    assert await sweep_reminders(session, now) == []

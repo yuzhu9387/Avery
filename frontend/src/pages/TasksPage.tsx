@@ -1,9 +1,6 @@
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
 
-import { listEvents } from '../api/events'
-import { qk } from '../api/keys'
-import type { AveryEvent, TaskViewSettingsDoc, ViewName } from '../api/types'
+import type { TaskViewSettingsDoc, ViewName } from '../api/types'
 import { Toolbar } from '../components/taskBoard/Toolbar'
 import { ViewTabs } from '../components/taskBoard/ViewTabs'
 import { useTaskFields } from '../hooks/useTaskFields'
@@ -25,20 +22,9 @@ export default function TasksPage() {
   const { settings, update } = useViewSettings()
   const tasksQuery = useTasks({ include_archived: false })
   const fieldsQuery = useTaskFields()
-  // A single, unparameterized fetch, grouped client-side by task_id below.
-  const eventsQuery = useQuery({ queryKey: qk.events(), queryFn: () => listEvents() })
-
   const fields = useMemo(() => boardFields(fieldsQuery.data ?? []), [fieldsQuery.data])
-  const ctx = useMemo<BoardContext>(() => {
-    const eventsByTask = new Map<number, AveryEvent[]>()
-    for (const event of eventsQuery.data ?? []) {
-      if (event.task_id === null) continue
-      const list = eventsByTask.get(event.task_id)
-      if (list) list.push(event)
-      else eventsByTask.set(event.task_id, [event])
-    }
-    return { eventsByTask, today: formatDate(new Date()) }
-  }, [eventsQuery.data])
+  // A task's dates are its own (planned and due), so the board needs no events.
+  const ctx = useMemo<BoardContext>(() => ({ today: formatDate(new Date()) }), [])
 
   const active: ViewName = settings?.active_view ?? 'list'
   const viewSettings = settings?.views[active]
@@ -70,8 +56,8 @@ export default function TasksPage() {
       : (viewSettings as Views['list' | 'gantt' | 'date']).columns
   const sortable = active !== 'date' ? (viewSettings as Views['list']) : undefined
 
-  const anyLoading = tasksQuery.isLoading || eventsQuery.isLoading || fieldsQuery.isLoading
-  const anyError = tasksQuery.isError || eventsQuery.isError
+  const anyLoading = tasksQuery.isLoading || fieldsQuery.isLoading
+  const anyError = tasksQuery.isError
 
   const filtering = viewSettings.filters.some((c) => isActiveCondition(c, fields, ctx))
   const viewProps = { tasks: visible, fields, ctx, settings: viewSettings, filtering, onSettings }

@@ -158,3 +158,23 @@ async def test_an_event_bleeding_in_does_not_suppress_the_week(client):
     # the bleeding-in event (which starts Sunday) does not occupy Monday: all five
     # weekdays materialize on top of it, alongside the bled-over event itself.
     assert len(body["events"]) == 6  # 5 materialized + the bled-over one
+
+
+async def test_a_week_holding_only_other_events_still_gets_its_routine(client):
+    """Opening a week that already has a manual or synced event used to skip the
+    routine for the whole week: the gate asked "any event?" instead of "any routine
+    event?"."""
+    await _routine(client, [WEEKDAY_BLOCK])
+    wednesday = _this_monday() + timedelta(days=2)
+    await client.post(
+        "/api/events",
+        json={
+            "task_name": "Dentist",
+            "start_at": f"{wednesday.isoformat()}T15:00:00",
+            "end_at": f"{wednesday.isoformat()}T16:00:00",
+        },
+    )
+
+    body = (await client.get(f"/api/weeks/{_this_monday().isoformat()}")).json()
+    assert body["materialized"] is True
+    assert len(body["events"]) == 6  # 5 routine + the dentist

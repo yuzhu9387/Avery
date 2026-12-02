@@ -5,7 +5,7 @@ from app.services import reminders as service
 
 async def _task(client, name="Renew passport"):
     return (
-        await client.post("/api/tasks", json={"name": name, "tag_ids": [], "is_floating": True})
+        await client.post("/api/tasks", json={"name": name, "tag_ids": []})
     ).json()["id"]
 
 

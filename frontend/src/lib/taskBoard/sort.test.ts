@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TaskField } from '../../api/types'
 import { boardFields } from './fields'
 import { sortTasks } from './sort'
-import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
+import { mkCtx, mkTask } from './helpers.testutil'
 
 const sel: TaskField = {
   id: 7,
@@ -61,9 +61,13 @@ describe('sortTasks', () => {
     expect(ids(sortTasks(ts, { key: 'cf:8', dir: 'desc' }, fields, ctx))).toEqual([2, 1])
   })
 
-  it('ties fall back to (sort_order, id) in both directions; start uses events', () => {
-    const ts = [mkTask({ id: 1, sort_order: 2 }), mkTask({ id: 2, sort_order: 1 }), mkTask({ id: 3, sort_order: 0 })]
-    const c = mkCtx('2026-12-01', [mkEvent(1, '2026-12-03T09:00:00', '2026-12-03T10:00:00')])
+  it('ties fall back to (sort_order, id) in both directions; start uses the planned time', () => {
+    const ts = [
+      mkTask({ id: 1, sort_order: 2, planned_date: '2026-12-03', planned_time: '09:00:00' }),
+      mkTask({ id: 2, sort_order: 1 }),
+      mkTask({ id: 3, sort_order: 0 }),
+    ]
+    const c = mkCtx('2026-12-01')
     expect(ids(sortTasks(ts, { key: 'start', dir: 'asc' }, fields, c))).toEqual([1, 3, 2])
     expect(ids(sortTasks(ts, { key: 'id', dir: 'desc' }, fields, c))).toEqual([3, 2, 1])
     expect(ids(sortTasks(ts, { key: 'estimate', dir: 'desc' }, fields, c))).toEqual([3, 2, 1])

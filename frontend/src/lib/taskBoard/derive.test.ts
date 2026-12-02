@@ -1,32 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { boardFields } from './fields'
-import { dueDate, isOverdue, startTime } from './derive'
-import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
+import { dueDate, isPastDue, startTime } from './derive'
+import { mkCtx, mkTask } from './helpers.testutil'
 import type { TaskField } from '../../api/types'
 
 describe('derive', () => {
-  it('startTime is the earliest event start, null when unscheduled', () => {
-    const ctx = mkCtx('2026-12-01', [
-      mkEvent(1, '2026-12-03T10:00:00', '2026-12-03T11:00:00'),
-      mkEvent(1, '2026-12-02T09:00:00', '2026-12-02T10:00:00'),
-    ])
-    expect(startTime(mkTask({ id: 1 }), ctx)).toBe('2026-12-02T09:00:00')
-    expect(startTime(mkTask({ id: 2 }), ctx)).toBeNull()
+  it('startTime is the planned day and time, a bare day when untimed, null when unscheduled', () => {
+    expect(startTime(mkTask({ planned_date: '2026-12-02', planned_time: '09:00:00' }))).toBe('2026-12-02T09:00:00')
+    expect(startTime(mkTask({ planned_date: '2026-12-02' }))).toBe('2026-12-02')
+    expect(startTime(mkTask())).toBeNull()
   })
 
-  it('dueDate falls back to the latest event end date', () => {
-    const ctx = mkCtx('2026-12-01', [mkEvent(1, '2026-12-02T09:00:00', '2026-12-04T10:00:00')])
-    expect(dueDate(mkTask({ id: 1 }), ctx)).toBe('2026-12-04')
-    expect(dueDate(mkTask({ id: 1, due_date: '2026-12-09' }), ctx)).toBe('2026-12-09')
-    expect(dueDate(mkTask({ id: 3 }), ctx)).toBeNull()
+  it('dueDate is the task\'s own deadline, never derived from events', () => {
+    expect(dueDate(mkTask({ due_date: '2026-12-09' }))).toBe('2026-12-09')
+    expect(dueDate(mkTask({ planned_date: '2026-12-04' }))).toBeNull()
   })
 
-  it('isOverdue needs a past due date and a not-done status', () => {
+  it('isPastDue needs a past due date and an unfinished status', () => {
     const ctx = mkCtx('2026-12-01')
-    expect(isOverdue(mkTask({ due_date: '2026-11-30' }), ctx)).toBe(true)
-    expect(isOverdue(mkTask({ due_date: '2026-12-01' }), ctx)).toBe(false)
-    expect(isOverdue(mkTask({ due_date: '2026-11-30', status: 'done' }), ctx)).toBe(false)
-    expect(isOverdue(mkTask(), ctx)).toBe(false)
+    expect(isPastDue(mkTask({ due_date: '2026-11-30' }), ctx)).toBe(true)
+    expect(isPastDue(mkTask({ due_date: '2026-12-01' }), ctx)).toBe(false)
+    expect(isPastDue(mkTask({ due_date: '2026-11-30', status: 'done' }), ctx)).toBe(false)
+    expect(isPastDue(mkTask({ due_date: '2026-11-30', status: 'archived' }), ctx)).toBe(false)
+    expect(isPastDue(mkTask(), ctx)).toBe(false)
   })
 })
 

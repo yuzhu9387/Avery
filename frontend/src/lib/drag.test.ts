@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { dayColumnDelta, resolveDrag } from './drag'
+import { dayColumnDelta, resolveDrag, taskPatchFromDrag } from './drag'
 
 const ev = { start_at: '2026-08-03T09:00:00', end_at: '2026-08-03T10:30:00' }
 
@@ -79,5 +79,36 @@ describe('dayColumnDelta', () => {
     // An unmeasurable column would otherwise divide by zero and shift the event by
     // Infinity days, producing an Invalid Date in `resolveDrag`.
     expect(dayColumnDelta(LEFT + 500, LEFT, 0)).toBe(0)
+  })
+})
+
+describe('taskPatchFromDrag', () => {
+  const item = { start_at: '2026-12-03T09:00:00', end_at: '2026-12-03T10:00:00' }
+
+  it('move sets planned date and time', () => {
+    expect(taskPatchFromDrag(item, { kind: 'move', start_at: '2026-12-04T14:30:00' })).toEqual({
+      planned_date: '2026-12-04',
+      planned_time: '14:30:00',
+    })
+  })
+
+  it('end-resize sets only est_minutes', () => {
+    expect(taskPatchFromDrag(item, { kind: 'patch', body: { end_at: '2026-12-03T10:45:00' } })).toEqual({
+      est_minutes: 105,
+    })
+  })
+
+  it('start-resize keeps the end', () => {
+    expect(taskPatchFromDrag(item, { kind: 'patch', body: { start_at: '2026-12-03T08:30:00' } })).toEqual({
+      planned_date: '2026-12-03',
+      planned_time: '08:30:00',
+      est_minutes: 90,
+    })
+  })
+
+  it('clamps to 15 minutes', () => {
+    expect(taskPatchFromDrag(item, { kind: 'patch', body: { end_at: '2026-12-03T09:05:00' } })).toEqual({
+      est_minutes: 15,
+    })
   })
 })

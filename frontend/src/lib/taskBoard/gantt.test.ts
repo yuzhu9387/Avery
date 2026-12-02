@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { ganttBar, barDays, clipBar, ganttWindow, durationLabel, timelineRange, timelineColumns, monthHeaders, groupSpan, withMinimumReach } from './gantt'
-import { mkTask, mkEvent, mkCtx } from './helpers.testutil'
+import { mkTask, mkCtx } from './helpers.testutil'
 
 describe('ganttBar', () => {
   it('due only gives a one-day bar on the due date', () => {
@@ -9,14 +9,12 @@ describe('ganttBar', () => {
     expect(barDays({ start: '2026-12-04', end: '2026-12-04' }, false)).toBe(1)
   })
   it('start on or before due spans start..due', () => {
-    const t = mkTask({ id: 5, due_date: '2026-12-04' })
-    const ctx = mkCtx('2026-12-01', [mkEvent(5, '2026-12-02T09:00:00', '2026-12-02T10:00:00')])
-    expect(ganttBar(t, ctx)).toEqual({ start: '2026-12-02', end: '2026-12-04' })
+    const t = mkTask({ id: 5, due_date: '2026-12-04', planned_date: '2026-12-02', planned_time: '09:00:00' })
+    expect(ganttBar(t, mkCtx())).toEqual({ start: '2026-12-02', end: '2026-12-04' })
   })
   it('start after due falls back to a one-day bar on the due date', () => {
-    const t = mkTask({ id: 5, due_date: '2026-12-02' })
-    const ctx = mkCtx('2026-12-01', [mkEvent(5, '2026-12-05T09:00:00', '2026-12-05T10:00:00')])
-    expect(ganttBar(t, ctx)).toEqual({ start: '2026-12-02', end: '2026-12-02' })
+    const t = mkTask({ id: 5, due_date: '2026-12-02', planned_date: '2026-12-05' })
+    expect(ganttBar(t, mkCtx())).toEqual({ start: '2026-12-02', end: '2026-12-02' })
   })
   it('no due date gives no bar', () => {
     expect(ganttBar(mkTask(), mkCtx())).toBeNull()

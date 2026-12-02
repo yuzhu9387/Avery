@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
-from app.schemas.event import EventCreate, EventMove, EventOut, EventRollOver, EventUpdate
+from app.schemas.event import EventCreate, EventMove, EventOut, EventSeriesOut, EventUpdate
+from app.schemas.repeat import RepeatChangeOut, RepeatSet, Scope
 from app.services import events as service
 from app.services.calendar_links import RefreshFailed
 from app.services.google_calendar import PushFailed, PushUnsupported
@@ -39,13 +40,11 @@ async def create_event(data: EventCreate, session: AsyncSession = Depends(get_se
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
-@router.post("/roll-over", response_model=list[EventOut])
-async def roll_over(data: EventRollOver, session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user)):
-    try:
-        return await service.roll_over(session, data.event_ids, data.to_date, user.id)
-    except service.RollOverRejected as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+@router.post("/roll-over", status_code=status.HTTP_410_GONE)
+async def roll_over():
+    """Moving unfinished to-dos is a task operation now that tasks and events are
+    peers; kept as a pointer for older clients."""
+    raise HTTPException(status.HTTP_410_GONE, "moved: POST /api/tasks/re-plan")
 
 
 @router.get("/{event_id}", response_model=EventOut)
@@ -59,11 +58,14 @@ async def get_event(event_id: int, session: AsyncSession = Depends(get_session),
 
 @router.patch("/{event_id}", response_model=EventOut)
 async def update_event(
-    event_id: int, data: EventUpdate, session: AsyncSession = Depends(get_session),
+    event_id: int, data: EventUpdate, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)
 ):
     try:
-        event = await service.update_event(session, event_id, data, user.id)
+        event = await service.update_event(session, event_id, data, user.id, scope)
+    except service.TaskNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except UnknownTagIds as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}")
     except ValueError as exc:
@@ -79,6 +81,30 @@ async def update_event(
     if event is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
     return event
+
+
+@router.put("/{event_id}/repeat", response_model=RepeatChangeOut)
+async def set_repeat(event_id: int, data: RepeatSet, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)):
+    """Start, change or stop this event's series. A change applies to the whole
+    series (past included); null stops it from this occurrence on."""
+    try:
+        result = await service.set_repeat(session, event_id, user.id, data.repeat)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
+    return result
+
+
+@router.get("/{event_id}/series", response_model=EventSeriesOut)
+async def event_series(event_id: int, today: date | None = None,
+    session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)):
+    """The other occurrences of this event's series: the next 10 and the last 10."""
+    result = await service.event_series(session, event_id, user.id, today)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
+    return result
 
 
 @router.post("/{event_id}/move", response_model=EventOut)
@@ -117,10 +143,11 @@ async def uncomplete_event(event_id: int, session: AsyncSession = Depends(get_se
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_event(event_id: int, session: AsyncSession = Depends(get_session),
+async def delete_event(event_id: int, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)):
     try:
-        deleted = await service.delete_event(session, event_id, user.id)
+        deleted = await service.delete_event(session, event_id, user.id, scope)
     except PushUnsupported as exc:
         # Not a gateway problem — the edit is impossible, not merely failing now.
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))

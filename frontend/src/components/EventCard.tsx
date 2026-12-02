@@ -1,4 +1,5 @@
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import type { Segment } from '../lib/geometry'
 import { formatTimeRange } from '../lib/datetime'
 import { DONE_OPACITY, chipShape } from '../lib/chipStyle'
@@ -83,7 +84,7 @@ export function EventCard({
   isDragging,
   dragOffset,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string
@@ -128,6 +129,10 @@ export function EventCard({
 
   return (
     <div
+      data-event-id={event.id}
+      // Clicks on cards are the page's to decide (swap or close the popover), so the
+      // popover's outside-click must not close it first.
+      data-panel-anchor=""
       className="absolute overflow-hidden text-left select-none"
       style={{
         top: segment.topPx,

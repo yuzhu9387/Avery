@@ -1,7 +1,7 @@
 import type { Priority, Tag, Task, TaskPatch } from '../../api/types'
 import { addDays, formatDate, mondayOf, parseLocal } from '../datetime'
 import { taskColor } from './palette'
-import { dueDate, isOverdue, startTime, type BoardContext } from './derive'
+import { dueDate, isPastDue, startTime, type BoardContext } from './derive'
 import type { BoardField } from './fields'
 
 export type GroupDrop =
@@ -170,7 +170,7 @@ export function groupTasks(tasks: Task[], groupBy: string, opts: GroupOpts): Tas
         const d = dueDate(t, ctx)
         if (d === null) return 'none'
         const b = bucketOf(d, ctx.today)
-        if (b === 'past') return isOverdue(t, ctx) ? 'overdue' : 'earlier'
+        if (b === 'past') return isPastDue(t, ctx) ? 'overdue' : 'earlier'
         return b
       })
     case 'start':

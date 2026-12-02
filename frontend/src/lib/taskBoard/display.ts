@@ -6,7 +6,8 @@ export const formatDay = formatDueDate
 
 /** A naive local timestamp as "Nov 1, Sun 09:00". */
 export function formatStamp(value: string): string {
-  return `${formatDueDate(value.slice(0, 10))} ${value.slice(11, 16)}`
+  // A bare date (an untimed planned task) has no time part to show.
+  return `${formatDueDate(value.slice(0, 10))} ${value.slice(11, 16)}`.trimEnd()
 }
 
 /** An estimate in minutes as "1h 30m"; an em dash when unset. */

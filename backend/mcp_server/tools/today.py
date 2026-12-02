@@ -20,21 +20,19 @@ async def avery_today(
         ),
     ] = None,
 ) -> dict:
-    """One call to answer "what does my day look like": the day's calendar
-    slots, the open to-dos, and anything overdue.
+    """One call to answer "what does my day look like".
 
-    Returns three separate lists -- do not merge them or treat one as a
-    summary of another:
+    Returns separate lists -- do not merge them or treat one as a summary of
+    another:
 
-    - "schedule": calendar slots for the day (meetings, appointments,
-      scheduled task cards), each with its time range, kind, and whether it's
-      already marked done. This is everything on the calendar, not the to-do
-      list.
-    - "open_tasks": to-dos with status todo or doing, regardless of whether
-      they have a due date or a calendar slot at all. Most to-dos have no
-      slot -- that is normal, not something to fix by scheduling them.
-    - "overdue": the subset of open_tasks whose due date is before the
-      requested day.
+    - "schedule": calendar events for the day (meetings, appointments, work
+      sessions), each with its time range and whether it's marked done.
+    - "tasks_today": to-dos planned for this day (with planned_time when they
+      have a slot).
+    - "overdue": unfinished to-dos planned for an earlier day. This is the one
+      meaning of overdue; a past due_date is reported per task as past_due.
+    - "open_tasks": every to-do with status todo or doing, scheduled or not.
+      Most have no planned day -- that is normal, not something to fix.
 
     Args:
         date: The day to look at, as "YYYY-MM-DD". Defaults to today.
@@ -43,11 +41,16 @@ async def avery_today(
     day = _date.fromisoformat(date) if date else _date.today()
     day_start = datetime.combine(day, datetime.min.time())
     day_end = day_start + timedelta(days=1)
+    next_day = (day + timedelta(days=1)).isoformat()
 
     events = await client.get(
         "/api/events",
         params={"start": day_start.isoformat(), "end": day_end.isoformat()},
     )
+    planned_today = await client.get(
+        "/api/tasks", params={"planned_from": day.isoformat(), "planned_to": next_day}
+    )
+    overdue = await client.get("/api/tasks", params={"overdue_on": day.isoformat()})
     tasks = await client.get("/api/tasks")
 
     schedule = [
@@ -56,30 +59,30 @@ async def avery_today(
             "title": e["title"],
             "start_at": e["start_at"],
             "end_at": e["end_at"],
-            "kind": e["kind"],
             "task_id": e["task_id"],
             "done": e["completed_at"] is not None,
         }
         for e in events
     ]
 
-    open_tasks = [t for t in tasks if t["status"] in _OPEN_TASK_STATUSES]
-    overdue = [
-        t for t in open_tasks if t["due_date"] is not None and t["due_date"] < day.isoformat()
-    ]
-
     def _task_summary(t: dict) -> dict:
+        due = t.get("due_date")
         return {
             "task_id": t["id"],
             "name": t["name"],
-            "due_date": t["due_date"],
-            "priority": t["priority"],
             "status": t["status"],
+            "priority": t["priority"],
+            "planned_date": t.get("planned_date"),
+            "planned_time": t.get("planned_time"),
+            "due_date": due,
+            "past_due": due is not None and due < day.isoformat() and t["status"] != "done",
         }
 
+    open_tasks = [t for t in tasks if t["status"] in _OPEN_TASK_STATUSES]
     return {
         "date": day.isoformat(),
         "schedule": schedule,
-        "open_tasks": [_task_summary(t) for t in open_tasks],
+        "tasks_today": [_task_summary(t) for t in planned_today],
         "overdue": [_task_summary(t) for t in overdue],
+        "open_tasks": [_task_summary(t) for t in open_tasks],
     }

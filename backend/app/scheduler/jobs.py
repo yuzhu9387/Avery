@@ -14,19 +14,43 @@ from app.config import settings
 from app.database import async_session_factory
 from app.models import Routine
 from app.services import reminders as reminder_service
+from app.services import repeat as repeat_service
 from app.services import routines as routine_service
 
 logger = logging.getLogger(__name__)
 _scheduler: AsyncIOScheduler | None = None
+# Every minute: the sweep IS in-app delivery, so its cadence is how late a reminder
+# can show up. Prod runs the same job from Cloud Scheduler (DEPLOY.md, section 7).
+REMINDER_SWEEP_TRIGGER = CronTrigger(minute="*")
+
+
+async def extend_series(session: AsyncSession, today: date) -> int:
+    """Keep every user's repeating series materialized HORIZON_WEEKS ahead of today.
+
+    Visits every user with a repeat rule — routine or not; the routine roll below
+    only ever sees users with an active routine. Idempotent."""
+    created = 0
+    for owner_id in await repeat_service.users_with_rules(session):
+        created += await repeat_service.extend_user(
+            session, owner_id, repeat_service.horizon(today)
+        )
+    return created
 
 
 async def roll_next_week(session: AsyncSession, today: date) -> dict:
-    """Materialize the week following `today` for EVERY user with an active routine.
+    """Materialize the week following `today` for EVERY user with an active routine,
+    and extend every user's repeating series (`repeat_created`).
 
     Idempotent — safe to run repeatedly. Returns a per-user summary. Every routine
     has a real owner (Routine.user_id is NOT NULL) — there is no pre-account data
     left to roll on anyone's behalf.
     """
+    result = await _roll_routines(session, today)
+    result["repeat_created"] = await extend_series(session, today)
+    return result
+
+
+async def _roll_routines(session: AsyncSession, today: date) -> dict:
     next_monday = today + timedelta(days=8 - today.isoweekday())
 
     owner_ids = (
@@ -62,14 +86,16 @@ async def roll_next_week(session: AsyncSession, today: date) -> dict:
 async def sweep_reminders(session: AsyncSession, now: datetime) -> list[int]:
     """Mark every due reminder as sent. Returns the ids handled.
 
-    Lark delivery is wired in during Plan 3; marking sent here already makes the
-    sweep exactly-once.
+    Marking sent IS the delivery: reminders are in-app, and a sent, undismissed
+    reminder is what the notification dropdown lists. mark_sent only claims a
+    reminder nothing else has sent, so an overlapping sweep (a Cloud Scheduler
+    retry) never hands the same one out twice.
     """
     due = await reminder_service.list_due(session, now)
     handled: list[int] = []
     for reminder in due:
-        await reminder_service.mark_sent(session, reminder.id, now)
-        handled.append(reminder.id)
+        if await reminder_service.mark_sent(session, reminder.id, now) is not None:
+            handled.append(reminder.id)
     if handled:
         logger.info("dispatched %d reminder(s)", len(handled))
     return handled
@@ -116,7 +142,7 @@ def start_scheduler() -> AsyncIOScheduler | None:
     )
     _scheduler.add_job(
         _run_reminder_sweep,
-        CronTrigger(minute="*/15"),
+        REMINDER_SWEEP_TRIGGER,
         id="reminder_sweep",
         replace_existing=True,
     )

@@ -30,11 +30,11 @@ export function TaskForm({
   const [tagIds, setTagIds] = useState<number[]>(task?.tag_ids ?? [])
   const [notes, setNotes] = useState(task?.notes ?? '')
   const [dueDate, setDueDate] = useState(task?.due_date ?? '')
+  const [plannedDate, setPlannedDate] = useState(task?.planned_date ?? '')
   const [estMinutes, setEstMinutes] = useState(
     task?.est_minutes != null ? String(task.est_minutes) : '',
   )
   const [priority, setPriority] = useState<Priority>(task?.priority ?? 'normal')
-  const [isFloating, setIsFloating] = useState(task?.is_floating ?? false)
 
   const toggleTag = (id: number) => {
     setTagIds((prev) => (prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]))
@@ -48,9 +48,9 @@ export function TaskForm({
       tag_ids: tagIds,
       notes,
       due_date: dueDate === '' ? null : dueDate,
+      planned_date: plannedDate === '' ? null : plannedDate,
       est_minutes: estMinutes.trim() === '' ? null : Number(estMinutes),
       priority,
-      is_floating: isFloating,
     })
   }
 
@@ -98,6 +98,16 @@ export function TaskForm({
       </Field>
 
       <div className="flex gap-3">
+        {/* The day it goes on the calendar; left empty, the task is unscheduled. */}
+        <Field label="Planned date">
+          <input
+            type="date"
+            value={plannedDate}
+            onChange={(e) => setPlannedDate(e.target.value)}
+            className={INPUT}
+          />
+        </Field>
+
         <Field label="Due date">
           <input
             type="date"
@@ -131,15 +141,6 @@ export function TaskForm({
           ))}
         </select>
       </Field>
-
-      <label className="mb-4 flex items-center gap-2 text-sm text-ink">
-        <input
-          type="checkbox"
-          checked={isFloating}
-          onChange={(e) => setIsFloating(e.target.checked)}
-        />
-        Floating (not tied to a fixed schedule)
-      </label>
 
       <div className="flex justify-end gap-2">
         <button

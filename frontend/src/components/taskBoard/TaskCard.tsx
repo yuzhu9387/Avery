@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import type { Task } from '../../api/types'
 import { useToggleDone } from '../../hooks/useToggleDone'
-import { dueDate, isOverdue, type BoardContext } from '../../lib/taskBoard/derive'
+import { dueDate, isPastDue, type BoardContext } from '../../lib/taskBoard/derive'
 import { formatShortDay } from '../../lib/taskBoard/display'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import { CompletionCircle } from './CompletionCircle'
@@ -20,7 +20,7 @@ function CardLines({ task, fields, ctx }: { task: Task; fields: BoardField[]; ct
           const due = dueDate(task, ctx)
           if (!due) return null
           return (
-            <p key={field.key} className="truncate text-xs text-ink-muted" style={isOverdue(task, ctx) ? { color: 'var(--over)' } : undefined}>
+            <p key={field.key} className="truncate text-xs text-ink-muted" style={isPastDue(task, ctx) ? { color: 'var(--over)' } : undefined}>
               Due: {formatShortDay(due)}
             </p>
           )

@@ -2,10 +2,13 @@ import { useCallback, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { moveEvent, updateEvent } from '../api/events'
+import { updateTask } from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import type { AveryEvent } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import type { GestureOrigin } from './useCardGestures'
-import { dayColumnDelta, resolveDrag } from '../lib/drag'
+import { dayColumnDelta, resolveDrag, taskPatchFromDrag } from '../lib/drag'
+import type { DragPlan, TaskTimePatch } from '../lib/drag'
 import { pxToMinutes } from '../lib/geometry'
 
 /** A live pointer offset for whichever event is mid-drag. Purely visual — the
@@ -47,8 +50,27 @@ export function useEventDrag(pxPerHour: number) {
     onSettled: settle,
   })
 
+  // A timed task stores a start and a length, not an end: the same gesture plan is
+  // translated into its own fields (see taskPatchFromDrag).
+  const patchTask = useMutation({
+    mutationFn: ({ id, body }: { id: number; body: TaskTimePatch }) => updateTask(id, body),
+    onSettled: settle,
+  })
+  const commit = useCallback(
+    (item: CalendarItem, plan: DragPlan) => {
+      if (item.kind === 'task' && item.taskId !== null) {
+        patchTask.mutate({ id: item.taskId, body: taskPatchFromDrag(item, plan) })
+      } else if (plan.kind === 'move') {
+        move.mutate({ id: item.id, start_at: plan.start_at })
+      } else {
+        patch.mutate({ id: item.id, body: plan.body })
+      }
+    },
+    [move, patch, patchTask],
+  )
+
   const beginMove = useCallback(
-    (event: AveryEvent, origin: GestureOrigin) => {
+    (event: CalendarItem, origin: GestureOrigin) => {
       const el = origin.el
       // `closest`, not `parentElement`. The card's parent is a `display: contents`
       // wrapper (WeekGrid groups the card with its resize handles), and such an
@@ -90,7 +112,7 @@ export function useEventDrag(pxPerHour: number) {
         finish()
         const plan = resolveDrag(event, { kind: 'move', deltaMinutes, deltaDays })
         if (!plan || plan.kind !== 'move') return
-        move.mutate({ id: event.id, start_at: plan.start_at })
+        commit(event, plan)
       }
 
       // A cancelled gesture must clear the draft. Without this the card stays drawn at
@@ -101,11 +123,11 @@ export function useEventDrag(pxPerHour: number) {
       el.addEventListener('pointerup', handleUp, { once: true })
       el.addEventListener('pointercancel', handleCancel, { once: true })
     },
-    [move, pxPerHour],
+    [commit, pxPerHour],
   )
 
   const onPointerDownResize = useCallback(
-    (event: AveryEvent) => (e: React.PointerEvent, edge: 'start' | 'end') => {
+    (event: CalendarItem) => (e: React.PointerEvent, edge: 'start' | 'end') => {
       const el = e.currentTarget as HTMLElement
       const originY = e.clientY
       const pointerId = e.pointerId
@@ -134,7 +156,7 @@ export function useEventDrag(pxPerHour: number) {
         finish()
         const plan = resolveDrag(event, { kind: 'resize', edge, deltaMinutes })
         if (!plan || plan.kind !== 'patch') return
-        patch.mutate({ id: event.id, body: plan.body })
+        commit(event, plan)
       }
 
       // A cancelled gesture must clear the draft, for the same reason as beginMove.
@@ -144,7 +166,7 @@ export function useEventDrag(pxPerHour: number) {
       el.addEventListener('pointerup', handleUp, { once: true })
       el.addEventListener('pointercancel', handleCancel, { once: true })
     },
-    [patch, pxPerHour],
+    [commit, pxPerHour],
   )
 
   return { draft, beginMove, onPointerDownResize }

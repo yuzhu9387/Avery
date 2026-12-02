@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 
 import {
   archiveTask,
@@ -11,7 +12,7 @@ import {
 } from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
-import type { Task, TaskPatch } from '../api/types'
+import type { SeriesScope, Task, TaskPatch } from '../api/types'
 
 export function useTasks(params?: Record<string, unknown>) {
   return useQuery({ queryKey: qk.tasks(params), queryFn: () => listTasks(params) })
@@ -25,23 +26,30 @@ export function useTaskStats(id: number) {
   return useQuery({ queryKey: qk.taskStats(id), queryFn: () => getTaskStats(id) })
 }
 
+/** A new task can land on the calendar (a planned day and time) and in the
+ *  ratios, not only in the task lists — so everything the calendar reads refreshes,
+ *  or a task made from the week view would not appear until the cache went stale. */
+export function afterTaskCreated(queryClient: QueryClient): void {
+  invalidateCalendar(queryClient)
+}
+
 export function useCreateTask() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: Partial<Task> & { after_id?: number }) => createTask(body),
-    // A new task can change what the Scheduled/Floating split looks like.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+    onSuccess: () => afterTaskCreated(queryClient),
   })
 }
 
-/** A task card reads its title, notes and completion from its task, so renaming a
- *  task, editing its notes or ticking it done changes what the week grid, month and
- *  event views show. Refreshing only the task queries left those cards stale until
- *  the 30 s staleTime passed. invalidateCalendar already covers the task queries. */
+/** A task is drawn on the week and month views (its strip or slot), so renaming,
+ *  re-planning or ticking it changes what they show. Refreshing only the task
+ *  queries left them stale until the 30 s staleTime passed. invalidateCalendar
+ *  already covers the task queries. */
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: TaskPatch }) => updateTask(id, body),
+    mutationFn: ({ id, body, scope }: { id: number; body: TaskPatch; scope?: SeriesScope }) =>
+      updateTask(id, body, scope),
     onSuccess: (_data, { id }) => {
       invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })
@@ -58,10 +66,13 @@ export function useUpdateTask() {
 export function useArchiveTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => archiveTask(id),
-    onSuccess: (_data, id) => {
+    // A bare id archives one task; `{id, scope}` reaches further along a series.
+    mutationFn: (arg: number | { id: number; scope?: SeriesScope }) =>
+      typeof arg === 'number' ? archiveTask(arg) : archiveTask(arg.id, arg.scope),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: qk.task(id) })
+      // Every occurrence's page may have changed with a series scope.
+      queryClient.invalidateQueries({ queryKey: ['task'] })
       queryClient.invalidateQueries({ queryKey: ['week'] })
       queryClient.invalidateQueries({ queryKey: ['evaluate'] })
       // Archiving a plan's to-do releases that session in its plan.

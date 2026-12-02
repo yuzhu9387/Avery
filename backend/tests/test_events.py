@@ -232,33 +232,6 @@ async def test_db_cascade_removes_events_when_a_task_row_is_deleted(client, sess
     assert (await client.get("/api/events")).json() == []
 
 
-async def test_patching_tag_ids_to_empty_inherits_task_tags(client):
-    """update_event must treat an empty tag_ids the same way create_event does:
-    as "inherit the task's", not "have none" — the identical regression class
-    already fixed for routine blocks."""
-    tag_id = (
-        await client.post("/api/tags", json={"name": "Deep work", "color": "#DA96A4"})
-    ).json()["id"]
-    task_id = (
-        await client.post("/api/tasks", json={"name": "Work block", "tag_ids": [tag_id]})
-    ).json()["id"]
-    event_id = (
-        await client.post(
-            "/api/events",
-            json={
-                "task_id": task_id,
-                "start_at": "2026-08-03T09:00:00",
-                "end_at": "2026-08-03T10:00:00",
-                "tag_ids": [],
-            },
-        )
-    ).json()["id"]
-
-    patched = await client.patch(f"/api/events/{event_id}", json={"tag_ids": []})
-    assert patched.status_code == 200
-    assert patched.json()["tag_ids"] == [tag_id]
-
-
 async def test_patching_tag_ids_to_nonempty_still_replaces_them(client):
     tag_a = (await client.post("/api/tags", json={"name": "A", "color": "#DA96A4"})).json()["id"]
     tag_b = (await client.post("/api/tags", json={"name": "B", "color": "#BDBD9B"})).json()["id"]
