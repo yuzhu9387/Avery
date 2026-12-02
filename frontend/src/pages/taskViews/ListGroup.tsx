@@ -6,12 +6,13 @@ import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import type { TaskGroup } from '../../lib/taskBoard/group'
 import { groupPreset, normalizeNewTitle } from '../../lib/taskBoard/inputs'
-import { ListRow } from './ListRow'
+import type { DragState } from '../../hooks/useBoardDrag'
+import { InsertionLine, ListRow } from './ListRow'
 
 /** The inline "New task" row at the foot of a group: title only, Enter saves, Escape
  *  cancels. The task is created with the group's preset and placed after the group's
  *  last task. A blank title creates nothing. */
-function NewTaskRow({ group, template }: { group: TaskGroup; template: string }) {
+function NewTaskRow({ group, template, line }: { group: TaskGroup; template: string; line: boolean }) {
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
   const create = useCreateTask()
@@ -32,7 +33,13 @@ function NewTaskRow({ group, template }: { group: TaskGroup; template: string })
   }
 
   return (
-    <div role="row" className="grid border-b border-line" style={{ gridTemplateColumns: template }}>
+    <div
+      role="row"
+      data-board-group={group.key}
+      className="relative grid border-b border-line"
+      style={{ gridTemplateColumns: template }}
+    >
+      {line && <InsertionLine at="before" />}
       <div className="sticky left-0 z-10 bg-surface px-2 py-1">
         {adding ? (
           <>
@@ -84,6 +91,9 @@ export function ListGroup({
   template,
   collapsed,
   onToggle,
+  drag,
+  dragProps,
+  dropError,
 }: {
   group: TaskGroup
   columns: BoardField[]
@@ -91,10 +101,21 @@ export function ListGroup({
   template: string
   collapsed: boolean
   onToggle: () => void
+  drag: DragState | null
+  dragProps: (taskId: number, groupKey: string) => { onPointerDown: (e: React.PointerEvent) => void }
+  /** A failed drop, shown under the row it concerns. */
+  dropError: { taskId: number; message: string } | null
 }) {
+  // The insertion point, only while the pointer is over this group and may drop here.
+  const over = drag?.over?.group === group.key && drag.over.allowed ? drag.over : null
+  const at = over ? (over.index ?? group.tasks.length) : null
   return (
     <section aria-label={group.label} className={group.muted ? 'opacity-60' : undefined}>
-      <div className="border-b border-line bg-[var(--bg)]">
+      <div
+        data-board-group={group.key}
+        data-board-edge={collapsed ? undefined : 'start'}
+        className="border-b border-line bg-[var(--bg)]"
+      >
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -113,10 +134,22 @@ export function ListGroup({
       </div>
       {!collapsed && (
         <>
-          {group.tasks.map((task) => (
-            <ListRow key={task.id} task={task} columns={columns} ctx={ctx} template={template} />
+          {group.tasks.map((task, i) => (
+            <ListRow
+              key={task.id}
+              task={task}
+              columns={columns}
+              ctx={ctx}
+              template={template}
+              groupKey={group.key}
+              index={i}
+              dragProps={dragProps(task.id, group.key)}
+              lifted={drag?.taskId === task.id}
+              line={at === i ? 'before' : at === group.tasks.length && i === group.tasks.length - 1 ? 'after' : null}
+              dropError={dropError?.taskId === task.id ? dropError.message : null}
+            />
           ))}
-          {!group.muted && <NewTaskRow group={group} template={template} />}
+          {!group.muted && <NewTaskRow group={group} template={template} line={at === 0 && group.tasks.length === 0} />}
         </>
       )}
     </section>
