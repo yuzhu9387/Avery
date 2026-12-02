@@ -5,6 +5,7 @@ import {
   changeField, changeOp, clampN, dateModeValue, filterableFields, filtersToPersist, isActiveRow,
   newRow, pickItems, rowsFromStored, togglePick, withValue,
 } from './filterRows'
+import { MAX_TEXT_FILTER_LENGTH } from './filter'
 import { mkCtx } from './helpers.testutil'
 
 const fields = boardFields([
@@ -60,6 +61,16 @@ describe('persisting', () => {
       () => ++n,
     )
     expect(rows).toEqual([{ rid: 1, field: 'due', op: 'empty', value: undefined }])
+  })
+})
+
+describe('text length cap', () => {
+  const row = (n: number) => ({ rid: 1, field: 'cf:1', op: 'contains' as const, value: 'x'.repeat(n) })
+  it('a value at the cap is active and persists; one over is inactive and does not', () => {
+    expect(isActiveRow(row(MAX_TEXT_FILTER_LENGTH), fields, ctx)).toBe(true)
+    expect(filtersToPersist([row(MAX_TEXT_FILTER_LENGTH)], [], fields, ctx)).toHaveLength(1)
+    expect(isActiveRow(row(MAX_TEXT_FILTER_LENGTH + 1), fields, ctx)).toBe(false)
+    expect(filtersToPersist([row(MAX_TEXT_FILTER_LENGTH + 1)], [], fields, ctx)).toEqual([])
   })
 })
 

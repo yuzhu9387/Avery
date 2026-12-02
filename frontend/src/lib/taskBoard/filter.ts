@@ -12,6 +12,9 @@ export function applyStatus(tasks: Task[], status: StatusFilter): Task[] {
   })
 }
 
+/** Spec limit on a text filter value. */
+export const MAX_TEXT_FILTER_LENGTH = 2000
+
 const DATE_OPS: FilterOp[] = ['is', 'before', 'after', 'empty', 'not_empty']
 const SELECT_OPS: FilterOp[] = ['any_of', 'none_of', 'empty', 'not_empty']
 
@@ -118,7 +121,7 @@ function predicate(
       }
     }
     case 'text': {
-      if (typeof value !== 'string' || value === '') return null
+      if (typeof value !== 'string' || value === '' || value.length > MAX_TEXT_FILTER_LENGTH) return null
       const needle = value.toLowerCase()
       return (t) => {
         const v = get(t)

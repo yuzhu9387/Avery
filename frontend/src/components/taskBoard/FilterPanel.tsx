@@ -4,7 +4,7 @@ import type { FilterCondition, FilterOp, Priority } from '../../api/types'
 import { useTags } from '../../hooks/useTags'
 import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
-import { operatorsFor } from '../../lib/taskBoard/filter'
+import { MAX_TEXT_FILTER_LENGTH, operatorsFor } from '../../lib/taskBoard/filter'
 import {
   changeField, changeOp, filterableFields, filtersToPersist, isActiveRow, needsValue, newRow,
   pickItems, rowsFromStored, togglePick, withValue,
@@ -123,6 +123,7 @@ function ValueEditor({
       return (
         <input
           type="text"
+          maxLength={MAX_TEXT_FILTER_LENGTH}
           aria-label="Value"
           className={`${CONTROL} min-w-0 flex-1`}
           value={typeof row.value === 'string' ? row.value : ''}
