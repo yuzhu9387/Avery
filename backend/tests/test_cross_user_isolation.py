@@ -365,3 +365,40 @@ async def test_rule_create_cannot_exclude_another_users_tag(make_client):
         },
     )
     assert resp.status_code == 422
+
+
+# ------------------------------------------------------------- manual order
+
+
+async def test_move_relative_to_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+    b_task_id = await _create_task(b)
+
+    for key in ("after_id", "before_id"):
+        r = await b.post(f"/api/tasks/{b_task_id}/move", json={key: a_task_id})
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == f"task {a_task_id} not found"
+
+
+async def test_moving_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+    b_task_id = await _create_task(b)
+
+    r = await b.post(f"/api/tasks/{a_task_id}/move", json={"after_id": b_task_id})
+    assert r.status_code == 404, r.text
+
+
+async def test_task_create_after_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+
+    r = await b.post("/api/tasks", json={"name": "x", "after_id": a_task_id})
+    assert r.status_code == 404, r.text

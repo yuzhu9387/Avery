@@ -7,7 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.models.task import TaskStatus
-from app.schemas.task import TaskCreate, TaskOut, TaskStats, TaskUpdate
+from app.schemas.task import TaskCreate, TaskMove, TaskOut, TaskStats, TaskUpdate
 from app.services import tags as tag_service
 from app.services import tasks as service
 
@@ -42,6 +42,8 @@ async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_sess
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+    except service.NeighbourNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
 
 
 @router.get("/{task_id}", response_model=TaskOut)
@@ -76,6 +78,20 @@ async def update_task(task_id: int, data: TaskUpdate, session: AsyncSession = De
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+
+
+@router.post("/{task_id}/move", response_model=TaskOut)
+async def move_task(task_id: int, data: TaskMove, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)):
+    if task_id in (data.after_id, data.before_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "a task cannot be moved relative to itself")
+    try:
+        task = await service.move_task(session, task_id, data, user.id)
+    except service.NeighbourNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    if task is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"task {task_id} not found")
+    return task
 
 
 @router.delete("/{task_id}", response_model=TaskOut, status_code=status.HTTP_200_OK)

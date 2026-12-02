@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.task import Priority, TaskStatus
 from app.schemas.event import EventOut
@@ -15,6 +15,21 @@ class TaskCreate(BaseModel):
     est_minutes: int | None = None
     is_floating: bool = False
     priority: Priority = Priority.NORMAL
+    # Place the new task right after this one instead of at the end.
+    after_id: int | None = None
+
+
+class TaskMove(BaseModel):
+    """after_id: the task that will precede the moved one; before_id: the one that follows."""
+
+    after_id: int | None = None
+    before_id: int | None = None
+
+    @model_validator(mode="after")
+    def need_a_neighbour(self):
+        if self.after_id is None and self.before_id is None:
+            raise ValueError("after_id or before_id is required")
+        return self
 
 
 class TaskUpdate(BaseModel):
@@ -52,6 +67,7 @@ class TaskOut(BaseModel):
     created_at: datetime
     completed_at: datetime | None
     updated_at: datetime
+    sort_order: float
 
 
 class TaskStats(BaseModel):
