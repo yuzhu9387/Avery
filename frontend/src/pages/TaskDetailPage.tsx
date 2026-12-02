@@ -1,9 +1,16 @@
 import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { errorMessage } from '../api/client'
-import type { Priority, Task } from '../api/types'
+import { invalidateCalendar } from '../api/invalidate'
+import { qk } from '../api/keys'
+import { getTaskSeries, setTaskRepeat } from '../api/tasks'
+import type { Priority, RepeatSpec, Task } from '../api/types'
 import { Modal } from '../components/Modal'
+import { RepeatEditor, repeatEditorKey } from '../components/RepeatEditor'
+import { SeriesLists } from '../components/SeriesLists'
+import { useSeriesScope } from '../components/SeriesScopeDialog'
 import { RemindersRow } from '../components/RemindersRow'
 import { TagChip } from '../components/TagChip'
 import { StatusBar } from '../components/StatusBar'
@@ -12,6 +19,7 @@ import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/u
 import { useTags } from '../hooks/useTags'
 import { formatDate, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
 import type { AveryEvent } from '../api/types'
+import { needsScope, specFromRule, taskSeriesEntry } from '../lib/repeatDraft'
 
 const PRIORITIES: Priority[] = ['low', 'normal', 'high']
 
@@ -34,6 +42,25 @@ function TaskDetail({ taskId }: { taskId: number }) {
 
   const updateTask = useUpdateTask()
   const archiveTask = useArchiveTask()
+  // Ticking another occurrence from Upcoming / Past: its own mutation, so its
+  // pending/error state never reads as this task's.
+  const tickOccurrence = useUpdateTask()
+  const queryClient = useQueryClient()
+
+  const inSeries = taskQuery.data?.repeat_rule_id != null
+  // The series' rule (for the Repeat row) and its other occurrences (Upcoming / Past).
+  const series = useQuery({ queryKey: qk.taskSeries(taskId), queryFn: () => getTaskSeries(taskId) })
+  // Edits and the archive of a series occurrence ask how far they reach.
+  const { ask, dialog } = useSeriesScope(inSeries, 'task')
+  // Start, change (whole series) or stop the repeat. A change can remove the very
+  // occurrence on screen; the server then names the nearest one to show instead.
+  const setRepeat = useMutation({
+    mutationFn: (spec: RepeatSpec | null) => setTaskRepeat(taskId, spec),
+    onSuccess: (result) => {
+      invalidateCalendar(queryClient)
+      if (result.item_id !== taskId) navigate(result.item_id ? `/tasks/${result.item_id}` : '/tasks')
+    },
+  })
 
   const [archiveOpen, setArchiveOpen] = useState(false)
   // `null` = no draft, read live from the task (the same convention as the event page).
@@ -45,7 +72,13 @@ function TaskDetail({ taskId }: { taskId: number }) {
   if (taskQuery.isLoading) return <p className="p-6 text-sm text-ink-faint">Loading task…</p>
   if (taskQuery.isError || !task) return <p className="p-6 text-sm text-ink-faint">Couldn't load this task.</p>
 
-  const save = (body: Partial<Task>) => updateTask.mutate({ id: task.id, body })
+  // A series occurrence asks how far an edit reaches; its status, and moving it to
+  // another day, are always its own (see needsScope).
+  const save = (body: Partial<Task>) => {
+    if (!needsScope(inSeries, body)) updateTask.mutate({ id: task.id, body })
+    else ask({ run: (scope) => updateTask.mutate({ id: task.id, body, scope }) })
+  }
+  const repeatDay = task.repeat_index_date ?? task.planned_date
   const archived = task.status === 'archived'
   const finished = task.status === 'done' || archived
   const today = formatDate(new Date())
@@ -154,6 +187,23 @@ function TaskDetail({ taskId }: { taskId: number }) {
           <span className="text-ink-faint">min</span>
         </dd>
 
+        <dt className="text-ink-faint">Repeat</dt>
+        <dd>
+          {!repeatDay ? (
+            <span className="text-xs text-ink-faint">Give it a planned date to repeat it.</span>
+          ) : series.isLoading ? (
+            <span className="text-ink-faint">…</span>
+          ) : (
+            <RepeatEditor
+              key={repeatEditorKey(specFromRule(series.data?.rule))}
+              saved={specFromRule(series.data?.rule)}
+              day={repeatDay}
+              pending={setRepeat.isPending}
+              error={setRepeat.isError ? errorMessage(setRepeat.error) : null}
+              onSave={(spec) => setRepeat.mutate(spec)}
+            />
+          )}
+        </dd>
         <RemindersRow
           target={{ task_id: task.id }}
           offsetsDisabledReason={task.planned_date ? null : 'Give it a date to remind before it, or pick a custom time.'}
@@ -242,6 +292,23 @@ function TaskDetail({ taskId }: { taskId: number }) {
           <TaskFieldsSection task={task} />
         </div>
 
+        {/* The series' other occurrences; hidden for a task that doesn't repeat. */}
+        {series.data?.rule && (
+          <SeriesLists
+            upcoming={series.data.upcoming.map(taskSeriesEntry)}
+            past={series.data.past.map(taskSeriesEntry)}
+            busy={tickOccurrence.isPending}
+            onToggle={(entry) =>
+              tickOccurrence.mutate({ id: entry.id, body: { status: entry.done ? 'todo' : 'done' } })
+            }
+          />
+        )}
+        {tickOccurrence.isError && (
+          <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
+            {errorMessage(tickOccurrence.error)}
+          </p>
+        )}
+
         {(upcoming.length > 0 || recent.length > 0) && (
           <div className="mt-4 grid grid-cols-2 gap-6">
             <EventList title="Upcoming" events={upcoming} />
@@ -254,7 +321,16 @@ function TaskDetail({ taskId }: { taskId: number }) {
       <div className="mt-6">
         <button
           type="button"
-          onClick={() => setArchiveOpen(true)}
+          onClick={() =>
+            inSeries
+              ? ask({
+                  run: (scope) =>
+                    archiveTask.mutate({ id: task.id, scope }, { onSuccess: () => navigate('/tasks') }),
+                  title: 'Archive repeating task',
+                  confirmLabel: 'Archive',
+                })
+              : setArchiveOpen(true)
+          }
           className="rounded-[8px] px-3 py-1.5 text-sm transition-colors hover:bg-[var(--blush)]/40"
           style={{ color: 'var(--over)' }}
         >
@@ -285,6 +361,8 @@ function TaskDetail({ taskId }: { taskId: number }) {
           </button>
         </div>
       </Modal>
+
+      {dialog}
     </div>
   )
 }

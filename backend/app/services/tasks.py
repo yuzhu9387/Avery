@@ -13,6 +13,7 @@ from app.services import tags as tag_service
 from app.services import task_order
 from app.services import task_values
 from app.services import routines as routine_service
+from app.services import repeat as repeat_service
 
 
 DEFAULT_TASK_MINUTES = 30
@@ -177,8 +178,11 @@ async def _neighbour(session: AsyncSession, task_id: int | None, user_id: int) -
 
 
 async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> Task:
+    if data.repeat is not None:
+        # Before anything is added: a rejected repeat must leave the session clean.
+        repeat_service.preflight(data.repeat, data.planned_date)
     await tag_service.assert_tags_exist(session, data.tag_ids, user_id)
-    payload = data.model_dump(exclude={"after_id", "custom_fields"})
+    payload = data.model_dump(exclude={"after_id", "custom_fields", "repeat"})
     payload["custom_fields"] = await task_values.merge_custom_fields(
         session, user_id, {}, data.custom_fields
     )
@@ -191,14 +195,25 @@ async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> 
     if after is not None:
         await session.flush()
         await task_order.place(session, user_id, task, after=after, before=None)
+    if data.repeat is not None:
+        # The returned row is the series' first occurrence; the rest are materialized.
+        await repeat_service.start_series(session, task, data.repeat, date.today())
     await session.commit()
     await session.refresh(task)
     return task
 
 
 async def update_task(
-    session: AsyncSession, task_id: int, data: TaskUpdate, user_id: int
+    session: AsyncSession,
+    task_id: int,
+    data: TaskUpdate,
+    user_id: int,
+    scope: repeat_service.Scope = "this",
 ) -> Task | None:
+    """On an occurrence of a repeating series, `scope` says how far an edit reaches:
+    "this" changes only this row and detaches it from series edits; "following" and
+    "all" go through `repeat.edit_task_series`. A status change is always this
+    occurrence's own — it never detaches and never copies."""
     task = await get_task(session, task_id, user_id)
     if task is None:
         return None
@@ -216,9 +231,16 @@ async def update_task(
         fields["custom_fields"] = await task_values.merge_custom_fields(
             session, user_id, task.custom_fields, fields["custom_fields"]
         )
-    for key, value in fields.items():
-        setattr(task, key, value)
+    edits = {k: v for k, v in fields.items() if k != "status"}
+    if task.repeat_rule_id is not None and scope != "this" and edits:
+        await repeat_service.edit_task_series(session, task, edits, scope)
+    else:
+        for key, value in edits.items():
+            setattr(task, key, value)
+        if task.repeat_rule_id is not None and edits:
+            task.repeat_detached = True
     if "status" in fields:
+        task.status = fields["status"]
         if fields["status"] == TaskStatus.DONE:
             task.completed_at = datetime.now()
         elif fields["status"] != TaskStatus.ARCHIVED:
@@ -252,6 +274,8 @@ async def re_plan_tasks(session: AsyncSession, data: TaskRePlan, user_id: int) -
     if finished:
         raise RePlanRejected(f"already finished: {finished}")
     for task in tasks:
+        if task.repeat_rule_id is not None and task.planned_date != data.to_date:
+            task.repeat_detached = True  # moved on its own, like any one-off edit
         task.planned_date = data.to_date
         await reminder_service.recompute_for_task(session, task)
     await session.commit()
@@ -274,18 +298,51 @@ async def move_task(
     return task
 
 
-async def archive_task(session: AsyncSession, task_id: int, user_id: int) -> Task | None:
+async def archive_task(
+    session: AsyncSession,
+    task_id: int,
+    user_id: int,
+    scope: repeat_service.Scope = "this",
+    today: date | None = None,
+) -> Task | None:
     """Tasks are never hard-deleted. Events freeze onto a task and carry the minutes
     every ratio is computed from, so removing the row would silently rewrite history —
     the same reason tags archive rather than delete. Idempotent.
+
+    On an occurrence of a repeating series, `scope` "following" or "all" archives
+    more of the series (see `repeat.archive_task_series`).
     """
     task = await get_task(session, task_id, user_id)
     if task is None:
         return None
+    if task.repeat_rule_id is not None and scope != "this":
+        await repeat_service.archive_task_series(session, task, scope, today or date.today())
     task.status = TaskStatus.ARCHIVED
     await session.commit()
     await session.refresh(task)
     return task
+
+
+async def set_repeat(
+    session: AsyncSession, task_id: int, user_id: int, spec, today: date | None = None
+) -> dict | None:
+    """Start, change or stop the task's series; see `repeat.change_repeat`. None if
+    the task is not this user's."""
+    task = await get_task(session, task_id, user_id)
+    if task is None:
+        return None
+    rule, item_id = await repeat_service.change_repeat(session, task, spec, today or date.today())
+    await session.commit()
+    return {"rule": rule, "item_id": item_id}
+
+
+async def task_series(
+    session: AsyncSession, task_id: int, user_id: int, today: date | None = None
+) -> dict | None:
+    task = await get_task(session, task_id, user_id)
+    if task is None:
+        return None
+    return await repeat_service.series_lists(session, task, today or date.today())
 
 
 async def create_by_name(

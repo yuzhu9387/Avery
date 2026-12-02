@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, Index, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -27,6 +27,11 @@ EXTERNAL_SOURCES = frozenset({EventSource.GOOGLE, EventSource.LARK})
 
 class Event(Base):
     __tablename__ = "events"
+    # One row per (series, index date): generation is idempotent by construction,
+    # and two extensions racing (two tabs opening a week) cannot both insert.
+    __table_args__ = (
+        Index("uq_events_repeat_occurrence", "repeat_rule_id", "repeat_index_date", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -57,6 +62,14 @@ class Event(Base):
     # every time-accounting computation and drawn as a banner, not a block.
     all_day: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # An occurrence of a repeating series (see app.models.repeat): the rule that
+    # produced it and the date it was produced for. `repeat_detached` is set when it
+    # was edited on its own; series edits then leave it alone.
+    repeat_rule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("repeat_rules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    repeat_index_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    repeat_detached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     @property
     def duration_minutes(self) -> int:

@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.event import EventSource
+from app.schemas.repeat import RepeatRuleOut, RepeatSpec
 
 
 class EventCreate(BaseModel):
@@ -15,6 +16,8 @@ class EventCreate(BaseModel):
     source: EventSource = EventSource.MANUAL
     routine_block_id: int | None = None
     notes: str = ""
+    # Make this the first occurrence of a repeating series (manual/agent events only).
+    repeat: RepeatSpec | None = None
 
     @model_validator(mode="after")
     def check(self) -> "EventCreate":
@@ -74,3 +77,15 @@ class EventOut(BaseModel):
     external_id: str | None
     all_day: bool
     notes: str
+    # Set on an occurrence of a repeating series; see app.models.repeat.
+    repeat_rule_id: int | None = None
+    repeat_index_date: date | None = None
+    repeat_detached: bool = False
+
+
+class EventSeriesOut(BaseModel):
+    """A repeating event's other occurrences: the next 10 and the last 10."""
+
+    rule: RepeatRuleOut | None
+    upcoming: list[EventOut]
+    past: list[EventOut]

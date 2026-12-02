@@ -59,7 +59,11 @@ def _columns(engine, table: str) -> dict[str, dict]:
 
 
 def test_single_head():
-    assert ScriptDirectory.from_config(_config()).get_heads() == [REVISION]
+    # One head, and this revision is on its line (later revisions may follow it).
+    script = ScriptDirectory.from_config(_config())
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert REVISION in {r.revision for r in script.iterate_revisions(heads[0], "base")}
 
 
 def test_upgrade_adds_targets_and_downgrade_round_trips_task_reminders(db, tmp_path):

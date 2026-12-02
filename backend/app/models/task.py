@@ -1,7 +1,9 @@
 from datetime import date, datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time
+from sqlalchemy import (
+    JSON, Boolean, Index, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -22,6 +24,11 @@ class Priority(StrEnum):
 
 class Task(Base):
     __tablename__ = "tasks"
+    # One row per (series, index date): generation is idempotent by construction,
+    # and two extensions racing (two tabs opening a week) cannot both insert.
+    __table_args__ = (
+        Index("uq_tasks_repeat_occurrence", "repeat_rule_id", "repeat_index_date", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -53,3 +60,11 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
     )
+    # An occurrence of a repeating series (see app.models.repeat): the rule that
+    # produced it and the date it was produced for. `repeat_detached` is set when it
+    # was edited on its own; series edits then leave it alone.
+    repeat_rule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("repeat_rules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    repeat_index_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    repeat_detached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

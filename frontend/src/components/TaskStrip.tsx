@@ -35,7 +35,7 @@ export function TaskStrip({
       // The header cell is a sticky sibling of the grid; keep wheel scrolling here.
       onWheel={(e) => e.stopPropagation()}
     >
-      {entries.map(({ task, overdueFrom }) => {
+      {entries.map(({ task, overdueFrom, missed }) => {
         const done = task.status === 'done'
         return (
           <div key={task.id} className="flex items-start gap-1 py-[1px] text-[11px] leading-[18px]">
@@ -50,7 +50,9 @@ export function TaskStrip({
             <button
               type="button"
               onClick={() => onOpen(task)}
-              title={overdueFrom ? `${task.name} · ${overdueLabel(overdueFrom)}` : task.name}
+              title={[task.name, overdueFrom && overdueLabel(overdueFrom), missed && `missed ${missed}`]
+                .filter(Boolean)
+                .join(' · ')}
               className="min-w-0 flex-1 text-left"
             >
               <span className={`block truncate hover:underline ${done ? 'text-ink-faint line-through' : 'text-ink'}`}>
@@ -58,9 +60,9 @@ export function TaskStrip({
               </span>
               {/* Its own line: in a narrow column the label beside the name left
                *  room for one letter of it. */}
-              {overdueFrom && (
+              {(overdueFrom !== null || !!missed) && (
                 <span className="block truncate text-[9px] leading-[12px]" style={{ color: 'var(--over)' }}>
-                  {overdueLabel(overdueFrom)}
+                  {[overdueFrom && overdueLabel(overdueFrom), missed && `missed ${missed}`].filter(Boolean).join(' · ')}
                 </span>
               )}
             </button>

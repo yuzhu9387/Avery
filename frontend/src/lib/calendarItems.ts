@@ -40,6 +40,36 @@ export function taskItem(task: Task): CalendarItem | null {
 
 const isOpen = (t: Task) => t.status !== 'done' && t.status !== 'archived'
 const isOverdue = (t: Task, today: string) => isOpen(t) && !!t.planned_date && t.planned_date < today
+const inSeries = (t: Task) => t.repeat_rule_id != null
+
+/**
+ * Missed occurrences of a repeating task don't pile up on today. Per series with
+ * any missed (open, planned before today) occurrence, ONE occurrence stands for it
+ * on today: today's own occurrence if there is one, else the latest missed. Maps
+ * that occurrence's id to how many were missed. The other missed occurrences stay
+ * on their own days, unfinished and not greyed.
+ */
+export function seriesOnToday(tasks: Task[], today: string): Map<number, number> {
+  const missed = new Map<number, Task[]>()
+  const todays = new Map<number, Task>()
+  for (const t of tasks) {
+    if (!inSeries(t) || t.status === 'archived') continue
+    const rule = t.repeat_rule_id!
+    if (isOverdue(t, today)) missed.set(rule, [...(missed.get(rule) ?? []), t])
+    else if (t.planned_date === today && !todays.has(rule)) todays.set(rule, t)
+  }
+  const out = new Map<number, number>()
+  for (const [rule, list] of missed) {
+    const latest = list.reduce((a, b) => (b.planned_date! > a.planned_date! ? b : a))
+    out.set((todays.get(rule) ?? latest).id, list.length)
+  }
+  return out
+}
+
+/** Shown on today instead of its own day: a one-off overdue task, or the
+ *  occurrence standing for a series with missed ones. */
+const movesToToday = (t: Task, today: string, reps: Map<number, number>) =>
+  reps.has(t.id) || (!inSeries(t) && isOverdue(t, today))
 /** Finished after the day it was planned for: shown on the day it was finished. */
 const finishedLateOn = (t: Task): string | null => {
   if (t.status !== 'done' || !t.completed_at || !t.planned_date) return null
@@ -47,11 +77,15 @@ const finishedLateOn = (t: Task): string | null => {
   return day > t.planned_date ? day : null
 }
 
-/** Timed tasks the grid draws: not overdue (those sit in today's strip) and not
- *  finished late (those sit in the strip of the day they were finished). */
+/** Timed tasks the grid draws: not moved to today's strip (a one-off overdue task,
+ *  or the occurrence standing for a series with missed ones) and not finished late
+ *  (those sit in the strip of the day they were finished). A series' other missed
+ *  occurrences stay on their own day's grid. */
 export function gridTasks(tasks: Task[], today: string): Task[] {
+  const reps = seriesOnToday(tasks, today)
   return tasks.filter(
-    (t) => !!t.planned_time && !!t.planned_date && !isOverdue(t, today) && finishedLateOn(t) === null,
+    (t) =>
+      !!t.planned_time && !!t.planned_date && !movesToToday(t, today, reps) && finishedLateOn(t) === null,
   )
 }
 
@@ -59,6 +93,8 @@ export interface StripEntry {
   task: Task
   /** The original planned day of an overdue task shown on today, else null. */
   overdueFrom: string | null
+  /** On today's entry for a repeating task: how many of its occurrences were missed. */
+  missed?: number
 }
 
 /** The per-day strip above the grid: untimed tasks on their day, every overdue
@@ -73,10 +109,16 @@ export function stripTasksByDay(tasks: Task[], days: string[], today: string): M
     list.push(entry)
     strip.set(day, list)
   }
+  const reps = seriesOnToday(tasks, today)
   for (const task of tasks) {
     if (!task.planned_date || task.status === 'archived') continue
-    if (isOverdue(task, today)) {
-      put(today, { task, overdueFrom: task.planned_date })
+    if (movesToToday(task, today, reps)) {
+      const missed = reps.get(task.id)
+      put(today, {
+        task,
+        overdueFrom: task.planned_date < today ? task.planned_date : null,
+        ...(missed ? { missed } : {}),
+      })
       continue
     }
     const late = finishedLateOn(task)
@@ -86,14 +128,10 @@ export function stripTasksByDay(tasks: Task[], days: string[], today: string): M
     }
     if (!task.planned_time) put(task.planned_date, { task, overdueFrom: null })
   }
+  // Overdue first, then series with missed occurrences, then the rest; by name.
+  const rank = (e: StripEntry) => (e.overdueFrom !== null ? 0 : e.missed ? 1 : 2)
   for (const list of strip.values()) {
-    list.sort((a, b) =>
-      a.overdueFrom !== null && b.overdueFrom === null
-        ? -1
-        : a.overdueFrom === null && b.overdueFrom !== null
-          ? 1
-          : a.task.name.localeCompare(b.task.name),
-    )
+    list.sort((a, b) => rank(a) - rank(b) || a.task.name.localeCompare(b.task.name))
   }
   return strip
 }
