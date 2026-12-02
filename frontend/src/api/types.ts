@@ -29,6 +29,8 @@ export interface Task {
   updated_at: string
   sort_order: number
   custom_fields: Record<string, CustomFieldValue>
+  /** Set when the task is a session of a plan. */
+  plan_id?: number | null
 }
 
 export type CustomFieldValue = string | number | boolean | string[]
@@ -362,10 +364,16 @@ export interface ReplaceBlocksResult {
 
 export type PlanStatus = 'draft' | 'active' | 'done'
 export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
-export type ItemKind = 'session' | 'rest'
-export type ItemState = 'rest' | 'done' | 'skipped' | 'missed' | 'scheduled' | 'planned'
+export type SessionState = 'done' | 'skipped' | 'missed' | 'scheduled' | 'planned'
 export type Health = 'on_track' | 'at_risk' | 'off_track'
-export type CheckinDecision = 'continue' | 'adjust' | 'shift' | 'drop'
+export type CheckinDecision = 'continue' | 'adjust' | 'drop'
+export type GoalLevel = 1 | 2 | 3
+
+export interface PlanGoal {
+  id: string
+  text: string
+  level: GoalLevel
+}
 
 export interface PlanCriterion {
   id: string
@@ -383,7 +391,14 @@ export interface PlanPhase {
   end_date: string
 }
 
-/** Counts over session items; rest and skipped items are in no denominator. */
+/** A line of text on a day that is not a task — "Rest day". */
+export interface DayNote {
+  id: string
+  day: string
+  text: string
+}
+
+/** Counts over the plan's tasks; skipped ones are in no denominator. */
 export interface PlanProgress {
   total: number
   done: number
@@ -398,27 +413,23 @@ export interface PlanProgress {
   current_phase_id: string | null
 }
 
-export interface PlanItem {
+/** A plan session: an ordinary task, as the plan sees it. `id` is the task id. */
+export interface PlanTask {
   id: number
   plan_id: number
-  /** The planned day. Dragging the card on the calendar does not change it. */
-  day: string
-  /** "HH:MM:SS" */
-  start_time: string | null
-  duration_minutes: number | null
-  kind: ItemKind
-  label: string
   title: string
-  detail: string
+  notes: string
+  /** The planned day (the task's due date). */
+  day: string | null
+  /** "HH:MM:SS", used when it is put on the calendar. */
+  time: string | null
+  minutes: number | null
   result: string
-  skipped: boolean
-  sort_order: number
-  task_id: number | null
-  /** The item's calendar card, when it has one. */
+  /** The task's calendar card, when it has one. */
   event_id: number | null
-  state: ItemState
-  /** Where the item actually sits: its card's day if it has one. */
-  effective_day: string
+  state: SessionState
+  /** Where it actually sits: its card's day if it has one. */
+  effective_day: string | null
   effective_start: string | null
   effective_end: string | null
   completed_at: string | null
@@ -447,8 +458,7 @@ export interface PlanCheckin {
 export interface Plan {
   id: number
   title: string
-  goal: string
-  why: string
+  description: string
   status: PlanStatus
   outcome: PlanOutcome | null
   start_date: string | null
@@ -457,18 +467,20 @@ export interface Plan {
   tag_ids: number[]
   default_start_time: string | null
   default_minutes: number | null
+  goals: PlanGoal[]
   criteria: PlanCriterion[]
   phases: PlanPhase[]
+  day_notes: DayNote[]
   retro: string
   /** The numbers frozen at finish. */
   final: PlanSnapshot | null
   created_at: string
   updated_at: string
-  item_count: number
+  task_count: number
   progress: PlanProgress
 }
 
 export interface PlanDetail extends Plan {
-  items: PlanItem[]
+  tasks: PlanTask[]
   checkins: PlanCheckin[]
 }

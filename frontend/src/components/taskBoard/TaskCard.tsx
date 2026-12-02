@@ -6,6 +6,7 @@ import { dueDate, isOverdue, type BoardContext } from '../../lib/taskBoard/deriv
 import { formatShortDay } from '../../lib/taskBoard/display'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import { CompletionCircle } from './CompletionCircle'
+import { PlanChip } from '../plans/PlanChip'
 import { FieldValue } from './fieldDisplay'
 import { FieldError } from './FieldError'
 import { InsertionLine } from './InsertionLine'
@@ -93,6 +94,7 @@ export function TaskCard({
         </Link>
       </div>
       <div className={`mt-1 space-y-0.5 pl-7 ${done ? 'opacity-60' : ''}`}>
+        <PlanChip planId={task.plan_id} />
         <CardLines task={task} fields={fields} ctx={ctx} />
       </div>
       <FieldError message={toggle.error ?? dropError ?? null} />

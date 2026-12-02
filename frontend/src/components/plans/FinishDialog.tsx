@@ -32,7 +32,8 @@ export function FinishDialog({
 
   const ungraded = criteria.filter((c) => c.result === null).length
   const blocked = ungraded > 0 && outcome !== 'dropped'
-  const leaving = plan.items.filter((i) => i.event_id !== null && i.state !== 'done').length
+  // The server's rule: every session not done and not skipped is released.
+  const leaving = plan.tasks.filter((t) => t.state !== 'done' && t.state !== 'skipped').length
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -99,7 +100,7 @@ export function FinishDialog({
       {leaving > 0 && (
         <p className="mb-3 text-xs text-ink-muted">
           {leaving} {leaving === 1 ? 'session that has not happened comes' : 'sessions that have not happened come'} off
-          your calendar. Finished ones stay.
+          your calendar and to-do list. Finished ones stay. Reopening the plan brings them back.
         </p>
       )}
       <div className="flex justify-end gap-2">

@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import type { DateViewSettings, StatusFilter, Task } from '../../api/types'
+import { PlanChip } from '../../components/plans/PlanChip'
 import { CompletionCircle } from '../../components/taskBoard/CompletionCircle'
 import { FieldValue } from '../../components/taskBoard/fieldDisplay'
 import { useToggleDone } from '../../hooks/useToggleDone'
@@ -137,10 +138,11 @@ function TaskRow({
       <Link
         to={`/tasks/${task.id}`}
         draggable={false}
-        className={`min-w-0 flex-1 truncate text-sm text-ink hover:underline ${done ? 'line-through' : ''}`}
+        className={`min-w-0 flex-auto truncate text-sm text-ink hover:underline ${done ? 'line-through' : ''}`}
       >
         {task.name}
       </Link>
+      <PlanChip planId={task.plan_id} />
       {overdue && (
         <span
           className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide"

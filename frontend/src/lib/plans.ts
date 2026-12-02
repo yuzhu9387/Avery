@@ -1,111 +1,127 @@
-import type { Plan, PlanItem, PlanPhase, PlanStatus } from '../api/types'
+import type { DayNote, GoalLevel, Plan, PlanPhase, PlanTask } from '../api/types'
 import { formatDate } from './datetime'
 
-/** Chip colours for item labels, from the theme palette. A label keeps its
- *  colour wherever it appears because the colour is derived from the text. */
-export const LABEL_COLORS = [
-  'var(--sage)',
-  'var(--clay)',
-  'var(--rose)',
-  'var(--teal)',
-  'var(--blush)',
-  'var(--rose-deep)',
-] as const
-
-export function labelColor(label: string): string {
-  if (!label.trim()) return 'var(--pale)'
-  let hash = 0
-  for (const ch of label) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0
-  return LABEL_COLORS[hash % LABEL_COLORS.length]
-}
-
-/** Each label in a plan gets its own colour, in the order the labels first
- *  appear, so up to six session types never share one. Rest days stay neutral.
- *  (`labelColor` alone hashes into six colours, where collisions are the norm.) */
-export function labelPalette(items: PlanItem[]): Map<string, string> {
-  const ordered = [...items].sort(
-    (a, b) =>
-      (a.effective_day < b.effective_day ? -1 : a.effective_day > b.effective_day ? 1 : 0) ||
-      a.sort_order - b.sort_order ||
-      a.id - b.id,
-  )
-  const palette = new Map<string, string>()
-  let next = 0
-  for (const item of ordered) {
-    const label = item.label.trim()
-    if (!label || palette.has(label)) continue
-    if (item.kind === 'rest') {
-      palette.set(label, 'var(--pale)')
-      continue
-    }
-    palette.set(label, LABEL_COLORS[next % LABEL_COLORS.length])
-    next += 1
-  }
-  return palette
-}
-
 export interface DayGroup {
-  day: string
-  items: PlanItem[]
+  /** `null` for the sessions whose day was cleared elsewhere. */
+  day: string | null
+  notes: DayNote[]
+  tasks: PlanTask[]
 }
 
-export interface PhaseGroup {
-  /** `null` for items outside every phase, or for a plan with no phases. */
+export interface SessionGroup {
+  /** A phase id, or 'other' / 'undated' / 'all'. Stable, for React keys. */
+  key: string
+  /** `null` for sessions outside every phase, or for a plan with no phases. */
   phase: PlanPhase | null
   days: DayGroup[]
   done: number
   total: number
 }
 
-function countsToward(item: PlanItem): boolean {
-  return item.kind === 'session' && item.state !== 'skipped'
-}
-
-function byTimeThenOrder(a: PlanItem, b: PlanItem): number {
+function byStartThenId(a: PlanTask, b: PlanTask): number {
   if (a.effective_start !== b.effective_start) {
     if (a.effective_start === null) return 1
     if (b.effective_start === null) return -1
     return a.effective_start < b.effective_start ? -1 : 1
   }
-  return a.sort_order - b.sort_order || a.id - b.id
+  return a.id - b.id
 }
 
-function toGroup(phase: PlanPhase | null, items: PlanItem[]): PhaseGroup {
-  const byDay = new Map<string, PlanItem[]>()
-  for (const item of items) {
-    const list = byDay.get(item.effective_day)
-    if (list) list.push(item)
-    else byDay.set(item.effective_day, [item])
+function toGroup(key: string, phase: PlanPhase | null, tasks: PlanTask[], notes: DayNote[]): SessionGroup {
+  const byDay = new Map<string, DayGroup>()
+  const dayOf = (day: string | null) => {
+    const k = day ?? ''
+    let group = byDay.get(k)
+    if (!group) {
+      group = { day, notes: [], tasks: [] }
+      byDay.set(k, group)
+    }
+    return group
   }
-  const days = [...byDay.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([day, dayItems]) => ({ day, items: dayItems.sort(byTimeThenOrder) }))
-  const counted = items.filter(countsToward)
+  for (const n of notes) dayOf(n.day).notes.push(n)
+  for (const t of tasks) dayOf(t.effective_day).tasks.push(t)
+  const days = [...byDay.values()].sort((a, b) => ((a.day ?? '') < (b.day ?? '') ? -1 : 1))
+  for (const d of days) d.tasks.sort(byStartThenId)
+  const counted = tasks.filter((t) => t.state !== 'skipped')
   return {
+    key,
     phase,
     days,
-    done: counted.filter((i) => i.state === 'done').length,
+    done: counted.filter((t) => t.state === 'done').length,
     total: counted.length,
   }
 }
 
-/** Items under their phases, by the day they actually sit on (a card dragged on
- *  the calendar moves its item). Phases appear even when empty, so there is
- *  somewhere to add the first item; items in no phase go to a final group. */
-export function groupItems(items: PlanItem[], phases: PlanPhase[]): PhaseGroup[] {
-  if (phases.length === 0) return [toGroup(null, items)]
-  const ordered = [...phases].sort((a, b) => (a.start_date < b.start_date ? -1 : 1))
-  const claimed = new Set<number>()
-  const groups = ordered.map((phase) => {
-    const inside = items.filter(
-      (i) => i.effective_day >= phase.start_date && i.effective_day <= phase.end_date,
-    )
-    for (const item of inside) claimed.add(item.id)
-    return toGroup(phase, inside)
-  })
-  const rest = items.filter((i) => !claimed.has(i.id))
-  if (rest.length > 0) groups.push(toGroup(null, rest))
+const inside = (day: string | null, phase: PlanPhase) =>
+  day !== null && day >= phase.start_date && day <= phase.end_date
+
+/** Sessions and day notes under their phases, by the day each actually sits on (a
+ *  card dragged on the calendar moves its session). Every phase appears, even an
+ *  empty one, so there is somewhere to add the first session; dated sessions in no
+ *  phase come next, undated ones last. */
+export function groupSessions(tasks: PlanTask[], phases: PlanPhase[], notes: DayNote[]): SessionGroup[] {
+  const dated = tasks.filter((t) => t.effective_day !== null)
+  const undated = tasks.filter((t) => t.effective_day === null)
+  const groups: SessionGroup[] = []
+  if (phases.length === 0) {
+    if (dated.length > 0 || notes.length > 0) groups.push(toGroup('all', null, dated, notes))
+  } else {
+    const ordered = [...phases].sort((a, b) => (a.start_date < b.start_date ? -1 : 1))
+    for (const p of ordered) {
+      groups.push(
+        toGroup(
+          p.id,
+          p,
+          dated.filter((t) => inside(t.effective_day, p)),
+          notes.filter((n) => inside(n.day, p)),
+        ),
+      )
+    }
+    const claimed = (day: string | null) => ordered.some((p) => inside(day, p))
+    const restTasks = dated.filter((t) => !claimed(t.effective_day))
+    const restNotes = notes.filter((n) => !claimed(n.day))
+    if (restTasks.length > 0 || restNotes.length > 0) groups.push(toGroup('other', null, restTasks, restNotes))
+  }
+  if (undated.length > 0) groups.push(toGroup('undated', null, undated, []))
   return groups
+}
+
+export interface SchedulableRow {
+  task: PlanTask
+  /** Ticked by default: today or later. A past card counts as time spent. */
+  checked: boolean
+}
+
+/** What Put on calendar can place — the server's rule: no card yet, not done, not
+ *  skipped, and a day to put it on. */
+export function schedulable(tasks: PlanTask[], today: string): SchedulableRow[] {
+  return tasks
+    .filter((t) => t.event_id === null && t.state !== 'done' && t.state !== 'skipped' && t.day !== null)
+    .sort((a, b) => (a.day! < b.day! ? -1 : a.day! > b.day! ? 1 : a.id - b.id))
+    .map((t) => ({ task: t, checked: t.day! >= today }))
+}
+
+const hhmm = (iso: string) => iso.slice(11, 16)
+
+/** "06:30–07:26" where it sits; before that, its time or length alone. */
+export function formatSlot(task: PlanTask): string {
+  if (task.effective_start && task.effective_end) {
+    return `${hhmm(task.effective_start)}–${hhmm(task.effective_end)}`
+  }
+  if (task.time) return task.time.slice(0, 5)
+  if (task.minutes) return `${task.minutes} min`
+  return ''
+}
+
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  return next
+}
+
+export function levelLabel(level: GoalLevel): string {
+  return `L${level}`
 }
 
 export interface YearGroup {
@@ -136,83 +152,23 @@ export function groupByYear(plans: Plan[]): YearGroup[] {
     })
 }
 
-export type RowAction =
-  | 'toggle'
-  | 'schedule'
-  | 'reschedule'
-  | 'skip'
-  | 'unskip'
-  | 'result'
-  | 'edit'
-  | 'delete'
-
-/** What a row offers. The only place this is decided, so the page never shows a
- *  checkbox on something that has no to-do behind it. */
-export function rowActions(item: PlanItem, status: PlanStatus): RowAction[] {
-  if (status === 'done') return item.kind === 'rest' ? [] : ['result']
-  if (item.kind === 'rest') return ['edit', 'delete']
-  switch (item.state) {
-    case 'done':
-      return ['toggle', 'result', 'edit', 'delete']
-    case 'scheduled':
-      return ['toggle', 'edit', 'skip', 'delete']
-    case 'missed':
-      return item.task_id !== null
-        ? ['toggle', 'reschedule', 'skip', 'delete']
-        : ['schedule', 'reschedule', 'skip', 'delete']
-    case 'skipped':
-      return ['unskip', 'delete']
-    default:
-      return ['schedule', 'edit', 'skip', 'delete']
-  }
-}
-
-/** How many items a shift from `fromDay` would move — the server's rule: not
- *  done, not skipped, sitting on or after that day. */
-export function shiftCount(items: PlanItem[], fromDay: string): number {
-  return items.filter(
-    (i) => i.state !== 'done' && !i.skipped && i.effective_day >= fromDay,
-  ).length
-}
-
-/** How many items "Put on calendar" would place — the server's rule: sessions
- *  with no card that are neither done nor skipped, in the chosen scope, and not
- *  in the past unless named. A phase is matched by planned day, since an item
- *  without a card sits there. */
-export function unscheduledCount(
-  items: PlanItem[],
-  phases: PlanPhase[],
-  scope: { phaseId?: string; itemIds?: number[] },
-  today: string,
-): number {
-  const phase = scope.phaseId ? phases.find((p) => p.id === scope.phaseId) : undefined
-  return items.filter((i) => {
-    if (i.kind !== 'session' || i.skipped || i.state === 'done' || i.event_id !== null) return false
-    if (scope.itemIds) return scope.itemIds.includes(i.id)
-    if (i.day < today) return false
-    if (phase) return i.day >= phase.start_date && i.day <= phase.end_date
-    return true
-  }).length
-}
-
 function parseDay(day: string): Date {
   const [y, m, d] = day.split('-').map(Number)
   return new Date(y, m - 1, d)
 }
 
 /** Done and total sessions in the Monday-to-Sunday week holding `day`. */
-export function weekProgress(items: PlanItem[], day: string): { done: number; total: number } {
+export function weekProgress(tasks: PlanTask[], day: string): { done: number; total: number } {
   const date = parseDay(day)
   const monday = new Date(date)
   monday.setDate(date.getDate() - ((date.getDay() + 6) % 7))
   const sunday = new Date(monday)
   sunday.setDate(monday.getDate() + 6)
-  const iso = (d: Date) => formatDate(d)
-  const [from, to] = [iso(monday), iso(sunday)]
-  const inWeek = items.filter(
-    (i) => i.kind === 'session' && i.state !== 'skipped' && i.effective_day >= from && i.effective_day <= to,
+  const [from, to] = [formatDate(monday), formatDate(sunday)]
+  const inWeek = tasks.filter(
+    (t) => t.state !== 'skipped' && t.effective_day !== null && t.effective_day >= from && t.effective_day <= to,
   )
-  return { done: inWeek.filter((i) => i.state === 'done').length, total: inWeek.length }
+  return { done: inWeek.filter((t) => t.state === 'done').length, total: inWeek.length }
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -221,7 +177,7 @@ export function weekdayShort(day: string): string {
   return WEEKDAYS[parseDay(day).getDay()]
 }
 
-function shortDay(day: string): string {
+export function shortDay(day: string): string {
   const [, m, d] = day.split('-').map(Number)
   return `${m}/${d}`
 }
@@ -239,4 +195,9 @@ export function currentPhaseLabel(plan: Plan): string | null {
   return phase ? `${phase.name} of ${plan.phases.length}` : null
 }
 
-export { shortDay }
+/** The day after `day`, "YYYY-MM-DD". */
+export function nextDay(day: string): string {
+  const date = parseDay(day)
+  date.setDate(date.getDate() + 1)
+  return formatDate(date)
+}

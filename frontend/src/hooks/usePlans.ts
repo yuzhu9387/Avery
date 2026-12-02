@@ -3,28 +3,27 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import {
   addCheckin,
-  addPlanItems,
+  addPlanTasks,
   createPlan,
   deleteCheckin,
   deletePlan,
-  deletePlanItem,
+  deletePlanTask,
   finishPlan,
   getPlan,
   listPlans,
   reopenPlan,
   schedulePlan,
-  shiftPlan,
   updateCheckin,
   updatePlan,
-  updatePlanItem,
+  updatePlanTask,
 } from '../api/plans'
 import type {
   FinishInput,
-  ItemInput,
-  ItemPatch,
   PlanInput,
   PlanPatch,
   ScheduleInput,
+  TaskInput,
+  TaskPatch,
 } from '../api/plans'
 import type { CheckinDecision } from '../api/types'
 import { invalidateCalendar } from '../api/invalidate'
@@ -32,9 +31,8 @@ import { qk } from '../api/keys'
 
 interface PlanPatchArgs { id: number; body: PlanPatch }
 interface ScheduleArgs { id: number; body: ScheduleInput }
-interface ShiftArgs { id: number; body: { days: number; from_day?: string } }
 interface FinishArgs { id: number; body: FinishInput }
-interface ItemPatchArgs { id: number; body: ItemPatch }
+interface TaskPatchArgs { id: number; body: TaskPatch }
 interface CheckinInputArgs {
   planId: number
   body: { note: string; decision: CheckinDecision; day?: string }
@@ -67,23 +65,24 @@ function useCalendarWrite<A, R>(fn: (args: A) => Promise<R>) {
 }
 
 export const useCreatePlan = () => usePlanWrite((body: PlanInput) => createPlan(body))
+// A new category retags the plan's open tasks and cards, so this is a calendar write.
 export const useUpdatePlan = () =>
-  usePlanWrite(({ id, body }: PlanPatchArgs) => updatePlan(id, body))
+  useCalendarWrite(({ id, body }: PlanPatchArgs) => updatePlan(id, body))
 export const useDeletePlan = () => useCalendarWrite((id: number) => deletePlan(id))
 export const useSchedulePlan = () =>
   useCalendarWrite(({ id, body }: ScheduleArgs) => schedulePlan(id, body))
-export const useShiftPlan = () => useCalendarWrite(({ id, body }: ShiftArgs) => shiftPlan(id, body))
 export const useFinishPlan = () =>
   useCalendarWrite(({ id, body }: FinishArgs) => finishPlan(id, body))
 export const useReopenPlan = () => useCalendarWrite((id: number) => reopenPlan(id))
 
-export const useAddPlanItems = () =>
-  usePlanWrite(({ planId, body }: { planId: number; body: ItemInput | ItemInput[] }) =>
-    addPlanItems(planId, body),
+// Sessions are tasks, so adding one changes the Tasks page too.
+export const useAddPlanTasks = () =>
+  useCalendarWrite(({ planId, body }: { planId: number; body: TaskInput | TaskInput[] }) =>
+    addPlanTasks(planId, body),
   )
-export const useUpdatePlanItem = () =>
-  useCalendarWrite(({ id, body }: ItemPatchArgs) => updatePlanItem(id, body))
-export const useDeletePlanItem = () => useCalendarWrite((id: number) => deletePlanItem(id))
+export const useUpdatePlanTask = () =>
+  useCalendarWrite(({ id, body }: TaskPatchArgs) => updatePlanTask(id, body))
+export const useDeletePlanTask = () => useCalendarWrite((id: number) => deletePlanTask(id))
 
 export const useAddCheckin = () =>
   usePlanWrite(({ planId, body }: CheckinInputArgs) => addCheckin(planId, body))

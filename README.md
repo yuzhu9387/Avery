@@ -62,7 +62,7 @@ Five nouns. Getting these straight makes everything else obvious.
 | **Event** | One slot on the calendar. Owns its own `title`. Has a `kind`: an **event** is time you spent, a **task** is a to-do with a slot and a checkbox. |
 | **Task** | A to-do. Has a due date, a status, and optionally a scheduled event. A task with no event is just a to-do you haven't planned yet. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
-| **Plan** | A goal carried from a draft to an accomplishment: success criteria, phases (named date ranges) and dated sessions. Putting it on the calendar turns each session into a task card; progress is read back from those cards. A finished plan is an **accomplishment**, kept by year for the annual review. |
+| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions task cards; progress is read back from the tasks and cards. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
 Events carry **categories** (tags) with colours, which is what the ratio maths groups on.
 
@@ -145,25 +145,27 @@ explicitly.
 Make the plan, execute it, look back — all by hand in the app, or drafted by Claude over MCP.
 
 - **Plans page** — plans in progress (with drafts) and **Accomplishments** grouped by year, on one
-  page. Each plan has its own page.
-- **A plan** has a goal, a why, a date range, a category, **success criteria** (sentences graded met /
-  missed at the end), optional **phases** ("W01 · 12/1–12/6 · build baseline") and **sessions**, one per
-  day each, with a label, a target and optionally a time. Rest days are sessions of their own kind.
-- **Drafts stay off the calendar.** *Put on calendar* — for the whole plan, one phase or one session —
-  turns each session into an ordinary task card, so double-click-to-complete, dragging, roll-over and
-  the Tasks page all work on it. Before a card lands in a week the routine has not reached yet, that
-  week's routine is materialised first, so the card never costs a day its routine.
-- **Progress** is read from the cards: done, missed, skipped, adherence (done of what was due) and a
-  health label (on track ≥ 80%, at risk ≥ 50%, off track below). Test sessions can record a result
-  ("21:40 · avg HR 152"), listed together so a series reads as a trend.
-- **Check-ins** end in a decision — keep going, adjust, push the rest back, drop — and freeze the
-  numbers at that moment. A banner asks for one when a phase ends (weekly without phases).
-- **Shift** pushes everything not done from a day on by N days, cards included; **Skip** takes a
-  session's card off the calendar. Finished sessions and their hours are never removed by anything a
-  plan does.
-- **Finish** grades each criterion, records a retrospective, freezes the numbers and clears the cards
-  of sessions that did not happen. **Reopen** undoes it; **Log accomplishment** records something
-  achieved without a plan in Avery.
+  page. Each plan has its own page, and everything on it is edited in place.
+- **Goals** lead the page: one card per goal, tagged level 1, 2 or 3, dragged to reorder. Under them,
+  **progress** (a done / missed bar with adherence and skips) sits next to the **success criteria**
+  (sentences graded met / missed at the end).
+- **Sessions are tasks.** Each session you add is an ordinary to-do straight away, carrying the plan's
+  category and a plan chip on the Tasks page, grouped on the plan by optional **phases**
+  ("Base · 11/16–12/6 · build the habit") and day. A day can also hold a plain note ("Rest day").
+  Archiving a session on the Tasks page skips it in the plan.
+- **Put on calendar** lists the sessions that have no card yet, ticked from today on; the ticked ones
+  become ordinary task cards (double-click to complete, drag, roll over), the rest stay to-dos. Before a
+  card lands in a week the routine has not reached yet, that week's routine is materialised first.
+  Editing a session's day, time or length moves its card; **Skip** takes it off the calendar.
+- **Progress** is read from the tasks and cards: done, missed, skipped, adherence (done of what was
+  due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below). Finished sessions can
+  record a result ("21:40 · avg HR 152"), listed together so a series reads as a trend.
+- **Check-ins** end in a decision — keep going, adjust, drop — and freeze the numbers at that moment.
+  The section asks for one when a phase ends (weekly without phases).
+- **Finish** grades each criterion, records a retrospective, freezes the numbers and releases the
+  sessions that did not happen (their cards go, their to-dos are archived). **Reopen** brings them back;
+  **Log accomplishment** records something achieved without a plan in Avery. Finished sessions and their
+  hours are never removed by anything a plan does.
 
 ### Accounts
 
@@ -279,8 +281,8 @@ you an Avery approval link, cancel it.
 | `avery_reports` | list, run, get, delete |
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
-| `avery_plans` | list, get, create, update, delete, schedule, shift, check_in, update_check_in, delete_check_in, finish, reopen |
-| `avery_plan_items` | create, update, delete |
+| `avery_plans` | list, get, create, update, delete, schedule, check_in, update_check_in, delete_check_in, finish, reopen |
+| `avery_plan_tasks` | create, update, delete |
 
 `avery_tasks` `fields` is read-only: it lists your non-hidden custom field definitions (id, name,
 type, and for selects the non-hidden options with their ids). `create` and `update` take a
@@ -501,8 +503,8 @@ documents (`/.well-known/*`) sit outside `/api` and are on only when `PUBLIC_BAS
 | `/api/integrations` | Provider status, calendar authorize/disconnect, sync |
 | `/api/jobs` | Token-guarded roll-week / sweep-reminders for an external scheduler |
 | `/api/seed` | Idempotent per-user starter data |
-| `/api/plans` | CRUD + `/schedule`, `/shift`, `/finish`, `/reopen`; `POST /{id}/items`, `POST /{id}/checkins` |
-| `/api/plan-items`, `/api/plan-checkins` | Update and delete one item or check-in |
+| `/api/plans` | CRUD + `/schedule`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/checkins` |
+| `/api/plan-tasks`, `/api/plan-checkins` | Update and delete one plan session (by task id) or check-in |
 
 Interactive docs at `http://127.0.0.1:8001/docs` while signed in.
 

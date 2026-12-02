@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 
 import type { Health, PlanOutcome } from '../../api/types'
-import { labelColor } from '../../lib/plans'
 import { OUTCOME, wash } from './styles'
 
 export function Pill({
@@ -45,24 +44,34 @@ export function OutcomePill({ outcome }: { outcome: PlanOutcome | null }) {
   )
 }
 
-export function LabelChip({ label, color }: { label: string; color?: string }) {
-  if (!label.trim()) return null
-  return <Pill color={color ?? labelColor(label)}>{label}</Pill>
-}
-
-/** A thin done-of-total bar. */
-export function ProgressBar({ done, total }: { done: number; total: number }) {
-  const share = total > 0 ? Math.min(1, done / total) : 0
+/** A done-of-total bar. `missed` shows as a second, softer segment after the
+ *  done one, so falling behind is visible at a glance. */
+export function ProgressBar({
+  done,
+  total,
+  missed = 0,
+  size = 'sm',
+}: {
+  done: number
+  total: number
+  missed?: number
+  size?: 'sm' | 'lg'
+}) {
+  const share = (n: number) => (total > 0 ? Math.min(1, n / total) * 100 : 0)
   return (
     <div
-      className="h-1.5 overflow-hidden rounded-full"
+      className={`flex overflow-hidden rounded-full ${size === 'lg' ? 'h-2.5' : 'h-1.5'}`}
       style={{ background: wash('var(--pale)', 70) }}
       role="progressbar"
+      aria-label="Sessions done"
       aria-valuemin={0}
       aria-valuemax={total}
       aria-valuenow={done}
     >
-      <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: 'var(--pass)' }} />
+      <div className="h-full" style={{ width: `${share(done)}%`, background: 'var(--pass)' }} />
+      {missed > 0 && (
+        <div className="h-full" style={{ width: `${share(missed)}%`, background: wash('var(--over)', 55) }} />
+      )}
     </div>
   )
 }

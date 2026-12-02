@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import type { PlanInput } from '../../api/plans'
-import type { Plan, PlanOutcome } from '../../api/types'
+import type { PlanOutcome } from '../../api/types'
 import { useTags } from '../../hooks/useTags'
 import { formatDate } from '../../lib/datetime'
 import { Field } from '../Field'
@@ -13,25 +13,19 @@ import type { CriterionDraft } from './criteria'
 import { BUTTON_PRIMARY, BUTTON_QUIET, INPUT, OUTCOMES, outcomeLabel } from './styles'
 import { ErrorLine } from './ui'
 
-/** "08:15:00" from the API → "08:15" for a time input, and back. */
-const toInputTime = (t: string | null) => (t ? t.slice(0, 5) : '')
-
 /**
- * Three uses, one form:
- * - `new` starts a draft plan;
- * - `edit` changes an existing plan's description and defaults;
+ * Two uses, one form:
+ * - `new` starts a draft plan; goals, criteria and sessions are added on its page;
  * - `log` records something already achieved, straight into Accomplishments.
  */
 export function PlanForm({
   mode,
-  plan,
   submitting,
   error,
   onCancel,
   onSubmit,
 }: {
-  mode: 'new' | 'edit' | 'log'
-  plan?: Plan
+  mode: 'new' | 'log'
   submitting: boolean
   error: string | null
   onCancel: () => void
@@ -40,16 +34,11 @@ export function PlanForm({
   const tagsQuery = useTags()
   const tags = tagsQuery.data ?? []
 
-  const [title, setTitle] = useState(plan?.title ?? '')
-  const [goal, setGoal] = useState(plan?.goal ?? '')
-  const [why, setWhy] = useState(plan?.why ?? '')
-  const [startDate, setStartDate] = useState(plan?.start_date ?? '')
-  const [endDate, setEndDate] = useState(plan?.end_date ?? '')
-  const [tagId, setTagId] = useState<number | null>(plan?.tag_ids[0] ?? null)
-  const [defaultTime, setDefaultTime] = useState(toInputTime(plan?.default_start_time ?? null))
-  const [defaultMinutes, setDefaultMinutes] = useState(
-    plan?.default_minutes != null ? String(plan.default_minutes) : '',
-  )
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [tagId, setTagId] = useState<number | null>(null)
   const [closedOn, setClosedOn] = useState(formatDate(new Date()))
   const [outcome, setOutcome] = useState<PlanOutcome>('achieved')
   const [criteria, setCriteria] = useState<CriterionDraft[]>([emptyCriterion()])
@@ -60,6 +49,7 @@ export function PlanForm({
     if (!title.trim()) return
     const shared = {
       title: title.trim(),
+      description: description.trim(),
       start_date: startDate || null,
       tag_ids: tagId !== null ? [tagId] : [],
     }
@@ -74,14 +64,7 @@ export function PlanForm({
       })
       return
     }
-    onSubmit({
-      ...shared,
-      goal,
-      why,
-      end_date: endDate || null,
-      default_start_time: defaultTime ? `${defaultTime}:00` : null,
-      default_minutes: defaultMinutes.trim() ? Number(defaultMinutes) : null,
-    })
+    onSubmit({ ...shared, end_date: endDate || null })
   }
 
   return (
@@ -97,22 +80,15 @@ export function PlanForm({
         />
       </Field>
 
-      {mode !== 'log' && (
-        <>
-          <Field label="Goal">
-            <textarea
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              rows={2}
-              placeholder="Finish my first full marathon on 3/28"
-              className={INPUT}
-            />
-          </Field>
-          <Field label="Why it matters">
-            <textarea value={why} onChange={(e) => setWhy(e.target.value)} rows={2} className={INPUT} />
-          </Field>
-        </>
-      )}
+      <Field label="Description">
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={2}
+          placeholder={mode === 'log' ? 'What it was, and what it meant' : 'What this plan is about, and why it matters'}
+          className={`${INPUT} resize-none`}
+        />
+      </Field>
 
       <div className="flex gap-3">
         <Field label={mode === 'log' ? 'Started (optional)' : 'Start'}>
@@ -155,30 +131,6 @@ export function PlanForm({
         </div>
       </Field>
 
-      {mode !== 'log' && (
-        <div className="flex gap-3">
-          <Field label="Default time">
-            <input
-              type="time"
-              value={defaultTime}
-              onChange={(e) => setDefaultTime(e.target.value)}
-              className={INPUT}
-            />
-          </Field>
-          <Field label="Default minutes">
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              value={defaultMinutes}
-              onChange={(e) => setDefaultMinutes(e.target.value)}
-              placeholder="60"
-              className={INPUT}
-            />
-          </Field>
-        </div>
-      )}
-
       {mode === 'log' && (
         <>
           <Field label="Outcome">
@@ -205,7 +157,7 @@ export function PlanForm({
           Cancel
         </button>
         <button type="submit" disabled={submitting || !title.trim()} className={BUTTON_PRIMARY}>
-          {submitting ? 'Saving…' : mode === 'edit' ? 'Save' : mode === 'log' ? 'Log it' : 'Create plan'}
+          {submitting ? 'Saving…' : mode === 'log' ? 'Log it' : 'Create plan'}
         </button>
       </div>
     </form>

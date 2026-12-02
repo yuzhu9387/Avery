@@ -55,8 +55,8 @@ export default function PlansPage() {
               <div className="rounded-[12px] border border-dashed border-line p-5 text-sm">
                 <p className="font-medium text-ink">Start your first plan</p>
                 <p className="mt-1 text-ink-muted">
-                  Write down the goal and how you'll know you got there, lay out the sessions, then
-                  put them on your calendar.
+                  Write down your goals and how you'll know you got there, add the sessions, then put
+                  them on your calendar.
                 </p>
               </div>
             ) : (
@@ -137,9 +137,16 @@ export default function PlansPage() {
 
 const ROW = 'block rounded-[12px] border border-line bg-surface px-4 py-3 transition-colors hover:bg-[var(--pale)]/25'
 
+/** The line under a plan's title: its first level-1 goal, else its description. */
+function summary(plan: Plan): string | undefined {
+  const goal = plan.goals.find((g) => g.level === 1) ?? plan.goals[0]
+  return goal?.text ?? plan.description.split('\n').find((line) => line.trim())
+}
+
 function ActiveRow({ plan, search }: { plan: Plan; search: string }) {
   const { progress } = plan
   const phase = currentPhaseLabel(plan)
+  const line = summary(plan)
   return (
     <Link to={{ pathname: `/plans/${plan.id}`, search }} className={ROW}>
       <div className="flex flex-wrap items-center gap-2">
@@ -151,8 +158,9 @@ function ActiveRow({ plan, search }: { plan: Plan; search: string }) {
           {[formatDayRange(plan.start_date, plan.end_date), phase].filter(Boolean).join(' · ')}
         </span>
       </div>
+      {line && <p className="mt-0.5 truncate text-sm text-ink-muted">{line}</p>}
       <div className="mt-2.5 mb-1.5">
-        <ProgressBar done={progress.done} total={progress.total} />
+        <ProgressBar done={progress.done} total={progress.total} missed={progress.missed} />
       </div>
       <p className="text-xs text-ink-muted">
         {progress.done} of {progress.total} done
@@ -164,6 +172,7 @@ function ActiveRow({ plan, search }: { plan: Plan; search: string }) {
 }
 
 function DraftRow({ plan, search }: { plan: Plan; search: string }) {
+  const line = summary(plan)
   return (
     <Link to={{ pathname: `/plans/${plan.id}`, search }} className={ROW}>
       <div className="flex flex-wrap items-center gap-2">
@@ -173,11 +182,15 @@ function DraftRow({ plan, search }: { plan: Plan; search: string }) {
         </Pill>
         <span className="flex-1" />
         <span className="text-xs text-ink-faint">
-          {[formatDayRange(plan.start_date, plan.end_date), `${plan.item_count} items`]
+          {[
+            formatDayRange(plan.start_date, plan.end_date),
+            `${plan.task_count} ${plan.task_count === 1 ? 'session' : 'sessions'}`,
+          ]
             .filter(Boolean)
             .join(' · ')}
         </span>
       </div>
+      {line && <p className="mt-0.5 truncate text-sm text-ink-muted">{line}</p>}
     </Link>
   )
 }
@@ -187,6 +200,7 @@ function AccomplishmentRow({ plan, search }: { plan: Plan; search: string }) {
   const met = graded.filter((c) => c.result === 'met').length
   const final = plan.final
   const firstLine = plan.retro.split('\n').find((line) => line.trim())
+  const line = summary(plan)
   return (
     <Link to={{ pathname: `/plans/${plan.id}`, search }} className={ROW}>
       <div className="flex flex-wrap items-center gap-2">
@@ -195,6 +209,7 @@ function AccomplishmentRow({ plan, search }: { plan: Plan; search: string }) {
         <span className="flex-1" />
         <span className="text-xs text-ink-faint">{formatDayRange(plan.start_date, plan.closed_on)}</span>
       </div>
+      {line && <p className="mt-0.5 truncate text-sm text-ink-muted">{line}</p>}
       {(graded.length > 0 || (final && final.total > 0)) && (
         <p className="mt-1.5 text-xs text-ink-muted">
           {[

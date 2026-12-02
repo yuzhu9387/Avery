@@ -1,57 +1,60 @@
 import type {
   CheckinDecision,
+  DayNote,
+  GoalLevel,
   Plan,
   PlanCheckin,
   PlanCriterion,
   PlanDetail,
-  PlanItem,
   PlanOutcome,
   PlanPhase,
+  PlanTask,
 } from './types'
 import { apiGet, apiSend } from './client'
 
-/** A criterion or phase on its way to the server: no id means a new one. */
+/** List entries on their way to the server: no id means a new one. */
+export type GoalInput = { id?: string; text: string; level: GoalLevel }
 export type CriterionInput = Partial<Pick<PlanCriterion, 'id' | 'result' | 'actual'>> & {
   text: string
 }
 export type PhaseInput = Omit<PlanPhase, 'id'> & { id?: string }
+export type DayNoteInput = Omit<DayNote, 'id'> & { id?: string }
 
-export interface ItemInput {
+export interface TaskInput {
+  title: string
+  notes?: string
   day: string
-  start_time?: string | null
-  duration_minutes?: number | null
-  kind?: PlanItem['kind']
-  label?: string
-  title?: string
-  detail?: string
-  sort_order?: number
+  /** "HH:MM" or "HH:MM:SS" */
+  time?: string | null
+  minutes?: number | null
 }
 
 export interface PlanInput {
   title: string
-  goal?: string
-  why?: string
+  description?: string
   start_date?: string | null
   end_date?: string | null
   tag_ids?: number[]
-  default_start_time?: string | null
-  default_minutes?: number | null
+  goals?: GoalInput[]
   criteria?: CriterionInput[]
   phases?: PhaseInput[]
-  items?: ItemInput[]
+  day_notes?: DayNoteInput[]
+  tasks?: TaskInput[]
   status?: 'draft' | 'done'
   outcome?: PlanOutcome | null
   closed_on?: string | null
   retro?: string
 }
 
-export type PlanPatch = Partial<Omit<PlanInput, 'items' | 'status' | 'outcome' | 'closed_on'>>
+export type PlanPatch = Partial<Omit<PlanInput, 'tasks' | 'status' | 'outcome' | 'closed_on'>> & {
+  default_start_time?: string | null
+  default_minutes?: number | null
+}
 
-export type ItemPatch = Partial<ItemInput> & { result?: string; skipped?: boolean }
+export type TaskPatch = Partial<TaskInput> & { result?: string; skipped?: boolean }
 
 export interface ScheduleInput {
-  phase_id?: string
-  item_ids?: number[]
+  task_ids?: number[]
   default_start_time?: string
   default_minutes?: number
 }
@@ -72,17 +75,15 @@ export const deletePlan = (id: number) =>
   apiSend<{ cards_removed: number; tasks_archived: number }>('DELETE', `/plans/${id}`)
 export const schedulePlan = (id: number, body: ScheduleInput) =>
   apiSend<PlanDetail>('POST', `/plans/${id}/schedule`, body)
-export const shiftPlan = (id: number, body: { days: number; from_day?: string }) =>
-  apiSend<PlanDetail>('POST', `/plans/${id}/shift`, body)
 export const finishPlan = (id: number, body: FinishInput) =>
   apiSend<PlanDetail>('POST', `/plans/${id}/finish`, body)
 export const reopenPlan = (id: number) => apiSend<PlanDetail>('POST', `/plans/${id}/reopen`)
 
-export const addPlanItems = (planId: number, body: ItemInput | ItemInput[]) =>
-  apiSend<PlanItem[]>('POST', `/plans/${planId}/items`, body)
-export const updatePlanItem = (id: number, body: ItemPatch) =>
-  apiSend<PlanItem>('PATCH', `/plan-items/${id}`, body)
-export const deletePlanItem = (id: number) => apiSend<void>('DELETE', `/plan-items/${id}`)
+export const addPlanTasks = (planId: number, body: TaskInput | TaskInput[]) =>
+  apiSend<PlanTask[]>('POST', `/plans/${planId}/tasks`, body)
+export const updatePlanTask = (id: number, body: TaskPatch) =>
+  apiSend<PlanTask>('PATCH', `/plan-tasks/${id}`, body)
+export const deletePlanTask = (id: number) => apiSend<void>('DELETE', `/plan-tasks/${id}`)
 
 export const addCheckin = (
   planId: number,

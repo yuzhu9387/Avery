@@ -7,6 +7,7 @@ import { createReminder, deleteReminder, listReminders, updateReminder } from '.
 import type { Channel, Reminder, TaskStatus } from '../api/types'
 import { Field } from '../components/Field'
 import { Modal } from '../components/Modal'
+import { PlanChip } from '../components/plans/PlanChip'
 import { TagChip } from '../components/TagChip'
 import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
 import { TaskForm } from '../components/TaskForm'
@@ -103,6 +104,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
         {task.tag_ids.map((id) => (
           <TagChip key={id} tag={tagMap.get(id)} />
         ))}
+        <PlanChip planId={task.plan_id} />
         {task.status === 'archived' ? (
           // Folding "archived" into the "done" option made re-archiving unreachable:
           // the select already read "done", so picking "done" again fired no change
