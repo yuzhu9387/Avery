@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Event, Task
 from app.models.event import EventSource
 from app.services import events as event_service
+from app.services import repeat as repeat_service
 from app.services import routines as routine_service
 from app.services import tasks as task_service
 from app.models.task import TaskStatus
@@ -33,9 +34,13 @@ async def week_tasks(
     planned = await task_service.list_tasks(
         session, user_id, planned_from=monday, planned_to=next_monday, include_archived=False
     )
+    # A one-off overdue task moves to today. A repeating one's missed occurrences
+    # stay on their own days (today shows one entry per series, placed client-side),
+    # so the week they were planned in keeps them.
     chosen = {
         t.id: t for t in planned
-        if not (t.status not in finished and t.planned_date < today)
+        if t.repeat_rule_id is not None
+        or not (t.status not in finished and t.planned_date < today)
     }
     if monday <= today < next_monday:
         for t in await task_service.list_tasks(session, user_id, overdue_on=today):
@@ -90,12 +95,23 @@ async def get_week(
             if created:
                 rows = await event_service.list_events(session, user_id, start=start, end=end)
 
+    # Repeating series: always materialized HORIZON_WEEKS ahead, and a week opened
+    # further out than that is filled in on read (capped, so a far jump can't write
+    # years of rows).
+    anchor = today or date.today()
+    through = max(
+        repeat_service.horizon(anchor),
+        min(next_monday, anchor + timedelta(days=repeat_service.LAZY_CAP_DAYS)),
+    )
+    if await repeat_service.extend_user(session, user_id, through):
+        rows = await event_service.list_events(session, user_id, start=start, end=end)
+
     return {
         "week_start": monday.isoformat(),
         "week_end": next_monday.isoformat(),
         "materialized": materialized,
         "events": rows,
-        "tasks": await week_tasks(session, monday, next_monday, user_id, today or date.today()),
+        "tasks": await week_tasks(session, monday, next_monday, user_id, anchor),
     }
 
 

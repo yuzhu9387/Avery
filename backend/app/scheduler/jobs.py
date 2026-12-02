@@ -14,19 +14,40 @@ from app.config import settings
 from app.database import async_session_factory
 from app.models import Routine
 from app.services import reminders as reminder_service
+from app.services import repeat as repeat_service
 from app.services import routines as routine_service
 
 logger = logging.getLogger(__name__)
 _scheduler: AsyncIOScheduler | None = None
 
 
+async def extend_series(session: AsyncSession, today: date) -> int:
+    """Keep every user's repeating series materialized HORIZON_WEEKS ahead of today.
+
+    Visits every user with a repeat rule — routine or not; the routine roll below
+    only ever sees users with an active routine. Idempotent."""
+    created = 0
+    for owner_id in await repeat_service.users_with_rules(session):
+        created += await repeat_service.extend_user(
+            session, owner_id, repeat_service.horizon(today)
+        )
+    return created
+
+
 async def roll_next_week(session: AsyncSession, today: date) -> dict:
-    """Materialize the week following `today` for EVERY user with an active routine.
+    """Materialize the week following `today` for EVERY user with an active routine,
+    and extend every user's repeating series (`repeat_created`).
 
     Idempotent — safe to run repeatedly. Returns a per-user summary. Every routine
     has a real owner (Routine.user_id is NOT NULL) — there is no pre-account data
     left to roll on anyone's behalf.
     """
+    result = await _roll_routines(session, today)
+    result["repeat_created"] = await extend_series(session, today)
+    return result
+
+
+async def _roll_routines(session: AsyncSession, today: date) -> dict:
     next_monday = today + timedelta(days=8 - today.isoweekday())
 
     owner_ids = (
