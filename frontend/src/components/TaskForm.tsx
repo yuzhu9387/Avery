@@ -34,7 +34,6 @@ export function TaskForm({
     task?.est_minutes != null ? String(task.est_minutes) : '',
   )
   const [priority, setPriority] = useState<Priority>(task?.priority ?? 'normal')
-  const [isFloating, setIsFloating] = useState(task?.is_floating ?? false)
 
   const toggleTag = (id: number) => {
     setTagIds((prev) => (prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]))
@@ -50,7 +49,6 @@ export function TaskForm({
       due_date: dueDate === '' ? null : dueDate,
       est_minutes: estMinutes.trim() === '' ? null : Number(estMinutes),
       priority,
-      is_floating: isFloating,
     })
   }
 
@@ -131,15 +129,6 @@ export function TaskForm({
           ))}
         </select>
       </Field>
-
-      <label className="mb-4 flex items-center gap-2 text-sm text-ink">
-        <input
-          type="checkbox"
-          checked={isFloating}
-          onChange={(e) => setIsFloating(e.target.checked)}
-        />
-        Floating (not tied to a fixed schedule)
-      </label>
 
       <div className="flex justify-end gap-2">
         <button

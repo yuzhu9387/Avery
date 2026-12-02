@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import { useCardGestures } from '../hooks/useCardGestures'
 import { DONE_OPACITY, chipShape } from '../lib/chipStyle'
 import { formatTimeRange } from '../lib/datetime'
@@ -31,11 +32,11 @@ export function MonthChip({
   onOpen,
   onToggleComplete,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   tag: Tag | undefined
   title: string
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
 }) {
   const isRoutine = event.source === 'routine'
 

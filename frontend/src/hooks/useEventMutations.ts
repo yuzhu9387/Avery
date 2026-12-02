@@ -1,13 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { completeEvent, createEvent, rollOverEvents, uncompleteEvent } from '../api/events'
+import { completeEvent, createEvent, uncompleteEvent } from '../api/events'
 import { invalidateCalendar } from '../api/invalidate'
-import type { AveryEvent, EventKind } from '../api/types'
+import type { AveryEvent } from '../api/types'
 
 export interface NewEvent {
   title: string
-  task_name: string
-  kind: EventKind
   start_at: string
   end_at: string
   tag_ids: number[]
@@ -34,11 +32,5 @@ export function useEventMutations() {
     onSettled: settle,
   })
 
-  const rollOver = useMutation({
-    mutationFn: ({ ids, toDate }: { ids: number[]; toDate: string }) =>
-      rollOverEvents(ids, toDate),
-    onSettled: settle,
-  })
-
-  return { create, complete, uncomplete, rollOver }
+  return { create, complete, uncomplete }
 }

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { moveEvent, updateEvent } from '../api/events'
 import { invalidateCalendar } from '../api/invalidate'
 import type { AveryEvent } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import type { GestureOrigin } from './useCardGestures'
 import { dayColumnDelta, resolveDrag } from '../lib/drag'
 import { pxToMinutes } from '../lib/geometry'
@@ -48,7 +49,7 @@ export function useEventDrag(pxPerHour: number) {
   })
 
   const beginMove = useCallback(
-    (event: AveryEvent, origin: GestureOrigin) => {
+    (event: CalendarItem, origin: GestureOrigin) => {
       const el = origin.el
       // `closest`, not `parentElement`. The card's parent is a `display: contents`
       // wrapper (WeekGrid groups the card with its resize handles), and such an
@@ -105,7 +106,7 @@ export function useEventDrag(pxPerHour: number) {
   )
 
   const onPointerDownResize = useCallback(
-    (event: AveryEvent) => (e: React.PointerEvent, edge: 'start' | 'end') => {
+    (event: CalendarItem) => (e: React.PointerEvent, edge: 'start' | 'end') => {
       const el = e.currentTarget as HTMLElement
       const originY = e.clientY
       const pointerId = e.pointerId

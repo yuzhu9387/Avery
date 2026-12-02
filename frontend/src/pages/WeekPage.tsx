@@ -6,7 +6,8 @@ import type { HeaderSlot } from '../App'
 import { errorMessage } from '../api/client'
 import { invalidateCalendar } from '../api/invalidate'
 import { materializeWeek } from '../api/routines'
-import type { AveryEvent } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
+import { eventItem } from '../lib/calendarItems'
 import { CalendarSidebar } from '../components/CalendarSidebar'
 import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
@@ -133,10 +134,10 @@ export default function WeekPage() {
   const [burst, setBurst] = useState<Burst | null>(null)
   const clearBurst = useCallback(() => setBurst(null), [])
 
-  const onOpen = useCallback((event: AveryEvent) => navigate(`/events/${event.id}`), [navigate])
+  const onOpen = useCallback((event: CalendarItem) => navigate(`/events/${event.id}`), [navigate])
 
   const onToggleComplete = useCallback(
-    (event: AveryEvent, point: { x: number; y: number }) => {
+    (event: CalendarItem, point: { x: number; y: number }) => {
       if (event.completed_at) {
         uncomplete.mutate(event.id)
         return
@@ -198,7 +199,7 @@ export default function WeekPage() {
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
-  const events = week.data?.events ?? []
+  const events = useMemo(() => (week.data?.events ?? []).map(eventItem), [week.data])
   const visibleEvents = useMemo(
     () =>
       events.filter((e) => {

@@ -23,5 +23,3 @@ export const completeEvent = (id: number) =>
 export const uncompleteEvent = (id: number) =>
   apiSend<AveryEvent>('POST', `/events/${id}/uncomplete`)
 
-export const rollOverEvents = (event_ids: number[], to_date: string) =>
-  apiSend<AveryEvent[]>('POST', '/events/roll-over', { event_ids, to_date })

@@ -1,4 +1,5 @@
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import type { Segment } from '../lib/geometry'
 import { formatTimeRange } from '../lib/datetime'
 import { DONE_OPACITY, chipShape } from '../lib/chipStyle'
@@ -83,7 +84,7 @@ export function EventCard({
   isDragging,
   dragOffset,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string

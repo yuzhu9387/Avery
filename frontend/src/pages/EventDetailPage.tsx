@@ -208,8 +208,6 @@ export default function EventDetailPage() {
       )}
 
       <dl className="mt-4 grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
-        <dt className="text-ink-faint">Kind</dt>
-        <dd className="capitalize">{data.kind}</dd>
         <dt className="text-ink-faint">When</dt>
         <dd className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
           <span>{day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>

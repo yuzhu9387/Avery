@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { EventKind, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+
+export type QuickCreateKind = 'event' | 'task'
 import type { SlotClick } from './WeekGrid'
 import { addDays, formatLocal } from '../lib/datetime'
 
@@ -23,7 +25,7 @@ export interface QuickCreateDraft {
   // where it's used only to satisfy that check and never mints a Task. For a `task`
   // card it also becomes the freshly-minted Task's own name.
   task_name: string
-  kind: EventKind
+  kind: QuickCreateKind
   start_at: string
   end_at: string
   tag_ids: number[]
@@ -45,7 +47,7 @@ export function QuickCreatePopover({
   onSave: (draft: QuickCreateDraft) => void
 }) {
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<EventKind>('event')
+  const [kind, setKind] = useState<QuickCreateKind>('event')
   const [startMinutes, setStartMinutes] = useState(slot.minutes)
   const [endMinutes, setEndMinutes] = useState(slot.minutes + DEFAULT_DURATION_MINUTES)
   const [tagId, setTagId] = useState<number | ''>('')

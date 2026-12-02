@@ -21,7 +21,8 @@ function makeTask(overrides: Partial<Task> & { id: number }): Task {
     status: 'todo',
     due_date: null,
     est_minutes: null,
-    is_floating: false,
+    planned_date: null,
+    planned_time: null,
     priority: 'normal',
     created_at: '2026-08-01T00:00:00',
     completed_at: null,
@@ -41,7 +42,6 @@ function makeEvent(overrides: Partial<AveryEvent> & { id: number; task_id: numbe
     external_id: null,
     all_day: false,
     notes: '',
-    kind: 'event',
     completed_at: null,
     ...overrides,
   }

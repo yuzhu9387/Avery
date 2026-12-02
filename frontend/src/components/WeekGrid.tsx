@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
 import type { DragDraft } from '../hooks/useEventDrag'
 import type { GestureOrigin } from '../hooks/useCardGestures'
 import { useCardGestures } from '../hooks/useCardGestures'
@@ -48,7 +49,7 @@ function GridCard({
   onDragStart,
   onPointerDownResize,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string
@@ -61,9 +62,9 @@ function GridCard({
   columnSpan: number
   isDragging: boolean
   dragOffset?: { dx: number; dy: number }
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onPointerDownResize?: (e: React.PointerEvent, edge: 'start' | 'end') => void
 }) {
   // Open and toggle-complete are deferred (up to DOUBLE_CLICK_MS after pointer-up),
@@ -167,17 +168,17 @@ export function WeekGrid({
   scrollRef,
 }: {
   weekStart: Date
-  events: AveryEvent[]
+  events: CalendarItem[]
   tagMap: Map<number, Tag>
   /** Opens the detail page for a card after a single, un-repeated press. */
-  onOpen: (event: AveryEvent) => void
+  onOpen: (event: CalendarItem) => void
   /** Toggles completion; `point` is the viewport coordinate the confetti burst
    *  should originate from. */
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
   /** A press held past the long-press threshold — the card has lifted into a drag. */
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onEventPointerDownResize?: (
-    event: AveryEvent,
+    event: CalendarItem,
   ) => (e: React.PointerEvent, edge: 'start' | 'end') => void
   /** A press that reached the empty column — including the gutter strip every card
    *  leaves free down its right side — rather than a card or resize handle. */
@@ -209,15 +210,15 @@ export function WeekGrid({
   // background bands and stay OUT of the overlap layout, so a real event placed on
   // top of "Work" does not split into columns against it — the band is the ground
   // the day is drawn on, the events are what actually happened.
-  const backgroundByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
+  const backgroundByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
     { length: 7 },
     () => [],
   )
-  const segmentsByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
+  const segmentsByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
     { length: 7 },
     () => [],
   )
-  const allDayByDay: AveryEvent[][] = Array.from({ length: 7 }, () => [])
+  const allDayByDay: CalendarItem[][] = Array.from({ length: 7 }, () => [])
   for (const event of events) {
     if (event.all_day) {
       // A day marker, not allocated time: pin it as a banner instead of a block —
@@ -247,7 +248,7 @@ export function WeekGrid({
   // it was given them, so this zips back onto `event` positionally rather than
   // by any id.
 
-  const laidOutByDay: { event: AveryEvent; segment: LaidOutSegment }[][] = segmentsByDay.map(
+  const laidOutByDay: { event: CalendarItem; segment: LaidOutSegment }[][] = segmentsByDay.map(
     (dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -260,7 +261,7 @@ export function WeekGrid({
   // a real event laid on top of a routine block still renders full-span — only two
   // routine blocks overlapping *each other* now split width instead of drawing on
   // top of one another.
-  const laidOutBackgroundByDay: { event: AveryEvent; segment: LaidOutSegment }[][] =
+  const laidOutBackgroundByDay: { event: CalendarItem; segment: LaidOutSegment }[][] =
     backgroundByDay.map((dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -526,7 +527,7 @@ function RoutineBand({
   columnSpan,
   tagMap,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   /** Which of `columnCount` side-by-side slots this band sits in, when it
    *  overlaps another routine block in time. */

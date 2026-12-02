@@ -10,6 +10,10 @@ export const createTask = (body: Partial<Task>) => apiSend<Task>('POST', '/tasks
 export const updateTask = (id: number, body: Partial<Task>) =>
   apiSend<Task>('PATCH', `/tasks/${id}`, body)
 
+/** Move unfinished tasks to another day, keeping each one's planned time. */
+export const rePlanTasks = (task_ids: number[], to_date: string) =>
+  apiSend<Task[]>('POST', '/tasks/re-plan', { task_ids, to_date })
+
 export const archiveTask = (id: number) => apiSend<Task>('DELETE', `/tasks/${id}`)
 
 export const getTaskStats = (id: number, today?: string) =>

@@ -5,7 +5,9 @@ import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import type { HeaderSlot } from '../App'
 import { listEvents } from '../api/events'
 import { qk } from '../api/keys'
-import type { AveryEvent, MonthDay } from '../api/types'
+import type { MonthDay } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
+import { eventItem } from '../lib/calendarItems'
 import { CalendarSidebar } from '../components/CalendarSidebar'
 import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
@@ -112,7 +114,7 @@ export default function MonthPage() {
         // taxonomy yet, and hiding them would make freshly synced events vanish.
         if ((!external || e.tag_ids.length > 0) && !isEventVisible(e.tag_ids, hidden)) return false
         return !(hideRoutine && e.source === 'routine')
-      }),
+      }).map(eventItem),
     [eventsQuery.data, hidden, hideRoutine, hiddenSources],
   )
 
@@ -121,7 +123,7 @@ export default function MonthPage() {
    *  a routine day is occupied — a card that appeared in two cells would be counted
    *  twice by eye and read as a duplicate. */
   const eventsByDay = useMemo(() => {
-    const map = new Map<string, AveryEvent[]>()
+    const map = new Map<string, CalendarItem[]>()
     for (const event of visibleEvents) {
       // `start_at` is a naive local `YYYY-MM-DDTHH:MM:SS`, so the date is its prefix.
       // Going through Date here would reintroduce the timezone shift that this
@@ -144,10 +146,10 @@ export default function MonthPage() {
   const todayKey = formatDate(new Date())
   const selectedDay = selected ? aggregates.get(selected) ?? null : null
 
-  const onOpen = useCallback((event: AveryEvent) => navigate(`/events/${event.id}`), [navigate])
+  const onOpen = useCallback((event: CalendarItem) => navigate(`/events/${event.id}`), [navigate])
 
   const onToggleComplete = useCallback(
-    (event: AveryEvent, point: { x: number; y: number }) => {
+    (event: CalendarItem, point: { x: number; y: number }) => {
       if (event.completed_at) {
         uncomplete.mutate(event.id)
         return
@@ -275,13 +277,13 @@ function DayCell({
 }: {
   cell: MonthCell
   aggregate: MonthDay | undefined
-  events: AveryEvent[]
+  events: CalendarItem[]
   isToday: boolean
   isSelected: boolean
   tagMap: ReturnType<typeof useTagMap>
   onSelect: () => void
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
 }) {
   return (
     // A plain div, not a button: the cards inside are their own press targets, and
@@ -389,7 +391,7 @@ function DayPanel({
       {eventsQuery.isError && <p className="text-xs text-ink-faint">Couldn't load this day's events.</p>}
 
       <ul className="flex flex-col gap-3">
-        {events.map((event: AveryEvent) => (
+        {events.map((event) => (
           <li key={event.id} className="border-b border-line pb-2 last:border-b-0">
             <div className="text-xs text-ink-faint">{formatTimeRange(event.start_at, event.end_at)}</div>
             {event.task_id !== null ? (

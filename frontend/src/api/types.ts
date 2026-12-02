@@ -2,7 +2,6 @@ export type Verdict = 'pass' | 'over' | 'under'
 export type TaskStatus = 'todo' | 'doing' | 'done' | 'archived'
 export type Priority = 'low' | 'normal' | 'high'
 export type EventSource = 'routine' | 'manual' | 'agent' | 'google' | 'lark'
-export type EventKind = 'event' | 'task'
 export type Channel = 'inapp' | 'lark' | 'both'
 
 export interface Tag {
@@ -22,17 +21,18 @@ export interface Task {
   status: TaskStatus
   due_date: string | null
   est_minutes: number | null
-  is_floating: boolean
   priority: Priority
+  /** The day the task shows on the calendar ("YYYY-MM-DD"); null = unscheduled. */
+  planned_date: string | null
+  /** Optional start time on planned_date ("HH:MM:SS"); it then spans est_minutes. */
+  planned_time: string | null
   created_at: string
   completed_at: string | null
 }
 
 export interface AveryEvent {
   id: number
-  /** `null` for a plain calendar event or a routine-materialized event — only a
-   *  `kind: 'task'` card (or an event explicitly scheduled onto an existing to-do)
-   *  carries a Task. */
+  /** Optional: the to-do this time was spent on (hour totals only). */
   task_id: number | null
   /** The event's own display name — always non-empty, regardless of whether it has
    *  a linked Task. */
@@ -48,7 +48,6 @@ export interface AveryEvent {
    *  the top of its day and excluded from every ratio. */
   all_day: boolean
   notes: string
-  kind: EventKind
   completed_at: string | null
 }
 
@@ -169,6 +168,8 @@ export interface WeekPayload {
   week_end: string
   materialized: boolean
   events: AveryEvent[]
+  /** Planned in the week, overdue (current week), or finished late in the week. */
+  tasks: Task[]
 }
 
 export interface MonthDay {
