@@ -161,3 +161,22 @@ async def test_hiding_a_field_keeps_task_values(client):
     await client.patch(f"/api/task-fields/{t['id']}", json={"hidden": False})
     got = (await client.get(f"/api/tasks/{task['id']}")).json()
     assert got["custom_fields"] == {str(t["id"]): "keep"}
+
+
+async def test_date_must_be_canonical_yyyy_mm_dd(client):
+    d = await _field(client, "D", "date")
+    task = await _task(client)
+    for bad in ["2026-W49-2", "20261201", "2026-12-1", "٢٠٢٦-١٢-٠١", " 2026-12-01"]:
+        r = await _patch(client, task["id"], {str(d["id"]): bad})
+        assert r.status_code == 422, (bad, r.text)
+
+
+async def test_empty_text_clears_the_key(client):
+    t = await _field(client, "T", "text")
+    task = await _task(client, custom_fields={str(t["id"]): "x"})
+    r = await _patch(client, task["id"], {str(t["id"]): ""})
+    assert r.status_code == 200 and r.json()["custom_fields"] == {}
+    created = await _task(client, custom_fields={str(t["id"]): ""})
+    assert created["custom_fields"] == {}
+    r = await _patch(client, task["id"], {str(t["id"]): "  "})
+    assert r.json()["custom_fields"] == {str(t["id"]): "  "}

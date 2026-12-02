@@ -1,4 +1,5 @@
 import math
+import re
 from datetime import date
 from typing import Any
 
@@ -37,7 +38,8 @@ def _validate(field: TaskField, value: Any, existing: Any) -> tuple[bool, Any]:
     if kind == "text":
         if not isinstance(value, str) or len(value) > MAX_TEXT:
             raise CustomFieldInvalid(f"field {field.id}: expected text of at most {MAX_TEXT} characters")
-        return True, value
+        # Empty text means the key is absent; whitespace-only is stored as given.
+        return value != "", value
     if kind == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise CustomFieldInvalid(f"field {field.id}: expected a number")
@@ -45,7 +47,7 @@ def _validate(field: TaskField, value: Any, existing: Any) -> tuple[bool, Any]:
             raise CustomFieldInvalid(f"field {field.id}: number must be finite")
         return True, value
     if kind == "date":
-        if not isinstance(value, str) or len(value) != 10:
+        if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value, re.ASCII):
             raise CustomFieldInvalid(f"field {field.id}: expected a YYYY-MM-DD date")
         try:
             date.fromisoformat(value)
