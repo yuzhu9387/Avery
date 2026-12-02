@@ -402,3 +402,22 @@ async def test_task_create_after_another_users_task_is_404(make_client):
 
     r = await b.post("/api/tasks", json={"name": "x", "after_id": a_task_id})
     assert r.status_code == 404, r.text
+
+
+# ------------------------------------------------------------- task fields
+
+
+async def test_task_fields_are_invisible_to_other_users(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    r = await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})
+    assert r.status_code == 201, r.text
+    field_id = r.json()["id"]
+
+    assert (await b.get("/api/task-fields")).json() == []
+    patched = await b.patch(f"/api/task-fields/{field_id}", json={"name": "x"})
+    assert patched.status_code == 404, patched.text
+    assert (await a.get("/api/task-fields")).json()[0]["name"] == "Stage"
+    # the same name is free for B: conflicts are per user
+    assert (await b.post("/api/task-fields", json={"name": "Stage", "type": "text"})).status_code == 201
