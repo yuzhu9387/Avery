@@ -34,12 +34,14 @@ async def week_tasks(
     planned = await task_service.list_tasks(
         session, user_id, planned_from=monday, planned_to=next_monday, include_archived=False
     )
-    # A one-off overdue task moves to today. A repeating one's missed occurrences
-    # stay on their own days (today shows one entry per series, placed client-side),
-    # so the week they were planned in keeps them.
+    # A one-off overdue task moves to today. A repeating one's missed occurrences,
+    # and a plan's missed sessions, stay on their own days (today shows one entry
+    # per series or plan, placed client-side), so the week they were planned in
+    # keeps them.
     chosen = {
         t.id: t for t in planned
         if t.repeat_rule_id is not None
+        or t.plan_id is not None
         or not (t.status not in finished and t.planned_date < today)
     }
     if monday <= today < next_monday:

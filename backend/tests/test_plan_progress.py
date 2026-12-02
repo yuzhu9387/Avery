@@ -25,7 +25,7 @@ FUTURE = date(2026, 12, 15)
 def _task(id=1, **over) -> TaskFacts:
     base = dict(
         id=id, day=FUTURE, time=None, minutes=None,
-        done=False, skipped=False, on_calendar=False,
+        done=False, skipped=False, on_calendar=False, placed=False,
     )
     base.update(over)
     return TaskFacts(**base)
@@ -33,7 +33,7 @@ def _task(id=1, **over) -> TaskFacts:
 
 def _card(day: date, hour=8, minutes=60) -> dict:
     """Placed on the calendar on `day` at `hour` for `minutes`."""
-    return dict(day=day, time=time(hour, 0), minutes=minutes, on_calendar=True)
+    return dict(day=day, time=time(hour, 0), minutes=minutes, on_calendar=True, placed=True)
 
 
 def _state(fact: TaskFacts, status="active", as_of=AS_OF) -> str:
@@ -203,3 +203,10 @@ def test_check_in_due_weekly_without_phases():
     assert check_in_due("active", [], [], start, AS_OF) is True
     assert check_in_due("active", [], [AS_OF - timedelta(days=3)], start, AS_OF) is False
     assert check_in_due("active", [], [], AS_OF - timedelta(days=3), AS_OF) is False
+
+
+def test_a_placed_session_without_a_time_never_shows_the_default_even_when_skipped():
+    # Skipped (archived) it is off the calendar but still placed: the plan's
+    # default time is only a preview of what Put on calendar would give.
+    skipped = _task(day=FUTURE, skipped=True, placed=True, on_calendar=False)
+    assert effective_slot(skipped, time(7, 0), 60) == (FUTURE, None, None)

@@ -5,9 +5,9 @@ A plan's sessions are ordinary tasks (`Task.plan_id`). Creating one belongs
 here; placing, moving and releasing them is `plan_calendar`. `plan_progress`
 works out what the facts mean on a given day.
 
-Where a session's values live (see 2026-12-02-plans-on-peers.md): its day is the
-task's due date until it is on the calendar and its planned date after; its time
-is held in `plan.unplaced_times` until then and is the task's planned time after.
+Where a session's values live (see 2026-12-02-plans-on-peers.md): until it is on
+the calendar its day is the task's due date and its time `task.plan_time`; once
+placed they are the task's planned date and time, and the due date is cleared.
 """
 
 import secrets
@@ -138,15 +138,10 @@ async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) 
             ),
             plan.user_id,
         )
-        # A plan-owned column, which the task API neither shows nor takes.
+        # Plan-owned columns, which the task API neither shows nor takes.
         task.plan_id = plan.id
+        task.plan_time = item.time
         created.append(task)
-    await session.flush()
-    times = dict(plan.unplaced_times or {})
-    for task, item in zip(created, items):
-        if item.time is not None:
-            times[str(task.id)] = item.time.isoformat()
-    plan.unplaced_times = times
     plan.updated_at = datetime.now()
     await session.commit()
     for task in created:
@@ -227,12 +222,18 @@ async def update_plan(
 
 
 async def list_plan_tasks(session: AsyncSession, plan: Plan) -> list[Task]:
-    stmt = (
-        select(Task)
-        .where(Task.plan_id == plan.id, Task.user_id == plan.user_id)
-        .order_by(Task.id)
+    stmt = select(Task).where(Task.plan_id == plan.id, Task.user_id == plan.user_id)
+    tasks = list((await session.scalars(stmt)).all())
+    # By the day each sits on, then its time: how the plan reads, for every caller.
+    return sorted(
+        tasks,
+        key=lambda t: (
+            session_day(t) or date.max,
+            session_time(t) is None,
+            session_time(t) or time.min,
+            t.id,
+        ),
     )
-    return list((await session.scalars(stmt)).all())
 
 
 async def get_plan_task(session: AsyncSession, task_id: int, user_id: int) -> tuple[Task, Plan] | None:
@@ -272,11 +273,8 @@ def session_day(task: Task) -> date | None:
     return task.planned_date if is_placed(task) else task.due_date
 
 
-def session_time(task: Task, plan: Plan) -> time | None:
-    if is_placed(task):
-        return task.planned_time
-    held = (plan.unplaced_times or {}).get(str(task.id))
-    return time.fromisoformat(held) if held else None
+def session_time(task: Task, plan: Plan | None = None) -> time | None:
+    return task.planned_time if is_placed(task) else task.plan_time
 
 
 def facts_for(task: Task, plan: Plan) -> plan_progress.TaskFacts:
@@ -289,6 +287,7 @@ def facts_for(task: Task, plan: Plan) -> plan_progress.TaskFacts:
         skipped=is_skipped(task, plan),
         # What the calendar shows: placed, and not archived.
         on_calendar=is_placed(task) and task.status != TaskStatus.ARCHIVED,
+        placed=is_placed(task),
     )
 
 

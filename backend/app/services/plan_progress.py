@@ -32,8 +32,11 @@ class TaskFacts:
     done: bool
     # Decided by the caller, which knows whether the plan is open or finished.
     skipped: bool
-    # Has a planned date: shown on the calendar (archived tasks are not).
+    # Shown on the calendar: placed, and not archived.
     on_calendar: bool
+    # Given a planned date, archived or not. Only an unplaced session previews the
+    # plan's default time.
+    placed: bool
 
 
 def effective_slot(
@@ -44,10 +47,10 @@ def effective_slot(
     default time, which Put on calendar would give it."""
     if fact.day is None:
         return None, None, None
-    start_time = fact.time or (None if fact.on_calendar else default_start)
+    start_time = fact.time or (None if fact.placed else default_start)
     if start_time is None:
         return fact.day, None, None
-    minutes = fact.minutes or (None if fact.on_calendar else default_minutes) or DEFAULT_MINUTES
+    minutes = fact.minutes or (None if fact.placed else default_minutes) or DEFAULT_MINUTES
     start = datetime.combine(fact.day, start_time)
     return fact.day, start, start + timedelta(minutes=minutes)
 

@@ -57,7 +57,7 @@ const inside = (day: string | null, phase: PlanPhase) =>
   day !== null && day >= phase.start_date && day <= phase.end_date
 
 /** Sessions and day notes under their phases, by the day each actually sits on (a
- *  card dragged on the calendar moves its session). Every phase appears, even an
+ *  session moved on the calendar moves here too). Every phase appears, even an
  *  empty one, so there is somewhere to add the first session; dated sessions in no
  *  phase come next, undated ones last. */
 export function groupSessions(tasks: PlanTask[], phases: PlanPhase[], notes: DayNote[]): SessionGroup[] {
@@ -89,7 +89,7 @@ export function groupSessions(tasks: PlanTask[], phases: PlanPhase[], notes: Day
 
 export interface SchedulableRow {
   task: PlanTask
-  /** Ticked by default: today or later. A past card counts as time spent. */
+  /** Ticked by default: today or later. Placed with a time, a past session counts as time spent. */
   checked: boolean
 }
 

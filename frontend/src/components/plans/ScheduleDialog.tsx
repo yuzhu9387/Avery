@@ -26,8 +26,12 @@ export function ScheduleDialog({
   const schedule = useSchedulePlan()
   const rows = schedulable(plan.tasks, formatDate(new Date()))
   const [picked, setPicked] = useState<Set<number>>(() => new Set(rows.filter((r) => r.checked).map((r) => r.task.id)))
-  const [time, setTime] = useState(plan.default_start_time?.slice(0, 5) ?? '07:00')
-  const [minutes, setMinutes] = useState(String(plan.default_minutes ?? 60))
+  // Once Put on calendar has been used, what it saved — an empty default time
+  // included — is what it offers again; before that, 07:00 and the calendar's
+  // own default length.
+  const used = plan.default_start_time !== null || plan.default_minutes !== null
+  const [time, setTime] = useState(used ? (plan.default_start_time?.slice(0, 5) ?? '') : '07:00')
+  const [minutes, setMinutes] = useState(String(plan.default_minutes ?? 30))
 
   const toggle = (id: number) =>
     setPicked((prev) => {
@@ -110,7 +114,7 @@ export function ScheduleDialog({
       </div>
       <p className="-mt-1 mb-4 text-xs text-ink-faint">
         For sessions with no time or length of their own. With no default time they sit at the top of their day.
-        Sessions already past start unticked: they would land as overdue.
+        Sessions already past start unticked: placed with a time, they count as time spent that week.
       </p>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className={BUTTON_QUIET}>

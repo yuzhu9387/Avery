@@ -14,7 +14,7 @@ from app.config import settings
 
 BACKEND = Path(__file__).resolve().parent.parent
 PLAN_TABLES = {"plans", "plan_checkins"}
-TASK_COLUMNS = {"plan_id", "result"}
+TASK_COLUMNS = {"plan_id", "plan_time", "result"}
 
 
 def _config() -> Config:

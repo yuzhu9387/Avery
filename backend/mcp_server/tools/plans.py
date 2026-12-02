@@ -130,8 +130,8 @@ async def avery_plans(
     only when the user asks to put the plan (or some sessions) on the calendar;
     it gives each session a planned date and time — its own time, else
     default_start_time; with neither it sits at the top of its day. Sessions
-    dated before today are left off unless named in task_ids — they would land
-    as overdue.
+    dated before today are left off unless named in task_ids — placed with a
+    time, a past session counts as time spent that week.
 
     Progress comes back on every read: per session a state (planned, scheduled,
     done, missed, skipped) and per plan the counts, adherence and health.

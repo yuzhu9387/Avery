@@ -69,9 +69,12 @@ class Task(Base):
     repeat_index_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     repeat_detached: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # The plan this task is a session of. SET NULL: deleting a plan must never
-    # take a task, and the minutes its cards carry, with it.
+    # take a task with it.
     plan_id: Mapped[int | None] = mapped_column(
         ForeignKey("plans.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # The time a plan has for this session before it is on the calendar
+    # (planned_time needs a planned date). Put on calendar copies it there.
+    plan_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     # What actually happened ("21:40 · avg HR 152").
     result: Mapped[str] = mapped_column(Text, default="", nullable=False)

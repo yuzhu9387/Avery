@@ -10,28 +10,37 @@ about calendar cards is unchanged.
 The peers model removes task cards. A task is on the calendar when it has a
 `planned_date`, on the time grid when it also has a `planned_time` (it then runs
 `est_minutes`, default 30), and in the day's top strip without one. An archived
-task is not on the calendar. Tasks never count as time spent; only events do.
+task is not on the calendar. A timed task counts toward its week's ratios as
+time, done or not, exactly as an event does; an archived one does not.
 
 So a plan session — still an ordinary task — reaches the calendar by getting a
-planned date, not a card. Nothing in the plan code creates, moves or deletes
-events any more, and `ensure_routine` goes (a task never blocks the routine).
+planned date, not a card. A past session is still placed only when named: with a
+time, it would count as time spent in that past week. Nothing in the plan code
+creates, moves or deletes events any more, and `ensure_routine` goes (a task
+never blocks the routine).
 
 ## Where a session's values live
 
 | Session value | Before Put on calendar | After |
 |---|---|---|
-| day | `due_date` | `planned_date` (and `due_date`, kept equal by plan edits) |
-| time | `plans.unplaced_times[task_id]` | `planned_time` |
+| day | `due_date` | `planned_date` (the due date is cleared) |
+| time | `tasks.plan_time` | `planned_time` (`plan_time` kept as the plan's copy) |
 | minutes | `est_minutes` | `est_minutes` |
 
 `planned_time` needs a `planned_date` in the peers model, so a time chosen for a
-session still in a draft is held on the plan, in a new JSON column
-`plans.unplaced_times` (`{"<task id>": "HH:MM:SS"}`), and moved onto the task
-when it is placed. Dragging a placed task on the calendar changes its
-`planned_date` / `planned_time` directly, and the plan reads them.
+session not yet on the calendar is held in a plan-owned task column,
+`tasks.plan_time`, and copied to `planned_time` when it is placed. Placing also
+clears the due date: from then on the planned date is the session's day, and a
+due date left behind would read as past due once the session is moved. Moving a
+placed task on the calendar changes its planned date and time directly, and the
+plan reads them. A session taken off the calendar elsewhere keeps its time
+(`plan_time`) but has no day until one is set.
+
+Missed plan sessions stay on their own days in the week view, like a repeating
+series' missed occurrences, with one entry per plan on today.
 
 `tasks.planned_time` comes from the peers migrations; the plans migration adds
-only `plan_id` and `result`, and revises `e5b9d3a7c1f2`.
+`plan_id`, `plan_time` and `result`, and revises `e5b9d3a7c1f2`.
 
 ## Rules that change
 
@@ -44,8 +53,7 @@ only `plan_id` and `result`, and revises `e5b9d3a7c1f2`.
   A session with no time and no default time goes to the top of its day — so
   a missing time is no longer an error.
 - **Editing** a session's day, time or length writes the fields listed above for
-  its stage; a placed session's day writes both `planned_date` and `due_date`.
-  A value counts as changed when it differs from what the plan shows.
+  its stage. A value counts as changed when it differs from what the plan shows.
 - **Skip** archives the task (it leaves the calendar by itself); **Unskip** sets
   it back to `todo` (it returns to its planned day). **Remove**, **Finish**,
   **Reopen** and **Delete** keep their rules, minus every card step. A done task

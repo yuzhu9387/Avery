@@ -6,8 +6,10 @@ shown there. So placing, moving, skipping and releasing sessions are all task
 edits, made through `task_service` — nothing here creates, moves or deletes an
 event. See docs/superpowers/specs/2026-12-02-plans-on-peers.md.
 
-Before a session is placed its day is the task's due date and its time is held
-in `plan.unplaced_times`; after, they are the task's planned date and time.
+Before a session is placed its day is the task's due date and its time is
+`task.plan_time`; Put on calendar moves them to its planned date and time and
+clears the due date, so a session later moved on the calendar never reads as
+past due on a day it has left.
 """
 
 from datetime import date, datetime
@@ -33,12 +35,6 @@ from app.services.plans import (
     session_day,
     session_time,
 )
-
-
-def _forget_time(plan: Plan, task_id: int) -> None:
-    times = dict(plan.unplaced_times or {})
-    if times.pop(str(task_id), None) is not None:
-        plan.unplaced_times = times
 
 
 # ------------------------------------------------------------------ letting go
@@ -101,11 +97,7 @@ async def edit_task(
     if "notes" in changed:
         task_fields["notes"] = fields["notes"]
     if "day" in changed:
-        # The due date is kept equal to the day the plan shows, so the Tasks page
-        # dates a session the way its plan does.
-        task_fields["due_date"] = fields["day"]
-        if placed:
-            task_fields["planned_date"] = fields["day"]
+        task_fields["planned_date" if placed else "due_date"] = fields["day"]
     if "time" in changed and placed:
         task_fields["planned_time"] = fields["time"]
     if "minutes" in changed:
@@ -113,13 +105,10 @@ async def edit_task(
     if task_fields:
         task = await task_service.update_task(session, task.id, TaskUpdate(**task_fields), user_id)
 
-    if "time" in changed and not placed:
-        times = dict(plan.unplaced_times or {})
-        if fields["time"] is None:
-            times.pop(str(task.id), None)
-        else:
-            times[str(task.id)] = fields["time"].isoformat()
-        plan.unplaced_times = times
+    if "time" in changed:
+        # Kept on the plan's side too, so a session taken off the calendar
+        # elsewhere still has the time the plan last gave it.
+        task.plan_time = fields["time"]
     if "result" in changed:
         task.result = fields["result"]
 
@@ -143,7 +132,6 @@ async def remove_task(session: AsyncSession, task: Task, plan: Plan, user_id: in
     require_open(plan)
     await let_go(session, task, user_id)
     task.plan_id = None
-    _forget_time(plan, task.id)
     plan.updated_at = datetime.now()
     await session.commit()
     await session.refresh(plan)
@@ -196,8 +184,8 @@ async def schedule(session: AsyncSession, plan: Plan, data: ScheduleIn) -> int:
         wanted = set(data.task_ids)
         todo = [task for task in eligible if task.id in wanted]
     else:
-        # Sessions already past are placed only when asked for by name: they
-        # would land on the calendar as overdue.
+        # Sessions already past are placed only when asked for by name: a timed
+        # one would count as time spent in that past week.
         todo = [task for task in eligible if task.due_date >= today]
 
     for task in todo:
@@ -206,12 +194,14 @@ async def schedule(session: AsyncSession, plan: Plan, data: ScheduleIn) -> int:
             task.id,
             TaskUpdate(
                 planned_date=task.due_date,
-                planned_time=session_time(task, plan) or default_start,
+                planned_time=task.plan_time or default_start,
                 est_minutes=task.est_minutes or default_minutes,
+                # From here the planned date is the session's day. A due date left
+                # behind would read as past due once the session is moved.
+                due_date=None,
             ),
             plan.user_id,
         )
-        _forget_time(plan, task.id)
 
     if todo and plan.status == PlanStatus.DRAFT:
         plan.status = PlanStatus.ACTIVE

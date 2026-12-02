@@ -169,7 +169,7 @@ async def test_a_new_day_moves_a_placed_session_and_keeps_its_time(client):
     assert response.status_code == 200, response.text
     assert response.json()["effective_start"] == f"{d(5)}T08:15:00"
     task = await _task(client, session["id"])
-    assert (task["planned_date"], task["due_date"], task["planned_time"]) == (d(5), d(5), "08:15:00")
+    assert (task["planned_date"], task["due_date"], task["planned_time"]) == (d(5), None, "08:15:00")
 
 
 async def test_a_new_day_on_a_draft_session_keeps_it_off_the_calendar(client):
@@ -310,3 +310,54 @@ async def test_a_category_set_after_adding_sessions_reaches_them(client):
     await client.patch(f"/api/plans/{plan['id']}", json={"tag_ids": [tag_id]})
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
     assert (await _task(client, task_id))["tag_ids"] == [tag_id]
+
+
+# ------------------------------------- moved, un-placed and missed sessions
+
+
+def _monday(day: str) -> str:
+    value = date.fromisoformat(day)
+    return (value - timedelta(days=value.weekday())).isoformat()
+
+
+async def test_a_placed_session_has_no_stale_due_date_when_moved_on_the_calendar(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    await client.patch(f"/api/tasks/{session['id']}", json={"planned_date": d(5)})
+    task = await _task(client, session["id"])
+    # Its day is the planned date now; a due date left on the old day would read
+    # as past due once that day passes.
+    assert (task["planned_date"], task["due_date"]) == (d(5), None)
+
+
+async def test_a_placed_sessions_new_day_writes_only_the_planned_date(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(4)})
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["due_date"]) == (d(4), None)
+
+
+async def test_a_session_taken_off_the_calendar_elsewhere_keeps_its_time(client):
+    plan, (session,) = await _placed(client, _run(d(3), time="06:15"))
+    await client.patch(f"/api/tasks/{session['id']}", json={"planned_date": None, "planned_time": None})
+    seen = (await _detail(client, plan["id"]))["tasks"][0]
+    assert (seen["on_calendar"], seen["time"]) == (False, "06:15:00")
+
+
+async def test_each_draft_sessions_time_is_its_own(client):
+    plan = await _plan(client, tasks=[_run(d(3)), _run(d(4), title="Tempo")])
+    a, b = (await _detail(client, plan["id"]))["tasks"]
+    await client.patch(f"/api/plan-tasks/{a['id']}", json={"time": "06:30"})
+    await client.patch(f"/api/plan-tasks/{b['id']}", json={"time": "07:00"})
+    times = {t["id"]: t["time"] for t in (await _detail(client, plan["id"]))["tasks"]}
+    assert times == {a["id"]: "06:30:00", b["id"]: "07:00:00"}
+
+
+async def test_a_missed_session_stays_on_its_own_week(client):
+    _, (session,) = await _placed(client, _run(d(-8)))
+    week = (await client.get(f"/api/weeks/{_monday(d(-8))}")).json()
+    assert session["id"] in {t["id"] for t in week["tasks"]}
+
+
+async def test_sessions_come_back_in_day_order(client):
+    plan = await _plan(client, tasks=[_run(d(5), title="later"), _run(d(2), title="sooner")])
+    assert [t["title"] for t in (await _detail(client, plan["id"]))["tasks"]] == ["sooner", "later"]

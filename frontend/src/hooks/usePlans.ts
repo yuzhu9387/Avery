@@ -58,7 +58,7 @@ function usePlanWrite<A, R>(fn: (args: A) => Promise<R>) {
   return useMutation({ mutationFn: fn, onSettled: () => invalidatePlans(queryClient) })
 }
 
-/** A write that can also create, move or remove calendar cards and to-dos.
+/** A write that can also place, move or archive the plan's tasks.
  *  `invalidateCalendar` already drops the plan queries too. */
 function useCalendarWrite<A, R>(fn: (args: A) => Promise<R>) {
   const queryClient = useQueryClient()
@@ -78,7 +78,7 @@ const PLAN_PATCH = ['plan-patch'] as const
  *    re-rendered yet. A failure puts the cache back.
  *  - The plan is refetched once the queue is empty, so a refetch between two
  *    queued edits cannot briefly undo the second. A new category retags the
- *    plan's tasks and cards, so it settles like a calendar write. */
+ *    plan's tasks, so it settles like a calendar write. */
 export function useUpdatePlan() {
   const queryClient = useQueryClient()
   return useMutation({

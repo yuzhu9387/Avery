@@ -65,10 +65,6 @@ class Plan(Base):
     phases: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     # [{id, day: "YYYY-MM-DD", text}] — a line on a day that is not a task ("Rest day").
     day_notes: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
-    # {"<task id>": "HH:MM:SS"}: the time of a session not yet on the calendar. A
-    # task's planned_time needs a planned date, so it is held here until Put on
-    # calendar moves it onto the task.
-    unplaced_times: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     retro: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # The progress numbers frozen at finish, so a closed plan stops changing as
     # days pass, plus `skipped_ids` and `released_ids`: which archived tasks were
