@@ -13,7 +13,6 @@ class TaskCreate(BaseModel):
     status: TaskStatus = TaskStatus.TODO
     due_date: date | None = None
     est_minutes: int | None = None
-    is_floating: bool = False
     priority: Priority = Priority.NORMAL
     planned_date: date | None = None
     planned_time: time | None = None
@@ -32,7 +31,6 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
     due_date: date | None = None
     est_minutes: int | None = None
-    is_floating: bool | None = None
     priority: Priority | None = None
     planned_date: date | None = None
     planned_time: time | None = None
@@ -40,7 +38,7 @@ class TaskUpdate(BaseModel):
     # `due_date`, `est_minutes`, `planned_date` and `planned_time` are omitted
     # deliberately: those columns are nullable, so explicit null is how a client
     # clears them.
-    @field_validator("name", "tag_ids", "notes", "status", "is_floating", "priority")
+    @field_validator("name", "tag_ids", "notes", "status", "priority")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -58,12 +56,16 @@ class TaskOut(BaseModel):
     status: TaskStatus
     due_date: date | None
     est_minutes: int | None
-    is_floating: bool
     priority: Priority
     planned_date: date | None
     planned_time: time | None
     created_at: datetime
     completed_at: datetime | None
+
+
+class TaskRePlan(BaseModel):
+    task_ids: list[int] = Field(min_length=1)
+    to_date: date
 
 
 class TaskStats(BaseModel):

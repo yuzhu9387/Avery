@@ -11,18 +11,9 @@ async def test_create_task_defaults(client):
     body = created.json()
     assert body["status"] == "todo"
     assert body["priority"] == "normal"
-    assert body["is_floating"] is False
+    assert body["planned_date"] is None and body["planned_time"] is None
     assert body["tag_ids"] == [tag_id]
     assert body["completed_at"] is None
-
-
-async def test_floating_task_filter(client):
-    await client.post("/api/tasks", json={"name": "Scheduled", "tag_ids": []})
-    await client.post(
-        "/api/tasks", json={"name": "Renew passport", "tag_ids": [], "is_floating": True}
-    )
-    floating = await client.get("/api/tasks", params={"is_floating": True})
-    assert [t["name"] for t in floating.json()] == ["Renew passport"]
 
 
 async def test_completing_task_stamps_completed_at(client):
@@ -183,32 +174,6 @@ async def test_task_stats_rolls_hours_and_occurrences(client):
 
 async def test_task_stats_404s_for_a_missing_task(client):
     assert (await client.get("/api/tasks/999/stats")).status_code == 404
-
-
-async def test_floating_only_excludes_tasks_that_have_events(client):
-    """`is_floating` alone is not the Floating list: a floating task that has since
-    been scheduled belongs under Scheduled."""
-    bare = (
-        await client.post(
-            "/api/tasks", json={"name": "Renew passport", "tag_ids": [], "is_floating": True}
-        )
-    ).json()["id"]
-    scheduled = (
-        await client.post(
-            "/api/tasks", json={"name": "Dentist", "tag_ids": [], "is_floating": True}
-        )
-    ).json()["id"]
-    await client.post(
-        "/api/events",
-        json={
-            "task_id": scheduled,
-            "start_at": "2026-08-05T15:00:00",
-            "end_at": "2026-08-05T16:00:00",
-        },
-    )
-
-    ids = [t["id"] for t in (await client.get("/api/tasks", params={"floating_only": True})).json()]
-    assert ids == [bare]
 
 
 async def test_task_rejects_an_unknown_tag_id(client):

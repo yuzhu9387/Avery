@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Time
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -38,7 +38,6 @@ class Task(Base):
     planned_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     planned_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     est_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    is_floating: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     priority: Mapped[str] = mapped_column(String(16), default=Priority.NORMAL, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, nullable=False

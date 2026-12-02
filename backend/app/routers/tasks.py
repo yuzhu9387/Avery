@@ -7,7 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.models.task import TaskStatus
-from app.schemas.task import TaskCreate, TaskOut, TaskStats, TaskUpdate
+from app.schemas.task import TaskCreate, TaskOut, TaskRePlan, TaskStats, TaskUpdate
 from app.services import tags as tag_service
 from app.services import tasks as service
 
@@ -17,8 +17,6 @@ router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 @router.get("", response_model=list[TaskOut])
 async def list_tasks(
     status_filter: TaskStatus | None = None,
-    is_floating: bool | None = None,
-    floating_only: bool = False,
     include_archived: bool = False,
     planned_from: date | None = None,
     planned_to: date | None = None,
@@ -31,8 +29,6 @@ async def list_tasks(
         session,
         user.id,
         status=status_filter,
-        is_floating=is_floating,
-        floating_only=floating_only,
         include_archived=include_archived,
         planned_from=planned_from,
         planned_to=planned_to,
@@ -50,6 +46,15 @@ async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_sess
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
         )
+
+
+@router.post("/re-plan", response_model=list[TaskOut])
+async def re_plan(data: TaskRePlan, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)):
+    try:
+        return await service.re_plan_tasks(session, data, user.id)
+    except service.RePlanRejected as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 @router.get("/{task_id}", response_model=TaskOut)

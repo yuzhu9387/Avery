@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, Task
 from app.models.task import TaskStatus
-from app.schemas.task import TaskCreate, TaskUpdate
+from app.schemas.task import TaskCreate, TaskRePlan, TaskUpdate
 from app.services import analytics
 from app.services import events as event_service
 from app.services import tags as tag_service
@@ -13,6 +13,10 @@ from app.services import routines as routine_service
 
 
 DEFAULT_TASK_MINUTES = 30
+
+
+class RePlanRejected(ValueError):
+    """A re-plan request naming something it may not move; nothing was moved."""
 
 
 class TaskRejected(ValueError):
@@ -36,8 +40,6 @@ async def list_tasks(
     user_id: int,
     *,
     status: TaskStatus | None = None,
-    is_floating: bool | None = None,
-    floating_only: bool = False,
     include_archived: bool = False,
     planned_from: date | None = None,
     planned_to: date | None = None,
@@ -51,15 +53,6 @@ async def list_tasks(
     )
     if status is not None:
         stmt = stmt.where(Task.status == status)
-    if is_floating is not None:
-        stmt = stmt.where(Task.is_floating.is_(is_floating))
-    if floating_only:
-        # The real Floating list: flagged floating AND not yet scheduled. A floating
-        # task that has since been given events belongs under Scheduled.
-        stmt = stmt.where(
-            Task.is_floating.is_(True),
-            ~Task.id.in_(select(Event.task_id).where(Event.user_id == user_id)),
-        )
     if planned_from is not None:
         stmt = stmt.where(Task.planned_date >= planned_from)
     if planned_to is not None:
@@ -169,6 +162,33 @@ async def update_task(
     await session.commit()
     await session.refresh(task)
     return task
+
+
+async def re_plan_tasks(session: AsyncSession, data: TaskRePlan, user_id: int) -> list[Task]:
+    """Move unfinished to-dos onto another day, keeping each one's planned time.
+
+    All-or-nothing: every id is checked before anything moves, so one bad id leaves
+    every task as it was. Another user's task counts as unknown.
+    """
+    stmt = (
+        select(Task)
+        .where(Task.id.in_(data.task_ids), Task.user_id == user_id)
+        .order_by(Task.id)
+    )
+    tasks = list((await session.scalars(stmt)).all())
+    found = {t.id for t in tasks}
+    missing = [i for i in data.task_ids if i not in found]
+    if missing:
+        raise RePlanRejected(f"unknown task ids: {missing}")
+    finished = [t.id for t in tasks if t.status in (TaskStatus.DONE, TaskStatus.ARCHIVED)]
+    if finished:
+        raise RePlanRejected(f"already finished: {finished}")
+    for task in tasks:
+        task.planned_date = data.to_date
+    await session.commit()
+    for task in tasks:
+        await session.refresh(task)
+    return tasks
 
 
 async def archive_task(session: AsyncSession, task_id: int, user_id: int) -> Task | None:
