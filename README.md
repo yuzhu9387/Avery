@@ -146,8 +146,10 @@ cookie with a 30-day sliding window. **Every API route requires authentication.*
 
 ### Reminders
 
-Set reminders against tasks; a background job sweeps every 15 minutes and marks them due. A second
-job rolls next week's routine every Sunday.
+Set reminders on an event or a task, either at a specific time or a number of minutes before it
+starts (an offset reminder follows its target when it moves). A background job sweeps every minute
+and marks due ones sent, which delivers them in-app: they appear in the notification bell beside
+the avatar. A second job rolls next week's routine every Sunday.
 
 ---
 

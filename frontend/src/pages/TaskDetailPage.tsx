@@ -1,31 +1,19 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
-import { qk } from '../api/keys'
-import { createReminder, deleteReminder, listReminders, updateReminder } from '../api/reminders'
 import { errorMessage } from '../api/client'
-import type { Channel, Priority, Reminder, Task } from '../api/types'
+import type { Priority, Task } from '../api/types'
 import { Modal } from '../components/Modal'
+import { RemindersRow } from '../components/RemindersRow'
 import { TagChip } from '../components/TagChip'
 import { StatusBar } from '../components/StatusBar'
 import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
 import { useTags } from '../hooks/useTags'
-import { formatDate, formatLocal, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
+import { formatDate, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
 import type { AveryEvent } from '../api/types'
 
 const PRIORITIES: Priority[] = ['low', 'normal', 'high']
-const CHANNELS: Channel[] = ['inapp', 'lark', 'both']
-
-const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink'
-
-function remindAtLabel(s: string): string {
-  const d = parseLocal(s)
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${formatDate(d)} ${hh}:${mm}`
-}
 
 export default function TaskDetailPage() {
   const params = useParams<{ taskId: string }>()
@@ -166,6 +154,11 @@ function TaskDetail({ taskId }: { taskId: number }) {
           <span className="text-ink-faint">min</span>
         </dd>
 
+        <RemindersRow
+          target={{ task_id: task.id }}
+          offsetsDisabledReason={task.planned_date ? null : 'Give it a date to remind before it, or pick a custom time.'}
+        />
+
         <dt className="text-ink-faint">Categories</dt>
         <dd className="flex flex-wrap items-center gap-1.5">
           {(tagsQuery.data ?? []).filter((t) => !t.archived || task.tag_ids.includes(t.id)).map((tag) => (
@@ -256,9 +249,6 @@ function TaskDetail({ taskId }: { taskId: number }) {
           </div>
         )}
 
-        <div className="mt-6">
-          <RemindersSection taskId={task.id} />
-        </div>
       </section>
 
       <div className="mt-6">
@@ -320,129 +310,5 @@ function EventList({ title, events }: { title: string; events: AveryEvent[] }) {
         </ul>
       )}
     </div>
-  )
-}
-
-function RemindersSection({ taskId }: { taskId: number }) {
-  const queryClient = useQueryClient()
-  const remindersQuery = useQuery({
-    queryKey: qk.reminders({ task_id: taskId }),
-    queryFn: () => listReminders({ task_id: taskId }),
-  })
-
-  // Invalidating the exact key (['reminders', {task_id}]) does not prefix-match
-  // TasksPage's ['reminders', {pending_only: true}] — React Query keys match by
-  // exact-prefix array equality, not by overlapping filter params. Invalidating the
-  // bare ['reminders'] prefix catches every reminders query, including the bells
-  // on the Tasks page.
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['reminders'] })
-
-  const setDismissed = useMutation({
-    mutationFn: ({ id, dismissedAt }: { id: number; dismissedAt: string | null }) =>
-      updateReminder(id, { dismissed_at: dismissedAt }),
-    onSuccess: invalidate,
-  })
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteReminder(id),
-    onSuccess: invalidate,
-  })
-  const create = useMutation({
-    mutationFn: (body: Partial<Reminder>) => createReminder(body),
-    onSuccess: invalidate,
-  })
-
-  const [remindAt, setRemindAt] = useState('')
-  const [channel, setChannel] = useState<Channel>('inapp')
-
-  const reminders = remindersQuery.data ?? []
-
-  const handleAdd = () => {
-    if (!remindAt) return
-    // parseLocal/formatLocal are the only sanctioned datetime paths in this codebase
-    // (toISOString() shifts to UTC and was banned for exactly that reason) — `new
-    // Date(remindAt)` was the one place that still bypassed it. It also directly
-    // handles the seconds-less "YYYY-MM-DDTHH:mm" a datetime-local input produces,
-    // reading it as local wall-clock, the same assumption the rest of the app makes.
-    const d = parseLocal(remindAt)
-    create.mutate(
-      { task_id: taskId, remind_at: formatLocal(d), channel },
-      { onSuccess: () => setRemindAt('') },
-    )
-  }
-
-  return (
-    <section>
-      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-faint">Reminders</h2>
-
-      {remindersQuery.isLoading && <p className="text-sm text-ink-faint">Loading reminders…</p>}
-      {remindersQuery.isError && <p className="text-sm text-ink-faint">Couldn't load reminders.</p>}
-
-      {reminders.length > 0 && (
-        <ul className="mb-3 flex flex-col gap-1.5">
-          {reminders.map((r) => {
-            const dismissed = !!r.dismissed_at
-            return (
-              <li
-                key={r.id}
-                className="flex items-center gap-3 rounded-[8px] border border-line bg-surface px-3 py-2 text-sm"
-              >
-                <span className={dismissed ? 'text-ink-faint line-through' : 'text-ink'}>
-                  {remindAtLabel(r.remind_at)} · {r.channel}
-                </span>
-                <div className="ml-auto flex gap-2 text-xs">
-                  <button
-                    type="button"
-                    className="text-ink-muted hover:text-ink"
-                    onClick={() =>
-                      setDismissed.mutate({
-                        id: r.id,
-                        dismissedAt: dismissed ? null : formatLocal(new Date()),
-                      })
-                    }
-                  >
-                    {dismissed ? 'Un-dismiss' : 'Dismiss'}
-                  </button>
-                  <button
-                    type="button"
-                    className="text-[var(--over)] hover:opacity-80"
-                    onClick={() => remove.mutate(r.id)}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      <div className="flex items-end gap-2">
-        <input
-          type="datetime-local"
-          value={remindAt}
-          onChange={(e) => setRemindAt(e.target.value)}
-          className={INPUT}
-        />
-        <select
-          value={channel}
-          onChange={(e) => setChannel(e.target.value as Channel)}
-          className={INPUT}
-        >
-          {CHANNELS.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          disabled={!remindAt || create.isPending}
-          onClick={handleAdd}
-          className="rounded-[8px] bg-[var(--pale)] px-3 py-1.5 text-sm font-medium text-ink transition-opacity hover:opacity-80 disabled:opacity-50"
-        >
-          Add reminder
-        </button>
-      </div>
-    </section>
   )
 }

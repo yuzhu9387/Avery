@@ -7,6 +7,7 @@ from app.models import Event, Task
 from app.models.task import TaskStatus
 from app.schemas.task import TaskCreate, TaskMove, TaskRePlan, TaskUpdate
 from app.services import analytics
+from app.services import reminders as reminder_service
 from app.services import events as event_service
 from app.services import tags as tag_service
 from app.services import task_order
@@ -224,6 +225,8 @@ async def update_task(
             task.completed_at = None
         # Archiving keeps the finish stamp, exactly as archive_task (DELETE) does, so
         # a task finished and then archived still records when it was finished.
+    if "planned_date" in fields or "planned_time" in fields:
+        await reminder_service.recompute_for_task(session, task)
     await session.commit()
     await session.refresh(task)
     return task
@@ -250,6 +253,7 @@ async def re_plan_tasks(session: AsyncSession, data: TaskRePlan, user_id: int) -
         raise RePlanRejected(f"already finished: {finished}")
     for task in tasks:
         task.planned_date = data.to_date
+        await reminder_service.recompute_for_task(session, task)
     await session.commit()
     for task in tasks:
         await session.refresh(task)

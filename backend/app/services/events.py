@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Event, RoutineSkip
 from app.models.event import EventSource
 from app.services import calendar_links, google_calendar
+from app.services import reminders as reminder_service
 from app.schemas.event import EventCreate, EventUpdate
 from app.services import tasks as task_service
 from app.services.tags import assert_tags_exist
@@ -189,6 +190,8 @@ async def update_event(
     await _detach_if_routine(session, event)
     for key, value in fields.items():
         setattr(event, key, value)
+    if "start_at" in fields:
+        await reminder_service.recompute_for_event(session, event)
     await session.commit()
     await session.refresh(event)
     return event
@@ -208,6 +211,7 @@ async def move_event(
     await _detach_if_routine(session, event)
     event.start_at = new_start
     event.end_at = new_start + duration
+    await reminder_service.recompute_for_event(session, event)
     await session.commit()
     await session.refresh(event)
     return event

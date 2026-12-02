@@ -288,13 +288,51 @@ export interface Report {
   created_at: string
 }
 
+/** A reminder is about exactly one event or one task (the other id is null). */
 export interface Reminder {
   id: number
-  task_id: number
+  task_id: number | null
+  event_id: number | null
+  /** The stored fire time. Derived from the target's start when `offset_minutes`
+   *  is set (and moved with it until sent); fixed otherwise. */
   remind_at: string
+  /** Minutes before the target's start, or null for a fixed-time reminder. */
+  offset_minutes: number | null
   channel: Channel
   sent_at: string | null
+  read_at: string | null
   dismissed_at: string | null
+}
+
+/** Exactly one target and exactly one time. */
+export type ReminderTarget = { event_id: number } | { task_id: number }
+export type ReminderCreate = ReminderTarget & ({ offset_minutes: number } | { remind_at: string })
+
+export interface ReminderUpdate {
+  remind_at?: string
+  offset_minutes?: number
+  dismissed_at?: string | null
+  read?: boolean
+}
+
+/** A delivered reminder (sent, not dismissed), as the notification bell lists it. */
+export interface AppNotification {
+  /** The reminder's id. */
+  id: number
+  remind_at: string
+  sent_at: string
+  read_at: string | null
+  offset_minutes: number | null
+  target: {
+    kind: 'event' | 'task'
+    id: number
+    title: string
+    /** The target's start; for an untimed task (`timed: false`) its day at 09:00;
+     *  null for a task with no planned day. */
+    start_at: string | null
+    timed: boolean
+    done: boolean
+  }
 }
 
 export interface WeekPayload {

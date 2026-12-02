@@ -16,5 +16,6 @@ export const qk = {
   activeRule: ['rule', 'active'] as const,
   reports: (month?: string) => ['reports', month ?? 'all'] as const,
   reminders: (params?: Record<string, unknown>) => ['reminders', params ?? {}] as const,
+  notifications: ['notifications'] as const,
   evaluate: (start: string, end: string) => ['evaluate', start, end] as const,
 }
