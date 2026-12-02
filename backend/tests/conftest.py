@@ -131,3 +131,10 @@ async def _no_ambient_jobs_token():
     app_settings.jobs_token = ""
     yield
     app_settings.jobs_token = saved
+
+
+@pytest.fixture
+def session_factory(engine):
+    """A sessionmaker on the test engine, for code that opens its own sessions
+    (the OAuth provider and client store run outside FastAPI's dependencies)."""
+    return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
