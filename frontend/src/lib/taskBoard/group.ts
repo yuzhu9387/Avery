@@ -148,6 +148,12 @@ function byDate(tasks: Task[], order: string[], keyOf: (t: Task) => string): Tas
     }))
 }
 
+/** The groups a view shows: all of them normally, but only those with tasks while a
+ *  filter is applied, so a filtered board isn't padded with empty columns. */
+export function visibleGroups(groups: TaskGroup[], filtering: boolean): TaskGroup[] {
+  return filtering ? groups.filter((g) => g.tasks.length > 0) : groups
+}
+
 /**
  * Splits `tasks` into groups, preserving the given order inside each group
  * (callers sort first). Unknown `groupBy` yields a single "All" group.

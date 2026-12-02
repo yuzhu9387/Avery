@@ -147,6 +147,8 @@ export interface GanttViewSettings {
 
 export interface DateViewSettings {
   filters: FilterCondition[]
+  /** Fields shown on each row, in order. */
+  columns: string[]
 }
 
 export interface TaskViewSettingsDoc {

@@ -43,7 +43,8 @@ export function Popover({
   return (
     <div
       ref={panelRef}
-      className={`absolute top-full z-30 mt-1 min-w-[10rem] rounded-[8px] border border-line bg-surface py-1 shadow-lg ${
+      // z-50: above the boards' sticky layers (the Gantt header is z-30).
+      className={`absolute top-full z-50 mt-1 min-w-[10rem] rounded-[8px] border border-line bg-surface py-1 shadow-lg ${
         align === 'right' ? 'right-0' : 'left-0'
       }`}
     >

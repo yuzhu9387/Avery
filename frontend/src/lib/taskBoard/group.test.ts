@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Tag, TaskField } from '../../api/types'
 import type { updateTask } from '../../api/tasks'
 import { boardFields } from './fields'
-import { dropPatch, groupTasks } from './group'
+import { dropPatch, groupTasks, visibleGroups } from './group'
 import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
 
 const tag = (id: number, over: Partial<Tag> = {}): Tag => ({
@@ -32,6 +32,19 @@ const fields = boardFields([sel])
 const ctx = mkCtx('2026-12-02') // Wednesday
 const base = { tags: [tag(2), tag(1), tag(3, { archived: true }), tag(4, { archived: true })], fields, ctx }
 const keys = (gs: { key: string }[]) => gs.map((g) => g.key)
+
+describe('visibleGroups', () => {
+  const gs = groupTasks([mkTask({ id: 1, tag_ids: [2] }), mkTask({ id: 2 })], 'category', base)
+  it('keeps empty groups when no filter is applied, so tasks can be added or dropped there', () => {
+    expect(keys(visibleGroups(gs, false))).toEqual(['tag:1', 'tag:2', 'uncategorised'])
+  })
+  it('hides groups with no tasks while a filter is applied', () => {
+    expect(keys(visibleGroups(gs, true))).toEqual(['tag:2', 'uncategorised'])
+  })
+  it('hides every group when the filter matches nothing', () => {
+    expect(visibleGroups(groupTasks([], 'category', base), true)).toEqual([])
+  })
+})
 
 describe('groupTasks', () => {
   it('category groups include empty categories, uncategorised last', () => {

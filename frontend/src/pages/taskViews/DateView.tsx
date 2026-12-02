@@ -1,38 +1,40 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { AveryEvent, StatusFilter, Task } from '../../api/types'
-import { TagChip } from '../../components/TagChip'
+import type { DateViewSettings, StatusFilter, Task } from '../../api/types'
 import { CompletionCircle } from '../../components/taskBoard/CompletionCircle'
-import { useTagMap } from '../../hooks/useTags'
+import { FieldValue } from '../../components/taskBoard/fieldDisplay'
 import { useToggleDone } from '../../hooks/useToggleDone'
-import { formatLocal, formatDate, formatTimeRange, parseLocal } from '../../lib/datetime'
-import { formatDueDate, nextUpcomingEvent } from '../../lib/taskGroups'
+import type { BoardContext } from '../../lib/taskBoard/derive'
+import type { BoardField } from '../../lib/taskBoard/fields'
 import { dateViewModel, type TimelineItem } from '../../lib/taskBoard/dateView'
 import type { TaskViewProps } from './types'
 
-interface DateViewProps extends TaskViewProps {
+interface DateViewProps extends TaskViewProps<DateViewSettings> {
   status: StatusFilter
   /** The shared status filter lives above the view, so "Show all completed" needs its setter. */
   onStatus: (status: StatusFilter) => void
 }
 
-type TagMap = ReturnType<typeof useTagMap>
-
 /** Active tasks by due date (completion date under Completed), with month headings and
- *  week dividers from `dateViewModel`, then the capped Done section under All. */
-export function DateView({ tasks, ctx, status, onStatus }: DateViewProps) {
-  const tagMap = useTagMap()
-  const { today, eventsByTask } = ctx
-  const now = useMemo(() => formatLocal(new Date()), [])
+ *  week dividers from `dateViewModel`, then the capped Done section under All. Each row
+ *  shows the fields chosen in Customize (`settings.columns`), in that order. */
+export function DateView({ tasks, fields, ctx, settings, status, onStatus }: DateViewProps) {
   const model = useMemo(() => dateViewModel(tasks, status, ctx), [tasks, status, ctx])
+  // Row fields that no longer exist are skipped.
+  const rowFields = useMemo(
+    () =>
+      settings.columns.flatMap((key) => {
+        const f = fields.find((x) => x.key === key)
+        return f ? [f] : []
+      }),
+    [settings.columns, fields],
+  )
 
   const undatedLabel = status === 'completed' ? 'No completion date' : 'No due date'
   const empty = model.timeline.length === 0 && (model.done?.tasks.length ?? 0) === 0
 
   if (empty) return <p className="text-sm text-ink-faint">No tasks match.</p>
-
-  const eventFor = (task: Task) => nextUpcomingEvent(eventsByTask.get(task.id) ?? [], now)
 
   return (
     <div>
@@ -42,9 +44,8 @@ export function DateView({ tasks, ctx, status, onStatus }: DateViewProps) {
             key={item.key}
             item={item}
             undatedLabel={undatedLabel}
-            tagMap={tagMap}
-            today={today}
-            eventFor={eventFor}
+            fields={rowFields}
+            ctx={ctx}
           />
         ))}
       </div>
@@ -54,7 +55,7 @@ export function DateView({ tasks, ctx, status, onStatus }: DateViewProps) {
           <h2 className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-faint">Done</h2>
           <ul className="rounded-[12px] border border-line bg-surface">
             {model.done.tasks.map((task) => (
-              <TaskRow key={task.id} task={task} tagMap={tagMap} event={null} today={today} overdue={false} />
+              <TaskRow key={task.id} task={task} fields={rowFields} ctx={ctx} overdue={false} />
             ))}
           </ul>
           {model.done.capped && (
@@ -75,15 +76,13 @@ export function DateView({ tasks, ctx, status, onStatus }: DateViewProps) {
 function TimelineEntry({
   item,
   undatedLabel,
-  tagMap,
-  today,
-  eventFor,
+  fields,
+  ctx,
 }: {
   item: TimelineItem
   undatedLabel: string
-  tagMap: TagMap
-  today: string
-  eventFor: (task: Task) => AveryEvent | null
+  fields: BoardField[]
+  ctx: BoardContext
 }) {
   if (item.type === 'month') {
     return <h2 className="mt-4 text-xl font-bold text-ink first:mt-0">{item.label}</h2>
@@ -106,44 +105,27 @@ function TimelineEntry({
       </h3>
       <ul className="rounded-[12px] border border-line bg-surface">
         {item.tasks.map((task) => (
-          <TaskRow
-            key={task.id}
-            task={task}
-            tagMap={tagMap}
-            event={eventFor(task)}
-            today={today}
-            overdue={item.overdue}
-          />
+          <TaskRow key={task.id} task={task} fields={fields} ctx={ctx} overdue={item.overdue} />
         ))}
       </ul>
     </section>
   )
 }
 
-/** The one row of times worth showing: the task's next upcoming event, with its
- *  date prefixed only when that date isn't today. An em dash means no events. */
-function timeLabel(event: AveryEvent | null, today: string): string {
-  if (!event) return '—'
-  const eventDate = formatDate(parseLocal(event.start_at))
-  const range = formatTimeRange(event.start_at, event.end_at)
-  return eventDate === today ? range : `${formatDueDate(eventDate)} ${range}`
-}
-
+/** One task: completion circle, title, the Overdue tag, then one value per row field
+ *  (an em dash when unset), rendered as the List renders that field. */
 function TaskRow({
   task,
-  tagMap,
-  event,
-  today,
+  fields,
+  ctx,
   overdue,
 }: {
   task: Task
-  tagMap: TagMap
-  event: AveryEvent | null
-  today: string
+  fields: BoardField[]
+  ctx: BoardContext
   overdue: boolean
 }) {
   const { done, pending, toggle } = useToggleDone(task)
-  const extraTags = task.tag_ids.length - 1
 
   return (
     <li
@@ -155,7 +137,7 @@ function TaskRow({
       <Link
         to={`/tasks/${task.id}`}
         draggable={false}
-        className={`flex-1 truncate text-sm text-ink hover:underline ${done ? 'line-through' : ''}`}
+        className={`min-w-0 flex-1 truncate text-sm text-ink hover:underline ${done ? 'line-through' : ''}`}
       >
         {task.name}
       </Link>
@@ -167,17 +149,11 @@ function TaskRow({
           Overdue
         </span>
       )}
-      {!done && (
-        <span className="shrink-0 text-xs" style={{ color: overdue ? 'var(--over)' : 'var(--ink-faint)' }}>
-          {timeLabel(event, today)}
+      {fields.map((field) => (
+        <span key={field.key} title={field.label} className="block max-w-[12rem] shrink-0 truncate text-xs text-ink-muted">
+          <FieldValue task={task} field={field} ctx={ctx} />
         </span>
-      )}
-      {task.tag_ids.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1">
-          <TagChip tag={tagMap.get(task.tag_ids[0])} size="xs" />
-          {extraTags > 0 && <span className="text-xs text-ink-faint">+{extraTags}</span>}
-        </div>
-      )}
+      ))}
     </li>
   )
 }

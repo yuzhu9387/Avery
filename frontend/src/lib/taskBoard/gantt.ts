@@ -120,6 +120,25 @@ export function timelineRange(bars: (GanttBar | null)[], today: string): DateRan
   }
 }
 
+/** The least the timeline reaches either side of today, in days, per scale: enough
+ *  that it is wider than a screen, so there is always room to scroll. */
+export const MIN_REACH_DAYS: Record<GanttScale, { before: number; after: number }> = {
+  days: { before: 30, after: 90 },
+  weeks: { before: 91, after: 273 },
+  months: { before: 365, after: 730 },
+}
+
+/** `range` widened to at least `MIN_REACH_DAYS` around today, inside the window. */
+export function withMinimumReach(range: DateRange, today: string, scale: GanttScale): DateRange {
+  const t = parseLocal(today)
+  const window = ganttWindow(today)
+  const lo = formatDate(addDays(t, -MIN_REACH_DAYS[scale].before))
+  const hi = formatDate(addDays(t, MIN_REACH_DAYS[scale].after))
+  const from = lo < window.from ? window.from : lo
+  const to = hi > window.to ? window.to : hi
+  return { from: range.from < from ? range.from : from, to: range.to > to ? range.to : to }
+}
+
 function monthStart(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1)
 }

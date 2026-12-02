@@ -30,7 +30,7 @@ function BackHeader({ title, onBack }: { title: string; onBack: () => void }) {
 /**
  * "Customize" panel: which fields are columns (or Kanban card fields) and in what
  * order, plus custom field management. `columns` is the active view's visible key
- * list, or undefined for the Date view, which has none. Adding a field or form
+ * list (the Date view's row fields included). Adding a field or form
  * renders as a sub-page of this one popover so Escape only ever has one layer.
  */
 export function FieldsPanel({
@@ -39,7 +39,7 @@ export function FieldsPanel({
   onColumns,
 }: {
   fields: BoardField[]
-  columns: string[] | undefined
+  columns: string[]
   onColumns: (cols: string[]) => void
 }) {
   const allFields = useTaskFields()
@@ -56,8 +56,7 @@ export function FieldsPanel({
     colsRef.current = columns
   }, [columns])
   const addColumn = (key: string) => {
-    const cols = colsRef.current
-    if (cols) onColumns(toggleColumn(cols, key, true))
+    onColumns(toggleColumn(colsRef.current, key, true))
   }
 
   const run = async (op: () => Promise<unknown>) => {
@@ -91,8 +90,8 @@ export function FieldsPanel({
     )
   }
 
-  const { visible, hidden } = columns ? panelOrder(fields, columns) : { visible: [], hidden: fields }
-  const rows = columns ? [...visible, ...hidden] : fields
+  const { visible, hidden } = panelOrder(fields, columns)
+  const rows = [...visible, ...hidden]
   const hiddenFields = (allFields.data ?? []).filter((f) => f.hidden)
 
   const rename = (f: TaskField, name: string) =>
@@ -106,7 +105,6 @@ export function FieldsPanel({
     })
 
   const step = (key: string, delta: -1 | 1) => {
-    if (!columns) return
     const other = columns[columns.indexOf(key) + delta]
     if (other) onColumns(moveColumn(columns, key, other))
   }
@@ -114,29 +112,23 @@ export function FieldsPanel({
   return (
     <div className="w-[22rem] max-w-[85vw] py-1">
       <h2 className="px-3 py-1.5 text-sm font-medium text-ink">Customize</h2>
-      {!columns && (
-        <p className="px-3 pb-1 text-xs text-ink-faint">
-          Column visibility applies to List, Kanban and Gantt.
-        </p>
-      )}
       <ul>
         {rows.map((f) => {
-          const on = !!columns?.includes(f.key)
+          const on = columns.includes(f.key)
           return (
             <li
               key={f.key}
               onDragOver={(e) => dragKey && on && e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault()
-                if (columns && dragKey && on) onColumns(moveColumn(columns, dragKey, f.key))
+                if (dragKey && on) onColumns(moveColumn(columns, dragKey, f.key))
                 setDragKey(null)
               }}
               className={`flex items-center gap-1 px-3 py-1 hover:bg-[var(--pale)]/50 ${
                 dragKey === f.key ? 'opacity-50' : ''
               }`}
             >
-              {columns && (
-                <>
+              <>
                   <button
                     type="button"
                     draggable={on}
@@ -163,8 +155,7 @@ export function FieldsPanel({
                   >
                     {on ? <IconEye /> : <IconEyeOff />}
                   </button>
-                </>
-              )}
+              </>
               {f.custom ? (
                 <InlineText
                   value={f.label}
@@ -173,7 +164,7 @@ export function FieldsPanel({
                   className="text-sm text-ink"
                 />
               ) : (
-                <span className={`flex-1 truncate px-1 text-sm ${on || !columns ? 'text-ink' : 'text-ink-muted'}`}>
+                <span className={`flex-1 truncate px-1 text-sm ${on ? 'text-ink' : 'text-ink-muted'}`}>
                   {f.label}
                 </span>
               )}

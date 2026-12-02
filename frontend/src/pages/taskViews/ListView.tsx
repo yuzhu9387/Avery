@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { errorMessage } from '../../api/client'
 import type { ListViewSettings } from '../../api/types'
 import { CategoryEditor } from '../../components/CategoryEditor'
 import { useCreateCategory } from '../../hooks/useCreateCategory'
 import { useGroupDrop } from '../../hooks/useGroupDrop'
+import { useSwipeGuard } from '../../hooks/useSwipeGuard'
 import { useTags } from '../../hooks/useTags'
-import { groupTasks } from '../../lib/taskBoard/group'
+import { groupTasks, visibleGroups } from '../../lib/taskBoard/group'
 import { ListGroup } from './ListGroup'
 import type { TaskViewProps } from './types'
 
@@ -16,8 +17,9 @@ const EDITOR_WIDTH = 288
 
 /** Grouped rows with a header row of column labels. Wide column sets scroll inside
  *  the view; the page itself never scrolls sideways. */
-export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewProps<ListViewSettings>) {
+export function ListView({ tasks, fields, ctx, settings, filtering, onSettings }: TaskViewProps<ListViewSettings>) {
   const tagsQuery = useTags(true)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const [groupOpen, setGroupOpen] = useState(false)
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
   const createCategory = useCreateCategory(() => setGroupOpen(false))
@@ -33,11 +35,12 @@ export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewP
   // Archived tags are passed too, so a task in an archived category lands in its
   // trailing muted group instead of disappearing.
   const groups = useMemo(
-    () => groupTasks(tasks, settings.group_by, { tags: tagsQuery.data ?? [], fields, ctx }),
-    [tasks, settings.group_by, tagsQuery.data, fields, ctx],
+    () => visibleGroups(groupTasks(tasks, settings.group_by, { tags: tagsQuery.data ?? [], fields, ctx }), filtering),
+    [tasks, settings.group_by, tagsQuery.data, fields, ctx, filtering],
   )
 
   const { drag, dragProps, dropError } = useGroupDrop({ groups, tasks, settings, fields })
+  useSwipeGuard(scrollRef, !tagsQuery.isLoading)
 
   if (tagsQuery.isLoading) return <p className="text-sm text-ink-faint">Loading tasks…</p>
 
@@ -51,7 +54,7 @@ export function ListView({ tasks, fields, ctx, settings, onSettings }: TaskViewP
     })
 
   return (
-    <div className="overflow-x-auto rounded-[12px] border border-line bg-surface">
+    <div ref={scrollRef} className="overflow-x-auto overscroll-x-none rounded-[12px] border border-line bg-surface">
       <div role="table" style={{ width: 'max-content', minWidth: '100%' }}>
         <div
           role="row"
