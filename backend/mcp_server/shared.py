@@ -29,7 +29,8 @@ mcp = FastMCP(
         "Neither creates, renames or completes the other; an event's optional "
         "task_id only records which to-do its time was spent on. To put a to-do "
         "on the calendar, give it a planned_date (and planned_time for a slot) "
-        "with avery_tasks."
+        "with avery_tasks. A reminder (avery_reminders) is about either an event "
+        "or a to-do, and is delivered in-app only."
     ),
 )
 
