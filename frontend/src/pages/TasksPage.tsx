@@ -64,6 +64,12 @@ export default function TasksPage() {
 
   const onSettings = (patch: Record<string, unknown>) =>
     update((d) => ({ ...d, views: { ...d.views, [active]: { ...d.views[active], ...patch } } }))
+  const columns =
+    active === 'kanban'
+      ? (viewSettings as Views['kanban']).card_fields
+      : active === 'date'
+        ? undefined
+        : (viewSettings as Views['list']).columns
   const sortable = active !== 'date' ? (viewSettings as Views['list']) : undefined
 
   const anyLoading = tasksQuery.isLoading || eventsQuery.isLoading || fieldsQuery.isLoading
@@ -84,6 +90,8 @@ export default function TasksPage() {
           fields={fields}
           filters={viewSettings.filters}
           ctx={ctx}
+          columns={columns}
+          onColumns={(cols) => onSettings(active === 'kanban' ? { card_fields: cols } : { columns: cols })}
           onFilters={(filters) => onSettings({ filters })}
           onSort={(sort) => onSettings({ sort })}
           onGroupBy={(group_by) => onSettings({ group_by })}

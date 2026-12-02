@@ -7,6 +7,7 @@ import type { BoardField } from '../../lib/taskBoard/fields'
 import { isActiveCondition } from '../../lib/taskBoard/filter'
 import { IconFilter, IconGear, IconGroup, IconSort, IconStatus } from '../icons'
 import { FilterPanel } from './FilterPanel'
+import { FieldsPanel } from './FieldsPanel'
 import { GroupMenu } from './GroupMenu'
 import { NewTaskButton } from './NewTaskButton'
 import { Popover } from './Popover'
@@ -59,8 +60,7 @@ function MenuButton({
 
 /**
  * Right-hand toolbar: status, filter, sort, group, fields, then New Task.
- * Fields is an inert placeholder until Task 14 fills it in; the
- * Gantt-only Timeline toggle and settings gear are omitted until Task 18.
+ * The Gantt-only Timeline toggle and settings gear are omitted until Task 18.
  */
 export function Toolbar({
   view,
@@ -71,6 +71,8 @@ export function Toolbar({
   fields,
   filters,
   ctx,
+  columns,
+  onColumns,
   onSort,
   onGroupBy,
   onFilters,
@@ -84,6 +86,9 @@ export function Toolbar({
   fields: BoardField[]
   filters: FilterCondition[]
   ctx: BoardContext
+  /** Visible field keys of the active view (`card_fields` in Kanban); absent for Date. */
+  columns: string[] | undefined
+  onColumns: (cols: string[]) => void
   onSort: (s: SortSpec) => void
   onGroupBy: (key: string) => void
   onFilters: (filters: FilterCondition[]) => void
@@ -122,10 +127,9 @@ export function Toolbar({
           )}
         </MenuButton>
       )}
-      {/* Task 14 */}
-      <button type="button" aria-label="Fields" title="Fields" disabled className={BTN}>
-        <IconGear />
-      </button>
+      <MenuButton label="Fields" icon={<IconGear />}>
+        {() => <FieldsPanel fields={fields} columns={columns} onColumns={onColumns} />}
+      </MenuButton>
       <div className="ml-2">
         <NewTaskButton />
       </div>

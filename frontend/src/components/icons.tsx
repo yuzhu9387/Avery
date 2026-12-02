@@ -162,3 +162,37 @@ export function IconGear(props: IconProps) {
     </svg>
   )
 }
+
+/** Task board fields panel: an open eye (column shown). */
+export function IconEye(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  )
+}
+
+/** Task board fields panel: a struck-through eye (column hidden). */
+export function IconEyeOff(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <path d="M2.5 13.5l11-11" />
+    </svg>
+  )
+}
+
+/** Task board fields panel: a six-dot drag handle. */
+export function IconGrip(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <circle cx="6" cy="4" r=".6" />
+      <circle cx="10" cy="4" r=".6" />
+      <circle cx="6" cy="8" r=".6" />
+      <circle cx="10" cy="8" r=".6" />
+      <circle cx="6" cy="12" r=".6" />
+      <circle cx="10" cy="12" r=".6" />
+    </svg>
+  )
+}
