@@ -1,4 +1,4 @@
-"""Importing this package registers every tool onto the shared FastMCP instance.
+"""Importing this package registers every tool onto the shared MCPServer instance.
 
 Each module calls @mcp.tool() at import time, so the imports below are the
 registration -- they are not unused, and removing one silently drops that

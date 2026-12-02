@@ -13,6 +13,8 @@ from sqlalchemy import update
 from app import mcp_http
 from app.config import settings
 from app.models import AgentToken
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+import mcp_server.tools  # noqa: F401  -- registers every tool on shared.mcp
 from mcp_server import shared
 from mcp_server.client import AveryClient, AveryConfigError
 from tests.mcp_helpers import _install
@@ -351,4 +353,40 @@ async def test_stdio_path_unchanged():
     assert shared._get_client() is shared._client
     await shared._get_client().get("/api/tasks")
     assert calls[0][1] == "/api/tasks"
+
+
+# ------------------------------------------------- errors the model gets to read
+
+
+async def _tool_error_text(name, arguments) -> str:
+    """What a client reads back when the tool fails, through the SDK's own
+    call_tool handling (both transports go through it)."""
+    with pytest.raises(ToolError) as caught:
+        await shared.mcp.call_tool(name, arguments)
+    assert not isinstance(caught.value, UnexpectedToolError), caught.value
+    return str(caught.value)
+
+
+async def test_argument_check_message_reaches_the_model():
+    _install(lambda r: pytest.fail("rejected before any request"))
+    text = await _tool_error_text("avery_events", {
+        "action": "create", "title": "Dentist",
+        "start_at": "2026-12-03T10:00:00Z", "end_at": "2026-12-03T11:00:00",
+    })
+    assert "carries a timezone offset" in text
+
+
+async def test_avery_api_error_message_reaches_the_model():
+    _install(lambda r: httpx.Response(401, json={"detail": "not authenticated"}))
+    text = await _tool_error_text("avery_tasks", {"action": "list"})
+    assert "AVERY_AGENT_TOKEN" in text  # the stdio hint for a rejected token
+
+
+async def test_a_crash_stays_on_the_server():
+    def crash(request):
+        raise KeyError("internal detail")
+    _install(crash)
+    with pytest.raises(UnexpectedToolError) as caught:
+        await shared.mcp.call_tool("avery_tasks", {"action": "list"})
+    assert "internal detail" not in str(caught.value)
 

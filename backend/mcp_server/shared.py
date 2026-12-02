@@ -1,4 +1,4 @@
-"""The FastMCP instance and the helpers every tool module shares.
+"""The MCPServer instance and the helpers every tool module shares.
 
 Split out of server.py because tool modules must import the instance to
 register onto it while server.py must import the tool modules to trigger that
@@ -12,12 +12,37 @@ from datetime import date, datetime
 
 from collections.abc import Callable
 
+from typing import Any
+
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
-from mcp_server.client import AveryClient, AveryConfigError
+from mcp_server.client import AveryClient, AveryConfigError, AveryError
 
-mcp = FastMCP(
+# Failures a tool raises on purpose, with a message written for the model:
+# Avery's own API errors (including "reconnect Avery"), a missing or unusable
+# credential, and argument checks. Anything else is a crash, and its text
+# stays on the server.
+_MESSAGES_FOR_THE_MODEL = (AveryError, AveryConfigError, ValueError)
+
+
+class _AveryServer(MCPServer):
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        """SDK 2 shows the model only ToolError messages and reports every other
+        exception as a bare "Error executing tool <name>". Our tools raise
+        plain exceptions whose messages are the useful part, so pass those
+        through as ToolError, worded as SDK 1 did."""
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError as exc:
+            cause = exc.__cause__
+            if isinstance(cause, _MESSAGES_FOR_THE_MODEL):
+                raise ToolError(f"Error executing tool {name}: {cause}") from cause
+            raise
+
+
+mcp = _AveryServer(
     name="avery",
     instructions=(
         "Avery is the user's personal calendar and to-do list. Each tool covers "

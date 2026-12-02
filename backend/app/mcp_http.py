@@ -183,7 +183,9 @@ async def running() -> AsyncIterator[None]:
     from mcp_server.shared import mcp
 
     manager = StreamableHTTPSessionManager(
-        app=mcp._mcp_server,
+        # MCPServer exposes its session manager only via streamable_http_app(),
+        # whose middleware we replace with our own door; build one directly.
+        app=mcp._lowlevel_server,
         stateless=True,
         json_response=True,
         # Host and Origin are checked by McpEndpoint before auth, against our
