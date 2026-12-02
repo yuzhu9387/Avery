@@ -501,3 +501,28 @@ async def test_shift_validates_days(client):
     assert (await _shift(client, plan["id"], days=366)).status_code == 422
     done = await _plan(client, title="done", status="done", outcome="achieved")
     assert (await _shift(client, done["id"], days=7)).status_code == 409
+
+
+async def test_shift_from_a_phases_first_day_keeps_its_start(client):
+    # Shifting from the day a phase starts must not move the phase's start past
+    # the sessions already done in it — they would fall out of their own phase.
+    plan = await _plan(
+        client,
+        start_date=d(0),
+        phases=[
+            {"name": "W01", "start_date": d(0), "end_date": d(5)},
+            {"name": "W02", "start_date": d(6), "end_date": d(12)},
+        ],
+        items=[_session(d(0), "done today"), _session(d(2), "later")],
+    )
+    detail = (await _schedule(client, plan["id"])).json()
+    done_item = next(i for i in detail["items"] if i["title"] == "done today")
+    await client.post(f"/api/events/{done_item['event_id']}/complete")
+
+    shifted = (await _shift(client, plan["id"], days=7, from_day=d(0))).json()
+    w01, w02 = shifted["phases"]
+    assert (w01["start_date"], w01["end_date"]) == (d(0), d(12))
+    assert (w02["start_date"], w02["end_date"]) == (d(13), d(19))
+    assert shifted["start_date"] == d(0)
+    by_title = {i["title"]: i["day"] for i in shifted["items"]}
+    assert by_title == {"done today": d(0), "later": d(9)}

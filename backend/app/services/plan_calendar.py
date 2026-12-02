@@ -393,17 +393,21 @@ async def shift(session: AsyncSession, plan: Plan, days: int, from_day: date) ->
             task = await task_service.get_task(session, item.task_id, plan.user_id)
             await sync_due_date(session, task, card, plan.user_id)
 
+    # A phase that starts *on* the shift day contains it, like one that started
+    # earlier: only its end moves. Moving its start too would push it past the
+    # sessions already done in it. Phases starting after that day move whole, so
+    # with only one phase ever stretched, no two can come to overlap.
     phases = []
     for phase in plan.phases:
         phase = dict(phase)
-        if date.fromisoformat(phase["start_date"]) >= from_day:
+        if date.fromisoformat(phase["start_date"]) > from_day:
             phase["start_date"] = _shift_iso(phase["start_date"], days)
             phase["end_date"] = _shift_iso(phase["end_date"], days)
         elif date.fromisoformat(phase["end_date"]) >= from_day:
             phase["end_date"] = _shift_iso(phase["end_date"], days)
         phases.append(phase)
     plan.phases = phases
-    if plan.start_date is not None and plan.start_date >= from_day:
+    if plan.start_date is not None and plan.start_date > from_day:
         plan.start_date = plan.start_date + delta
     if plan.end_date is not None and plan.end_date >= from_day:
         plan.end_date = plan.end_date + delta
