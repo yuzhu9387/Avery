@@ -324,6 +324,12 @@ async def start_series(session: AsyncSession, row, spec: RepeatSpec, today: date
     row.repeat_detached = False
     session.add(row)
     await session.flush()
+    if first != own:
+        # Moved onto the pattern: its offset reminders follow it (a new row has none).
+        if kind == "event":
+            await reminder_service.recompute_for_event(session, row)
+        else:
+            await reminder_service.recompute_for_task(session, row)
     await extend_rule(session, rule, max(horizon(today), first + timedelta(days=1)))
     return row
 

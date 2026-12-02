@@ -47,6 +47,7 @@ async def avery_tasks(
     task_ids: Annotated[list[int] | None, Field(description='action="re_plan": which unfinished to-dos to move.')] = None,
     to_date: Annotated[str | None, Field(description='action="re_plan": the day to move them to, "YYYY-MM-DD".')] = None,
     include_archived: Annotated[bool | None, Field(description='action="list": include archived to-dos. Defaults to false.')] = None,
+    all_occurrences: Annotated[bool, Field(description='action="list": list every occurrence of repeating to-dos instead of one per series. Defaults to false.')] = False,
     custom_fields: Annotated[dict[str, Any] | None, Field(description='create/update: custom field values keyed by field id as a string, e.g. {"3": "o_ab"}. Ids come from action="fields". Select values are option ids, not names. null clears a value.')] = None,
     repeat: Annotated[dict[str, Any] | None, Field(description=REPEAT_DESCRIPTION + " A repeating to-do needs planned_date.")] = None,
     scope: Annotated[str | None, Field(description=SCOPE_DESCRIPTION)] = None,
@@ -103,6 +104,7 @@ async def avery_tasks(
         task_ids: Which to-dos re_plan moves.
         to_date: The day re_plan moves them to.
         include_archived: Whether list includes archived to-dos.
+        all_occurrences: Whether list shows every occurrence of a repeating to-do.
         custom_fields: Custom field values keyed by field id (string); select
             values are option ids; null clears a value.
         repeat: How the to-do repeats (create), or the series' new rule
@@ -128,7 +130,12 @@ async def avery_tasks(
         )
 
     if action == "list":
-        params = _omit_none({"include_archived": include_archived})
+        # A repeating to-do lists once (its earliest open occurrence) unless every
+        # occurrence is asked for.
+        params = _omit_none({
+            "include_archived": include_archived,
+            "collapse_series": not all_occurrences,
+        })
         return await client.get("/api/tasks", params=params or None)
 
     if action == "fields":

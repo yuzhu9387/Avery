@@ -27,6 +27,7 @@ async def list_tasks(
     planned_to: date | None = None,
     unscheduled: bool = False,
     overdue_on: date | None = None,
+    collapse_series: bool = False,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -39,6 +40,7 @@ async def list_tasks(
         planned_to=planned_to,
         unscheduled=unscheduled,
         overdue_on=overdue_on,
+        collapse_series=collapse_series,
     )
 
 

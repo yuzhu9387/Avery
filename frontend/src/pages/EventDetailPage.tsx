@@ -62,7 +62,7 @@ export default function EventDetailPage() {
   // Edits and the delete of a series occurrence ask how far they reach.
   const { ask, dialog } = useSeriesScope(inSeries, 'event')
   // The to-dos this time could have been spent on. Peers: linking only records it.
-  const tasksQuery = useTasks({ include_archived: false })
+  const tasksQuery = useTasks({ include_archived: false, collapse_series: true })
 
   const saveLink = useMutation({
     mutationFn: ({ body, scope }: { body: { task_id: number | null }; scope: SeriesScope }) => updateEvent(id, body, scope),

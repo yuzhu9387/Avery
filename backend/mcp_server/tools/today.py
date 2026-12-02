@@ -50,8 +50,12 @@ async def avery_today(
     planned_today = await client.get(
         "/api/tasks", params={"planned_from": day.isoformat(), "planned_to": next_day}
     )
-    overdue = await client.get("/api/tasks", params={"overdue_on": day.isoformat()})
-    tasks = await client.get("/api/tasks")
+    # A repeating to-do is one thing on a list: one row per series (its earliest
+    # open occurrence), not every materialized day.
+    overdue = await client.get(
+        "/api/tasks", params={"overdue_on": day.isoformat(), "collapse_series": True}
+    )
+    tasks = await client.get("/api/tasks", params={"collapse_series": True})
 
     schedule = [
         {

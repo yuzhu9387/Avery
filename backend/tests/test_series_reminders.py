@@ -137,3 +137,37 @@ async def test_task_series_retime_moves_offset_reminders(client, session):
     assert resp.status_code == 200, resp.text
     rem = (await _reminders(session, Reminder.task_id, [second_id]))[0]
     assert rem.remind_at == datetime.combine(second_day, datetime.min.time()).replace(hour=9, minute=30)
+
+
+async def test_starting_a_repeat_that_moves_the_item_moves_its_reminders(client, session):
+    """Review finding 3: repeating an event weekly on another weekday moves it to the
+    first day the pattern produces — its offset reminder must move with it."""
+    day = TODAY + timedelta(days=7)
+    event = (await client.post("/api/events", json={
+        "title": "Review", "start_at": _at(day, 10), "end_at": _at(day, 11),
+    })).json()
+    created = await client.post("/api/reminders", json={"event_id": event["id"], "offset_minutes": 15})
+    assert created.status_code == 201, created.text
+    other = day.isoweekday() % 7 + 1  # the next weekday after the event's own
+    resp = await client.put(f"/api/events/{event['id']}/repeat", json={"repeat": {"freq": "weekly", "weekdays": [other]}})
+    assert resp.status_code == 200, resp.text
+    moved = (await client.get(f"/api/events/{event['id']}")).json()
+    assert moved["start_at"] != event["start_at"]
+    rem = (await client.get("/api/reminders", params={"event_id": event["id"]})).json()[0]
+    assert rem["remind_at"] == (datetime.fromisoformat(moved["start_at"]) - timedelta(minutes=15)).isoformat()
+
+
+async def test_starting_a_repeat_that_moves_a_task_moves_its_reminders(client, session):
+    day = TODAY + timedelta(days=7)
+    task = (await client.post("/api/tasks", json={
+        "name": "Report", "planned_date": day.isoformat(), "planned_time": "10:00:00",
+    })).json()
+    created = await client.post("/api/reminders", json={"task_id": task["id"], "offset_minutes": 30})
+    assert created.status_code == 201, created.text
+    other = day.isoweekday() % 7 + 1
+    resp = await client.put(f"/api/tasks/{task['id']}/repeat", json={"repeat": {"freq": "weekly", "weekdays": [other]}})
+    assert resp.status_code == 200, resp.text
+    moved = (await client.get(f"/api/tasks/{task['id']}")).json()
+    assert moved["planned_date"] != task["planned_date"]
+    rem = (await client.get("/api/reminders", params={"task_id": task["id"]})).json()[0]
+    assert rem["remind_at"] == f"{moved['planned_date']}T09:30:00"

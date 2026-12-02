@@ -20,7 +20,8 @@ type Views = TaskViewSettingsDoc['views']
 
 export default function TasksPage() {
   const { settings, update } = useViewSettings()
-  const tasksQuery = useTasks({ include_archived: false })
+  // A repeating task is one row on the board (its earliest open occurrence).
+  const tasksQuery = useTasks({ include_archived: false, collapse_series: true })
   const fieldsQuery = useTaskFields()
   const fields = useMemo(() => boardFields(fieldsQuery.data ?? []), [fieldsQuery.data])
   // A task's dates are its own (planned and due), so the board needs no events.

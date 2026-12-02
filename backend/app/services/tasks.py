@@ -76,6 +76,7 @@ async def list_tasks(
     planned_to: date | None = None,
     unscheduled: bool = False,
     overdue_on: date | None = None,
+    collapse_series: bool = False,
 ) -> list[Task]:
     stmt = (
         select(Task)
@@ -98,7 +99,30 @@ async def list_tasks(
         )
     if not include_archived and status != TaskStatus.ARCHIVED:
         stmt = stmt.where(Task.status != TaskStatus.ARCHIVED)
-    return list((await session.scalars(stmt)).all())
+    rows = list((await session.scalars(stmt)).all())
+    return collapse_to_series(rows) if collapse_series else rows
+
+
+def collapse_to_series(rows: list[Task]) -> list[Task]:
+    """One row per repeating series, for lists where a series is one thing to do: its
+    earliest open occurrence (the oldest missed one first, so a miss stays visible;
+    ticking it brings up the next), or — when none is open — its latest finished
+    one. Non-repeating tasks pass through; order is otherwise kept."""
+    open_statuses = (TaskStatus.TODO, TaskStatus.DOING)
+    chosen: dict[int, Task] = {}
+    for t in rows:
+        if t.repeat_rule_id is None:
+            continue
+        cur = chosen.get(t.repeat_rule_id)
+        key = lambda x: (x.planned_date or date.max, x.id)  # noqa: E731
+        if cur is None:
+            chosen[t.repeat_rule_id] = t
+        elif t.status in open_statuses and (cur.status not in open_statuses or key(t) < key(cur)):
+            chosen[t.repeat_rule_id] = t
+        elif cur.status not in open_statuses and t.status not in open_statuses and key(t) > key(cur):
+            chosen[t.repeat_rule_id] = t
+    keep = {id(t) for t in chosen.values()}
+    return [t for t in rows if t.repeat_rule_id is None or id(t) in keep]
 
 
 async def get_task(session: AsyncSession, task_id: int, user_id: int) -> Task | None:
