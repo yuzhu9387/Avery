@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupPreset, isCompleteDate, normalizeNewTitle, parseMinutesInput, parseNumberInput } from './inputs'
+import { groupPreset, isCompleteDate, normalizeNewTitle, parseMinutesInput, parseNumberInput, shouldCommitDate } from './inputs'
 
 describe('normalizeNewTitle', () => {
   it('rejects blank titles', () => {
@@ -70,5 +70,21 @@ describe('isCompleteDate', () => {
     expect(isCompleteDate('')).toBe(false)
     expect(isCompleteDate('2026-13-01')).toBe(false)
     expect(isCompleteDate('2026-02-30')).toBe(false)
+  })
+})
+
+describe('shouldCommitDate', () => {
+  it('commits a complete, changed date', () => {
+    expect(shouldCommitDate('2026-03-14', '2026-12-25')).toBe(true)
+    expect(shouldCommitDate('2026-03-14', '')).toBe(true)
+  })
+  it('does not commit an unchanged date', () => {
+    expect(shouldCommitDate('2026-12-25', '2026-12-25')).toBe(false)
+  })
+  it('does not commit a partial date', () => {
+    expect(shouldCommitDate('0002-12-25', '2026-12-25')).toBe(false)
+  })
+  it('does not commit an empty draft over a stored value', () => {
+    expect(shouldCommitDate('', '2026-12-25')).toBe(false)
   })
 })

@@ -54,3 +54,9 @@ export function isCompleteDate(value: string): boolean {
   const date = new Date(y, mo - 1, d)
   return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d
 }
+
+/** Whether a date editor should save its draft now: a finished date that differs
+ *  from the stored one. An empty draft never saves; clearing is the explicit button. */
+export function shouldCommitDate(draft: string, stored: string): boolean {
+  return isCompleteDate(draft) && draft !== stored
+}

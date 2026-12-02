@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 import type { CustomFieldValue, Priority } from '../../api/types'
-import { isCompleteDate, parseMinutesInput, parseNumberInput } from '../../lib/taskBoard/inputs'
+import { parseMinutesInput, parseNumberInput, shouldCommitDate } from '../../lib/taskBoard/inputs'
 import { FieldError } from './FieldError'
 import { fieldValue } from './fieldPatch'
 import { useFieldSave, type FieldEditorProps } from './useFieldSave'
@@ -87,37 +87,39 @@ function DateEditor(props: FieldEditorProps) {
   const { save, pending, error } = useFieldSave(props)
   const stored = fieldValue(task, field)
   const storedText = typeof stored === 'string' ? stored : ''
-  // Local draft: a half-typed date ("0002-12-25" after the first year digit) must
-  // neither be saved nor snap back to the stored value under the user's fingers.
+  // Local draft: `change` only updates it, because every segment edit of an already
+  // full date (month "0" then "3") yields a complete but wrong date. Saving happens on
+  // Enter or on leaving the editor, and only for a finished, changed date.
   const [draft, setDraft] = useState(storedText)
-  const commit = (value: string) => {
-    if (pending || !isCompleteDate(value) || value === storedText) return false
-    save(value)
+  const commit = () => {
+    if (pending || !shouldCommitDate(draft, storedText)) return false
+    save(draft)
     return true
   }
   return (
     <div>
-      <div className="flex items-center gap-1">
+      <div
+        className="flex items-center gap-1"
+        // Focus moving between the input and Clear stays inside the editor; only
+        // leaving it commits (a complete changed draft) or closes (anything else).
+        onBlur={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+          if (!commit() && !pending && !error) onClose?.()
+        }}
+      >
         <input
           autoFocus
           type="date"
           aria-label={field.label}
           value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value)
-            commit(e.target.value)
-          }}
-          // A partial value is dropped on blur, never committed.
-          onBlur={(e) => {
-            if (!commit(e.currentTarget.value) && !pending && !error) onClose?.()
-          }}
+          onChange={(e) => setDraft(e.target.value)}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
             e.stopPropagation()
             if (e.key === 'Escape') onClose?.()
             else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              if (!commit(e.currentTarget.value)) onClose?.()
+              if (!commit()) onClose?.()
             }
           }}
           className={INPUT}
@@ -128,8 +130,6 @@ function DateEditor(props: FieldEditorProps) {
             type="button"
             aria-label={`Clear ${field.label}`}
             disabled={pending}
-            // Keep focus in the input: a blur here would close the editor before the click.
-            onMouseDown={(e) => e.preventDefault()}
             onClick={() => save(null)}
             className="px-1 text-xs text-ink-faint hover:text-ink"
           >
