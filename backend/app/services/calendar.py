@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event
+from app.models.event import EventSource
 from app.services import events as event_service
 from app.services import routines as routine_service
 from app.services.analytics import EventSlice, split_minutes_by_day
@@ -24,13 +25,17 @@ async def get_week(
     end = datetime.combine(next_monday, datetime.min.time())
 
     rows = await event_service.list_events(session, user_id, start=start, end=end)
-    # An event bleeding in from the previous week is not the user having touched this
-    # one. Gating on overlap let a single Sunday-night block suppress the whole week's
-    # materialization, leaving a blank Monday.
-    starts_here = [e for e in rows if start <= e.start_at < end]
+    # The gate is "has the routine filled this week yet?", judged by routine events
+    # that start in it. Other events (manual, synced) don't count — the routine is a
+    # background layer, and gating on any event let one synced meeting skip the whole
+    # week. An event bleeding in from the previous week doesn't count either: gating on
+    # overlap let a single Sunday-night block leave a blank Monday.
+    routine_here = [
+        e for e in rows if start <= e.start_at < end and e.source == EventSource.ROUTINE
+    ]
     materialized = False
 
-    if not starts_here and allow_materialize and _is_materializable(monday):
+    if not routine_here and allow_materialize and _is_materializable(monday):
         try:
             _, created, _ = await routine_service.materialize_week(session, monday, user_id)
         except routine_service.NoActiveRoutine:

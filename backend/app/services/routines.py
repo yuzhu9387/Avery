@@ -236,10 +236,16 @@ async def delete_block(session: AsyncSession, block_id: int, user_id: int) -> bo
     return True
 
 
-async def _days_with_events(
+async def _days_with_routine_events(
     session: AsyncSession, monday: date, next_monday: date, user_id: int | None
 ) -> set[date]:
-    """Days on which the user already has something scheduled.
+    """Days the routine has already filled — the idempotency guard for
+    materialization.
+
+    Only routine events count (detached ones included: they were generated, then
+    edited). The routine is a background layer, so a dentist appointment or a
+    synced Google/Lark event on a day must not stop that day's routine; judging by
+    *any* event did exactly that, and one synced event blanked the whole day.
 
     Occupancy is judged by where an event *starts*, not by every day it touches.
     Judging by touch looked safer and was catastrophic: the seeded rest block runs
@@ -259,7 +265,9 @@ async def _days_with_events(
         end=datetime.combine(next_monday, datetime.min.time()),
     )
     return {
-        e.start_at.date() for e in rows if monday <= e.start_at.date() < next_monday
+        e.start_at.date()
+        for e in rows
+        if e.source == EventSource.ROUTINE and monday <= e.start_at.date() < next_monday
     }
 
 
@@ -306,7 +314,7 @@ async def preview_week(
         return None
 
     monday, next_monday = week_bounds(any_day)
-    occupied = await _days_with_events(session, monday, next_monday, user_id)
+    occupied = await _days_with_routine_events(session, monday, next_monday, user_id)
 
     # Mirrors materialize_week's tag fallback: a block declaring no tags of its own
     # inherits a same-named task's, resolved read-only so preview stays a pure read
@@ -420,8 +428,9 @@ async def materialize_week(
 ) -> tuple[date, list[Event], list[date]]:
     """Create routine events for the week containing `any_day`, for one user.
 
-    Days that already hold any event are skipped entirely, so materialization never
-    merges into a day the user has already touched, and a re-run is a no-op.
+    Days the routine already filled are skipped entirely, so a re-run is a no-op.
+    Other events (manual, agent, synced) never block a day: the routine is a
+    background layer and sits alongside them.
 
     Routine-born events mint no Task: they carry their own title (the block's
     task_name) and routine_block_id identifies them, so there is nothing left for
@@ -430,7 +439,7 @@ async def materialize_week(
 
     **The whole week's events land in a single commit.** Committing per event would
     let an interrupted run leave a day half-filled — and because the guard above skips
-    any day holding *any* event, that day would then be skipped forever, permanently
+    any day holding a routine event, that day would then be skipped forever, permanently
     missing its remaining blocks. Task 13 runs this unattended from cron, so that
     failure mode has to be impossible rather than merely unlikely.
     """
@@ -440,7 +449,7 @@ async def materialize_week(
         raise NoActiveRoutine()
 
     monday, next_monday = week_bounds(any_day)
-    occupied = await _days_with_events(session, monday, next_monday, user_id)
+    occupied = await _days_with_routine_events(session, monday, next_monday, user_id)
     skipped = sorted(occupied)
     # An occurrence the user deleted stays deleted. A skip can only exist on a day
     # that was materialized, but if every event of that day was later deleted the
