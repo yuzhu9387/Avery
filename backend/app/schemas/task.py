@@ -1,6 +1,6 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.task import Priority, TaskStatus
 from app.schemas.event import EventOut
@@ -15,6 +15,14 @@ class TaskCreate(BaseModel):
     est_minutes: int | None = None
     is_floating: bool = False
     priority: Priority = Priority.NORMAL
+    planned_date: date | None = None
+    planned_time: time | None = None
+
+    @model_validator(mode="after")
+    def time_needs_a_date(self) -> "TaskCreate":
+        if self.planned_time is not None and self.planned_date is None:
+            raise ValueError("planned_time needs a planned_date")
+        return self
 
 
 class TaskUpdate(BaseModel):
@@ -26,9 +34,12 @@ class TaskUpdate(BaseModel):
     est_minutes: int | None = None
     is_floating: bool | None = None
     priority: Priority | None = None
+    planned_date: date | None = None
+    planned_time: time | None = None
 
-    # `due_date` and `est_minutes` are omitted deliberately: both columns are
-    # nullable, so explicit null is how a client clears them.
+    # `due_date`, `est_minutes`, `planned_date` and `planned_time` are omitted
+    # deliberately: those columns are nullable, so explicit null is how a client
+    # clears them.
     @field_validator("name", "tag_ids", "notes", "status", "is_floating", "priority")
     @classmethod
     def reject_explicit_null(cls, value):
@@ -49,6 +60,8 @@ class TaskOut(BaseModel):
     est_minutes: int | None
     is_floating: bool
     priority: Priority
+    planned_date: date | None
+    planned_time: time | None
     created_at: datetime
     completed_at: datetime | None
 

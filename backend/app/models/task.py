@@ -1,7 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -32,6 +32,11 @@ class Task(Base):
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default=TaskStatus.TODO, nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Where the task sits on the calendar: the day it is planned for and, optionally,
+    # the time it starts (it then spans est_minutes, default 30). Separate from
+    # due_date, the deadline, which never decides placement.
+    planned_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    planned_time: Mapped[time | None] = mapped_column(Time, nullable=True)
     est_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_floating: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     priority: Mapped[str] = mapped_column(String(16), default=Priority.NORMAL, nullable=False)

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,25 @@ from app.services import tags as tag_service
 from app.services import routines as routine_service
 
 
+DEFAULT_TASK_MINUTES = 30
+
+
+class TaskRejected(ValueError):
+    """A task change that would leave the row invalid (e.g. a time without a day)."""
+
+
+def task_window(task: Task) -> tuple[datetime, datetime] | None:
+    """The slot a timed task occupies on the calendar, or None for an untimed one.
+
+    A task only has a time when it has both a planned day and a start time; it then
+    runs est_minutes, or DEFAULT_TASK_MINUTES when that is unset.
+    """
+    if task.planned_date is None or task.planned_time is None:
+        return None
+    start = datetime.combine(task.planned_date, task.planned_time)
+    return start, start + timedelta(minutes=task.est_minutes or DEFAULT_TASK_MINUTES)
+
+
 async def list_tasks(
     session: AsyncSession,
     user_id: int,
@@ -20,6 +39,10 @@ async def list_tasks(
     is_floating: bool | None = None,
     floating_only: bool = False,
     include_archived: bool = False,
+    planned_from: date | None = None,
+    planned_to: date | None = None,
+    unscheduled: bool = False,
+    overdue_on: date | None = None,
 ) -> list[Task]:
     stmt = (
         select(Task)
@@ -36,6 +59,18 @@ async def list_tasks(
         stmt = stmt.where(
             Task.is_floating.is_(True),
             ~Task.id.in_(select(Event.task_id).where(Event.user_id == user_id)),
+        )
+    if planned_from is not None:
+        stmt = stmt.where(Task.planned_date >= planned_from)
+    if planned_to is not None:
+        stmt = stmt.where(Task.planned_date < planned_to)
+    if unscheduled:
+        stmt = stmt.where(Task.planned_date.is_(None))
+    if overdue_on is not None:
+        # The one meaning of "overdue": planned before that day and not finished.
+        stmt = stmt.where(
+            Task.planned_date < overdue_on,
+            Task.status.not_in([TaskStatus.DONE, TaskStatus.ARCHIVED]),
         )
     if not include_archived and status != TaskStatus.ARCHIVED:
         stmt = stmt.where(Task.status != TaskStatus.ARCHIVED)
@@ -113,6 +148,12 @@ async def update_task(
     if task is None:
         return None
     fields = data.model_dump(exclude_unset=True)
+    # Checked against the prospective row, before anything is assigned: a rejected
+    # change must not leave the ORM object dirty for the next commit to flush.
+    new_date = fields.get("planned_date", task.planned_date)
+    new_time = fields.get("planned_time", task.planned_time)
+    if new_time is not None and new_date is None:
+        raise TaskRejected("planned_time needs a planned_date")
     if "tag_ids" in fields:
         await tag_service.assert_tags_exist(session, fields["tag_ids"], user_id)
     for key, value in fields.items():

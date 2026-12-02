@@ -20,6 +20,10 @@ async def list_tasks(
     is_floating: bool | None = None,
     floating_only: bool = False,
     include_archived: bool = False,
+    planned_from: date | None = None,
+    planned_to: date | None = None,
+    unscheduled: bool = False,
+    overdue_on: date | None = None,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -30,6 +34,10 @@ async def list_tasks(
         is_floating=is_floating,
         floating_only=floating_only,
         include_archived=include_archived,
+        planned_from=planned_from,
+        planned_to=planned_to,
+        unscheduled=unscheduled,
+        overdue_on=overdue_on,
     )
 
 
@@ -72,6 +80,8 @@ async def update_task(task_id: int, data: TaskUpdate, session: AsyncSession = De
         if task is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
         return task
+    except service.TaskRejected as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
     except tag_service.UnknownTagIds as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}"
