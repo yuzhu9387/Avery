@@ -319,6 +319,28 @@ async def archive_task(
     return task
 
 
+async def set_repeat(
+    session: AsyncSession, task_id: int, user_id: int, spec, today: date | None = None
+) -> dict | None:
+    """Start, change or stop the task's series; see `repeat.change_repeat`. None if
+    the task is not this user's."""
+    task = await get_task(session, task_id, user_id)
+    if task is None:
+        return None
+    rule, item_id = await repeat_service.change_repeat(session, task, spec, today or date.today())
+    await session.commit()
+    return {"rule": rule, "item_id": item_id}
+
+
+async def task_series(
+    session: AsyncSession, task_id: int, user_id: int, today: date | None = None
+) -> dict | None:
+    task = await get_task(session, task_id, user_id)
+    if task is None:
+        return None
+    return await repeat_service.series_lists(session, task, today or date.today())
+
+
 async def create_by_name(
     session: AsyncSession,
     name: str,

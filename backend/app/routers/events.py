@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,8 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
-from app.schemas.event import EventCreate, EventMove, EventOut, EventUpdate
-from app.schemas.repeat import Scope
+from app.schemas.event import EventCreate, EventMove, EventOut, EventSeriesOut, EventUpdate
+from app.schemas.repeat import RepeatChangeOut, RepeatSet, Scope
 from app.services import events as service
 from app.services.calendar_links import RefreshFailed
 from app.services.google_calendar import PushFailed, PushUnsupported
@@ -81,6 +81,30 @@ async def update_event(
     if event is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
     return event
+
+
+@router.put("/{event_id}/repeat", response_model=RepeatChangeOut)
+async def set_repeat(event_id: int, data: RepeatSet, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)):
+    """Start, change or stop this event's series. A change applies to the whole
+    series (past included); null stops it from this occurrence on."""
+    try:
+        result = await service.set_repeat(session, event_id, user.id, data.repeat)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
+    return result
+
+
+@router.get("/{event_id}/series", response_model=EventSeriesOut)
+async def event_series(event_id: int, today: date | None = None,
+    session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)):
+    """The other occurrences of this event's series: the next 10 and the last 10."""
+    result = await service.event_series(session, event_id, user.id, today)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
+    return result
 
 
 @router.post("/{event_id}/move", response_model=EventOut)

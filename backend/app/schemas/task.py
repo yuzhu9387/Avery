@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.task import Priority, TaskStatus
 from app.schemas.event import EventOut
-from app.schemas.repeat import RepeatSpec
+from app.schemas.repeat import RepeatRuleOut, RepeatSpec
 
 
 class TaskCreate(BaseModel):
@@ -105,3 +105,12 @@ class TaskStats(BaseModel):
     event_count: int
     upcoming: list[EventOut]
     recent: list[EventOut]
+
+
+class TaskSeriesOut(BaseModel):
+    """A repeating task's other occurrences: the next 10 and the last 10 (archived
+    ones left out). Past ones carry their status, so done and missed read apart."""
+
+    rule: RepeatRuleOut | None
+    upcoming: list[TaskOut]
+    past: list[TaskOut]

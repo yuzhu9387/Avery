@@ -561,3 +561,114 @@ async def archive_task_series(session: AsyncSession, task: Task, scope: Scope, t
             row.status = TaskStatus.ARCHIVED
     rule.until = at - timedelta(days=1) if scope == "following" else today
     await session.flush()
+
+
+# ----------------------------------------------------------------------- rule change
+
+
+async def _remove(session: AsyncSession, row) -> None:
+    """Take an occurrence out of its series for good: an event is deleted; a task is
+    archived (never deleted) and unlinked, so it neither shows nor holds the slot a
+    later change might produce again."""
+    if isinstance(row, Event):
+        await session.delete(row)
+    else:
+        row.status = TaskStatus.ARCHIVED
+        _unlink(row)
+
+
+async def change_repeat(
+    session: AsyncSession, row, spec: RepeatSpec | None, today: date
+) -> tuple[RepeatRule | None, int | None]:
+    """Start, change or stop the series `row` belongs to. Returns the rule (None when
+    stopped) and the id of the occurrence to show next. Flushes, never commits.
+
+    - Not in a series + spec: start one from this row (see `start_series`).
+    - In a series + spec: a rule change is "all" by definition — the series keeps
+      its start; non-detached occurrences that no longer match are removed, the
+      missing ones generated, matching ones kept exactly as they are (completion
+      included). Detached occurrences always stay.
+    - In a series + null: stop repeating from here — the series ends the day
+      before, later non-detached occurrences are removed (tasks archived), and
+      this row becomes a standalone item.
+    """
+    rule = await get_rule(session, row.repeat_rule_id)
+    if rule is None:
+        if spec is None:
+            return None, row.id
+        await start_series(session, row, spec, today)
+        return await get_rule(session, row.repeat_rule_id), row.id
+
+    if spec is None:
+        at = row.repeat_index_date
+        rule.until = at - timedelta(days=1)
+        for other in await occurrences(session, rule):
+            if other.id == row.id or other.repeat_detached or other.repeat_index_date <= at:
+                continue
+            if isinstance(other, Event):
+                await session.delete(other)
+            else:
+                other.status = TaskStatus.ARCHIVED
+        _unlink(row)
+        await session.flush()
+        if rule.until < rule.starts_on and not await occurrences(session, rule):
+            await _delete_rule(session, rule)
+            await session.flush()
+        return None, row.id
+
+    pattern = spec_pattern(spec, rule.starts_on, anchor=row.repeat_index_date)
+    rule.freq = pattern.freq
+    rule.interval = pattern.interval
+    rule.weekdays = list(pattern.weekdays)
+    rule.month_day = pattern.month_day
+    rule.until = pattern.until
+    viewed = row.repeat_index_date
+    removed_self = False
+    for other in await occurrences(session, rule):
+        if other.repeat_detached or recurrence.matches(pattern, other.repeat_index_date):
+            continue
+        removed_self = removed_self or other.id == row.id
+        await _remove(session, other)
+    await session.flush()
+    await extend_rule(session, rule, horizon(today))
+    if not removed_self:
+        return rule, row.id
+    left = await occurrences(session, rule)
+    after = [o for o in left if o.repeat_index_date >= viewed]
+    nearest = after[0] if after else (left[-1] if left else None)
+    return rule, nearest.id if nearest is not None else None
+
+
+# ---------------------------------------------------------------------- series lists
+
+
+def _when(row) -> tuple:
+    if isinstance(row, Event):
+        return (row.start_at, row.id)
+    return (
+        row.planned_date or row.repeat_index_date,
+        row.planned_time is None,
+        row.planned_time or time.min,
+        row.id,
+    )
+
+
+async def series_lists(session: AsyncSession, row, today: date, limit: int = 10) -> dict:
+    """The other occurrences of `row`'s series for its detail page: the next `limit`
+    from today on (ascending) and the last `limit` before today (newest first).
+    Archived task occurrences are left out."""
+    rule = await get_rule(session, row.repeat_rule_id)
+    if rule is None:
+        return {"rule": None, "upcoming": [], "past": []}
+    others = [
+        o for o in await occurrences(session, rule)
+        if o.id != row.id and not (isinstance(o, Task) and o.status == TaskStatus.ARCHIVED)
+    ]
+    others.sort(key=_when)
+
+    def day(o) -> date:
+        return o.start_at.date() if isinstance(o, Event) else (o.planned_date or o.repeat_index_date)
+
+    upcoming = [o for o in others if day(o) >= today][:limit]
+    past = [o for o in reversed(others) if day(o) < today][:limit]
+    return {"rule": rule, "upcoming": upcoming, "past": past}

@@ -284,6 +284,28 @@ async def delete_event(
     return True
 
 
+async def set_repeat(
+    session: AsyncSession, event_id: int, user_id: int, spec, today: date | None = None
+) -> dict | None:
+    """Start, change or stop the event's series; see `repeat.change_repeat`. None if
+    the event is not this user's."""
+    event = await get_event(session, event_id, user_id)
+    if event is None:
+        return None
+    rule, item_id = await repeat_service.change_repeat(session, event, spec, today or date.today())
+    await session.commit()
+    return {"rule": rule, "item_id": item_id}
+
+
+async def event_series(
+    session: AsyncSession, event_id: int, user_id: int, today: date | None = None
+) -> dict | None:
+    event = await get_event(session, event_id, user_id)
+    if event is None:
+        return None
+    return await repeat_service.series_lists(session, event, today or date.today())
+
+
 async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> Event | None:
     """Idempotent: an already-complete event keeps its original timestamp. Touches
     only the event — a linked task's status is its own."""

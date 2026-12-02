@@ -7,8 +7,10 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.models.task import TaskStatus
-from app.schemas.repeat import Scope
-from app.schemas.task import TaskCreate, TaskMove, TaskOut, TaskRePlan, TaskStats, TaskUpdate
+from app.schemas.repeat import RepeatChangeOut, RepeatSet, Scope
+from app.schemas.task import (
+    TaskCreate, TaskMove, TaskOut, TaskRePlan, TaskSeriesOut, TaskStats, TaskUpdate,
+)
 from app.services import tags as tag_service
 from app.services import tasks as service
 from app.services.task_values import CustomFieldInvalid
@@ -104,6 +106,30 @@ async def update_task(task_id: int, data: TaskUpdate, scope: Scope = "this",
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.detail)
     except ValueError as exc:  # repeat.RepeatRejected: a series edit that can't apply
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+
+
+@router.put("/{task_id}/repeat", response_model=RepeatChangeOut)
+async def set_repeat(task_id: int, data: RepeatSet, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user)):
+    """Start, change or stop this task's series. A change applies to the whole
+    series (past included); null stops it from this occurrence on."""
+    try:
+        result = await service.set_repeat(session, task_id, user.id, data.repeat)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    return result
+
+
+@router.get("/{task_id}/series", response_model=TaskSeriesOut)
+async def task_series(task_id: int, today: date | None = None,
+    session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)):
+    """The other occurrences of this task's series: the next 10 and the last 10."""
+    result = await service.task_series(session, task_id, user.id, today)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    return result
 
 
 @router.post("/{task_id}/move", response_model=TaskOut)
