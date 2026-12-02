@@ -243,6 +243,79 @@ async def list_due(session: AsyncSession, now: datetime) -> list[Reminder]:
     return list((await session.scalars(stmt)).all())
 
 
+def _delivered(user_id: int) -> Any:
+    """A notification: this user's reminder, sent, not dismissed, target live."""
+    return (
+        Reminder.user_id == user_id,
+        Reminder.sent_at.is_not(None),
+        Reminder.dismissed_at.is_(None),
+        _not_archived(),
+    )
+
+
+def _target_summary(reminder: Reminder, events: dict[int, Event], tasks: dict[int, Task]) -> dict | None:
+    if reminder.event_id is not None:
+        event = events.get(reminder.event_id)
+        if event is None:
+            return None
+        return {
+            "kind": "event", "id": event.id, "title": event.title, "start_at": event.start_at,
+            "timed": not event.all_day, "done": event.completed_at is not None,
+        }
+    task = tasks.get(reminder.task_id)
+    if task is None:
+        return None
+    return {
+        "kind": "task", "id": task.id, "title": task.name, "start_at": task_start(task),
+        "timed": task.planned_time is not None, "done": task.status == TaskStatus.DONE,
+    }
+
+
+async def list_notifications(session: AsyncSession, user_id: int, limit: int = 50) -> list[dict]:
+    """Delivered reminders, newest delivery first, each with its target's summary."""
+    reminders = (
+        await session.scalars(
+            select(Reminder)
+            .where(*_delivered(user_id))
+            .order_by(Reminder.sent_at.desc(), Reminder.remind_at.desc(), Reminder.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    event_ids = {r.event_id for r in reminders if r.event_id is not None}
+    task_ids = {r.task_id for r in reminders if r.task_id is not None}
+    events = (
+        {e.id: e for e in await session.scalars(select(Event).where(Event.id.in_(event_ids)))}
+        if event_ids else {}
+    )
+    tasks = (
+        {t.id: t for t in await session.scalars(select(Task).where(Task.id.in_(task_ids)))}
+        if task_ids else {}
+    )
+    out = []
+    for reminder in reminders:
+        target = _target_summary(reminder, events, tasks)
+        if target is None:  # cascade makes this impossible; never 500 the bell on it
+            continue
+        out.append({
+            "id": reminder.id, "remind_at": reminder.remind_at, "sent_at": reminder.sent_at,
+            "read_at": reminder.read_at, "offset_minutes": reminder.offset_minutes,
+            "target": target,
+        })
+    return out
+
+
+async def mark_all_read(session: AsyncSession, user_id: int, now: datetime) -> int:
+    """Mark every unread notification read. Returns how many changed."""
+    result = await session.execute(
+        update(Reminder)
+        .where(*_delivered(user_id), Reminder.read_at.is_(None))
+        .values(read_at=now)
+        .execution_options(synchronize_session="fetch")
+    )
+    await session.commit()
+    return result.rowcount
+
+
 async def mark_sent(session: AsyncSession, reminder_id: int, when: datetime) -> Reminder | None:
     """Mark one reminder sent — only if nothing else has. Returns None when it was
     already sent, so two overlapping sweeps (a Cloud Scheduler retry) can never
@@ -251,7 +324,7 @@ async def mark_sent(session: AsyncSession, reminder_id: int, when: datetime) -> 
         update(Reminder)
         .where(Reminder.id == reminder_id, Reminder.sent_at.is_(None))
         .values(sent_at=when)
-        .execution_options(synchronize_session=False)
+        .execution_options(synchronize_session="fetch")
     )
     await session.commit()
     if result.rowcount != 1:

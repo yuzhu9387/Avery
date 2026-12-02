@@ -18,6 +18,9 @@ from app.services import routines as routine_service
 
 logger = logging.getLogger(__name__)
 _scheduler: AsyncIOScheduler | None = None
+# Every minute: the sweep IS in-app delivery, so its cadence is how late a reminder
+# can show up. Prod runs the same job from Cloud Scheduler (DEPLOY.md, section 7).
+REMINDER_SWEEP_TRIGGER = CronTrigger(minute="*")
 
 
 async def roll_next_week(session: AsyncSession, today: date) -> dict:
@@ -62,14 +65,16 @@ async def roll_next_week(session: AsyncSession, today: date) -> dict:
 async def sweep_reminders(session: AsyncSession, now: datetime) -> list[int]:
     """Mark every due reminder as sent. Returns the ids handled.
 
-    Lark delivery is wired in during Plan 3; marking sent here already makes the
-    sweep exactly-once.
+    Marking sent IS the delivery: reminders are in-app, and a sent, undismissed
+    reminder is what the notification dropdown lists. mark_sent only claims a
+    reminder nothing else has sent, so an overlapping sweep (a Cloud Scheduler
+    retry) never hands the same one out twice.
     """
     due = await reminder_service.list_due(session, now)
     handled: list[int] = []
     for reminder in due:
-        await reminder_service.mark_sent(session, reminder.id, now)
-        handled.append(reminder.id)
+        if await reminder_service.mark_sent(session, reminder.id, now) is not None:
+            handled.append(reminder.id)
     if handled:
         logger.info("dispatched %d reminder(s)", len(handled))
     return handled
@@ -116,7 +121,7 @@ def start_scheduler() -> AsyncIOScheduler | None:
     )
     _scheduler.add_job(
         _run_reminder_sweep,
-        CronTrigger(minute="*/15"),
+        REMINDER_SWEEP_TRIGGER,
         id="reminder_sweep",
         replace_existing=True,
     )

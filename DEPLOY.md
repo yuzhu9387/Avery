@@ -226,10 +226,12 @@ only shows up one hour a year, at a DST boundary.
 
 ### Create the two Cloud Scheduler jobs
 
-Same cadence the in-process scheduler used to run
-(`CronTrigger(day_of_week="sun", hour=WEEK_ROLL_HOUR)` for the roll, `*/15`
-for the sweep) — adjust the timezone and hour to match `WEEK_ROLL_HOUR`
-**and the image's `TZ`**:
+Same cadence the in-process scheduler runs
+(`CronTrigger(day_of_week="sun", hour=WEEK_ROLL_HOUR)` for the roll, every
+minute for the sweep) — adjust the timezone and hour to match `WEEK_ROLL_HOUR`
+**and the image's `TZ`**. The sweep runs every minute because it *is* the
+delivery of in-app reminders: its cadence is how late a reminder can appear in
+the notification bell.
 
 ```bash
 JOBS_TOKEN=$(gcloud secrets versions access latest --secret=avery-jobs-token)
@@ -244,7 +246,7 @@ gcloud scheduler jobs create http avery-roll-week \
   --message-body="{}"
 
 gcloud scheduler jobs create http avery-sweep-reminders \
-  --schedule="*/15 * * * *" \
+  --schedule="* * * * *" \
   --time-zone="America/Los_Angeles" \
   --uri="$SERVICE_URL/api/jobs/sweep-reminders" \
   --http-method=POST \
@@ -254,6 +256,21 @@ gcloud scheduler jobs create http avery-sweep-reminders \
 
 Don't put `$JOBS_TOKEN` in shell history that gets committed anywhere — pull
 it fresh from Secret Manager as above rather than pasting the literal value.
+
+**Already created the sweep job at the old `*/15` cadence?** Change it in
+place (run this yourself; nothing in the deploy does it):
+
+```bash
+gcloud scheduler jobs update http avery-sweep-reminders \
+  --location=YOUR-REGION \
+  --schedule="* * * * *"
+```
+
+A minute-by-minute job is about 43,200 invocations a month. Each is one
+indexed query that usually finds nothing, but it also means the service rarely
+scales to zero any more. Check the Cloud Run and Cloud Scheduler billing pages
+after the first month if cost matters; that is the price of reminders arriving
+on time.
 
 ### Stronger alternative: OIDC instead of a shared secret
 
@@ -271,11 +288,10 @@ building it now.
 
 ### What's still not addressed
 
-Reminder *delivery* (actually notifying the user — Lark, push, etc.) is
-still a stub; `sweep_reminders` only marks reminders sent, per its own
-docstring ("Lark delivery is wired in during Plan 3"). Wiring up Cloud
-Scheduler makes the sweep run on a real cadence in production; it doesn't by
-itself make the sweep do anything more than it already did.
+Reminders are delivered **in-app only**: the sweep marking a reminder sent is
+what puts it in the notification bell beside the avatar. Lark, browser and
+iOS push are not built; the `channel` column stays, but every channel behaves
+as in-app.
 
 ## 8. Remote MCP server (AI agents)
 

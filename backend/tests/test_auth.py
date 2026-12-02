@@ -132,7 +132,7 @@ async def test_change_password_requires_the_current_one(anon_client):
 async def test_anonymous_requests_to_data_endpoints_are_401(anon_client):
     for path in (
         "/api/tasks", "/api/events", "/api/tags", "/api/rules",
-        "/api/routines", "/api/reports", "/api/reminders",
+        "/api/routines", "/api/reports", "/api/reminders", "/api/notifications",
         "/api/weeks/2026-08-10", "/api/months/2026-08", "/api/integrations",
     ):
         response = await anon_client.get(path)
