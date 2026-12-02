@@ -22,7 +22,7 @@ def _configured(monkeypatch):
 
 
 def test_lark_authorize_url_asks_for_the_email_scope():
-    url = oauth_service.build_authorize_url("lark")
+    url = oauth_service.build_authorize_url("lark", "nonce")
     q = parse_qs(urlparse(url).query)
     scope = q["scope"][0]
     assert "contact:user.email:readonly" in scope, (
@@ -84,7 +84,7 @@ async def test_no_email_at_all_is_not_treated_as_verified(monkeypatch):
 def test_lark_calendar_authorize_url_asks_for_both_scopes():
     from urllib.parse import parse_qs, unquote, urlparse
 
-    url = oauth_service.build_calendar_authorize_url("lark")
+    url = oauth_service.build_calendar_authorize_url("lark", user_id=1)
     q = parse_qs(urlparse(url).query)
     scope = unquote(q["scope"][0])
     assert "calendar:calendar:readonly" in scope
