@@ -160,3 +160,9 @@ export function applyFilters(
   }
   return preds.length === 0 ? tasks : tasks.filter((t) => preds.every((p) => p(t)))
 }
+
+/** True when the engine would apply this condition (known field, valid operator, complete value). */
+export function isActiveCondition(c: FilterCondition, fields: BoardField[], ctx: BoardContext): boolean {
+  const field = fields.find((f) => f.key === c.field)
+  return field !== undefined && predicate(c, field, ctx) !== null
+}

@@ -82,6 +82,9 @@ export default function TasksPage() {
           sort={sortable?.sort}
           groupBy={sortable?.group_by}
           fields={fields}
+          filters={viewSettings.filters}
+          ctx={ctx}
+          onFilters={(filters) => onSettings({ filters })}
           onSort={(sort) => onSettings({ sort })}
           onGroupBy={(group_by) => onSettings({ group_by })}
         />

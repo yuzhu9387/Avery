@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FilterCondition, TaskField } from '../../api/types'
 import { boardFields } from './fields'
-import { applyFilters, applyStatus, operatorsFor } from './filter'
+import { applyFilters, applyStatus, isActiveCondition, operatorsFor } from './filter'
 import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
 
 const customs: TaskField[] = (
@@ -163,5 +163,18 @@ describe('combining', () => {
     ] as FilterCondition[]) {
       expect(run(ts, c)).toEqual([1, 2])
     }
+  })
+})
+
+describe('isActiveCondition', () => {
+  it('agrees with the engine: unknown field, bad operator or incomplete value is inactive', () => {
+    const active = (c: FilterCondition) => isActiveCondition(c, fields, ctx)
+    expect(active({ field: 'priority', op: 'any_of', value: ['high'] })).toBe(true)
+    expect(active({ field: 'due', op: 'empty' })).toBe(true)
+    expect(active({ field: 'due', op: 'is', value: { kind: 'relative', value: 'this_week' } })).toBe(true)
+    expect(active({ field: 'cf:99', op: 'checked' })).toBe(false)
+    expect(active({ field: 'priority', op: 'any_of', value: [] })).toBe(false)
+    expect(active({ field: 'due', op: 'is' })).toBe(false)
+    expect(active({ field: 'priority', op: 'gt', value: 3 })).toBe(false)
   })
 })
