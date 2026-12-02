@@ -227,3 +227,43 @@ export function IconSliders(props: IconProps) {
     </svg>
   )
 }
+
+/** Phone drawer view switch: one day. */
+export function IconViewDay(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 5.5h11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: three days. */
+export function IconView3Days(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M6 2.5v11M10 2.5v11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: the week. */
+export function IconViewWeek(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+      <path d="M4.75 2.5v11M8 2.5v11M11.25 2.5v11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: the month. */
+export function IconViewMonth(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M2 6.25h12M2 9.75h12M6 2.5v11M10 2.5v11" />
+    </svg>
+  )
+}

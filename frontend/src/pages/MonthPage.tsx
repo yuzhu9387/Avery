@@ -15,7 +15,12 @@ import { Confetti, type Burst } from '../components/Confetti'
 import { DayTagBar } from '../components/DayTagBar'
 import { MonthChip } from '../components/MonthChip'
 import { CardPopover } from '../components/CardPopover'
+import { MiniMonth } from '../components/MiniMonth'
+import { MobileDrawer, type CalendarView } from '../components/MobileDrawer'
 import { TagChip } from '../components/TagChip'
+import { storeCalendarSpan } from '../hooks/useCalendarSpan'
+import { useIsNarrow } from '../hooks/useIsNarrow'
+import { dayLink } from '../lib/calendarRange'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useHideRoutine } from '../hooks/useHideRoutine'
 import { useMonth } from '../hooks/useMonth'
@@ -56,6 +61,15 @@ export default function MonthPage() {
   const [burst, setBurst] = useState<Burst | null>(null)
   const clearBurst = useCallback(() => setBurst(null), [])
   const navigate = useNavigate()
+  // On a phone the rail lives in the drawer, opened from the toolbar's ☰.
+  const isNarrow = useIsNarrow()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  const pickView = (view: CalendarView) => {
+    if (view === 'month') return
+    storeCalendarSpan(view)
+    navigate('/')
+  }
 
   // The sidebar's mini-month/ratios/categories are the same regardless of which
   // month the grid is browsing — they always describe the *actual* current week,
@@ -195,15 +209,14 @@ export default function MonthPage() {
     [complete, uncomplete, updateTask],
   )
 
-  return (
-    <div className="flex h-full min-h-0">
-      {railOpen && (
+  const sidebar = (variant: 'rail' | 'drawer') => (
         <CalendarSidebar
+          variant={variant}
           selectedWeekStart={thisWeekMonday}
           // A real push (not replace) so Back returns to the month view. WeekPage reads
-          // `?week` as the week it shows, which is what lets this carry the chosen day
-          // instead of landing on whatever week that page last had.
-          onPickDay={(day) => navigate(`/?week=${formatDate(mondayOf(day))}`)}
+          // `?week` (and, on 1 or 3 days, `?date`) as what it shows, which is what lets
+          // this carry the chosen day instead of landing on whatever that page last had.
+          onPickDay={(day) => navigate(dayLink(day))}
           ratios={ratios}
           view="month"
           periodLabel="This month"
@@ -222,6 +235,15 @@ export default function MonthPage() {
             )
           }
         />
+  )
+
+  return (
+    <div className="flex h-full min-h-0">
+      {!isNarrow && railOpen && sidebar('rail')}
+      {isNarrow && (
+        <MobileDrawer open={drawerOpen} onClose={closeDrawer} active="month" onPickView={pickView}>
+          {sidebar('drawer')}
+        </MobileDrawer>
       )}
 
       {/* Below `lg`, the grid and the day panel stack and the whole column scrolls
@@ -235,9 +257,20 @@ export default function MonthPage() {
             onPrev={() => setViewMonth((m) => addMonths(m, -1))}
             onNext={() => setViewMonth((m) => addMonths(m, 1))}
             onToday={() => setViewMonth(startOfMonth(new Date()))}
+            onOpenMenu={() => setDrawerOpen(true)}
+            picker={(close) => (
+              <MiniMonth
+                selectedWeekStart={mondayOf(viewMonth)}
+                initialMonth={viewMonth}
+                onPick={(day) => {
+                  setViewMonth(startOfMonth(day))
+                  close()
+                }}
+              />
+            )}
           />
           <div className="border-b border-line px-4 py-1.5 text-right text-xs text-ink-faint">
-            Double-click a card to mark it done
+            {isNarrow ? 'Double-tap a card to mark it done' : 'Double-click a card to mark it done'}
           </div>
 
           {(complete.isError || uncomplete.isError) && (

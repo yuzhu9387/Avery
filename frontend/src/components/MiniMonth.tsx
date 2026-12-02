@@ -12,11 +12,15 @@ const MONTH_NAMES = [
 export function MiniMonth({
   selectedWeekStart,
   onPick,
+  initialMonth,
 }: {
   selectedWeekStart: Date
   onPick: (day: Date) => void
+  /** Which month to open on, when not the selected week's own: the phone's picker
+   *  opens on the month of the days it is showing (a Mon Nov 30 week reads "Dec"). */
+  initialMonth?: Date
 }) {
-  const [cursor, setCursor] = useState(() => new Date(selectedWeekStart))
+  const [cursor, setCursor] = useState(() => new Date(initialMonth ?? selectedWeekStart))
   const days = gridDays(cursor)
   const todayKey = formatDate(new Date())
   const weekEnd = addDays(selectedWeekStart, 6)

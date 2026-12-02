@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef } from 'react'
 
+import { lastGridScrollAt } from '../lib/dragLock'
+import {
+  LONG_PRESS_MS,
+  MOUSE_DRAG_PX,
+  cardMoveDecision,
+  isMousePointer,
+  pressCatchesScroll,
+} from '../lib/touchGesture'
+
 // macOS's default double-click threshold is 500ms. A tighter window here was
 // clipping genuine double-clicks — a second press 300ms after the first would miss
 // it and navigate instead of completing, which reads as the page yanking the user
 // away mid-click. 450ms sits just under the platform default so real double-clicks
 // land inside it, at the cost of a card opening ~0.45s after a single click.
 const DOUBLE_CLICK_MS = 450
-export const MOVE_TOLERANCE_PX = 6
+export const MOVE_TOLERANCE_PX = MOUSE_DRAG_PX
 
 /** What a drag needs from the press that started it. The React synthetic event cannot
  *  be held past its handler — `currentTarget` is nulled — so the pieces are copied out. */
@@ -24,8 +33,13 @@ export interface GestureOrigin {
  *   quick press, alone   -> open the detail page
  *   quick press, twice   -> toggle completion
  *
- * There is no hold to wait out: movement past the tolerance is what starts the
- * drag, however early in the press it happens.
+ * With a mouse there is no hold to wait out: movement past the tolerance is what
+ * starts the drag, however early in the press it happens.
+ *
+ * A finger is different: moving is how it scrolls the grid. For touch and pen,
+ * moving before the long press abandons the press (the browser scrolls, the card
+ * stays put), and only holding still for `LONG_PRESS_MS` lifts the card into a drag
+ * — the way Lark and Google Calendar behave on a phone.
  *
  * Opening waits out the double-click window rather than firing on pointer-up. The
  * browser dispatches click before dblclick, so navigating on the first press would
@@ -68,12 +82,48 @@ export function useCardGestures({
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
+      // A finger stopping a fling is part of the scroll: it neither opens, nor
+      // completes, nor (however long it rests) lifts the card.
+      if (pressCatchesScroll(e.pointerType, lastGridScrollAt(), performance.now())) return
       // A second press inside the window completes; it is not the start of a gesture.
       if (clickTimer.current !== undefined) {
         window.clearTimeout(clickTimer.current)
         clickTimer.current = undefined
         press.current = null
-        onToggleComplete({ x: e.clientX, y: e.clientY })
+        const point = { x: e.clientX, y: e.clientY }
+        if (isMousePointer(e.pointerType)) {
+          onToggleComplete(point)
+          return
+        }
+        // A finger's second press is only a double-tap once it lifts without
+        // travelling: tapping a card and then swiping from it to scroll must not
+        // mark it done. (The first tap's pending open is dropped either way.)
+        const secondPointerType = e.pointerType
+        const secondPointerId = e.pointerId
+        const endSecond = () => {
+          window.removeEventListener('pointermove', onSecondMove)
+          window.removeEventListener('pointerup', onSecondUp)
+          window.removeEventListener('pointercancel', onSecondCancel)
+          if (activePressCleanup.current === endSecond) activePressCleanup.current = null
+        }
+        const onSecondMove = (ev: PointerEvent) => {
+          if (ev.pointerId !== secondPointerId) return
+          if (cardMoveDecision(secondPointerType, ev.clientX - point.x, ev.clientY - point.y, false) === 'abandon') {
+            endSecond()
+          }
+        }
+        const onSecondUp = (ev: PointerEvent) => {
+          if (ev.pointerId !== secondPointerId) return
+          endSecond()
+          onToggleComplete(point)
+        }
+        const onSecondCancel = (ev: PointerEvent) => {
+          if (ev.pointerId === secondPointerId) endSecond()
+        }
+        activePressCleanup.current = endSecond
+        window.addEventListener('pointermove', onSecondMove)
+        window.addEventListener('pointerup', onSecondUp)
+        window.addEventListener('pointercancel', onSecondCancel)
         return
       }
 
@@ -84,8 +134,23 @@ export function useCardGestures({
         pointerId: e.pointerId,
       }
       press.current = { x: e.clientX, y: e.clientY, lifted: false }
+      const pointerType = e.pointerType
+
+      // Touch/pen only: holding still lifts the card. Cleared by any ending of the
+      // press (moving away, lifting, cancel, unmount) via `cleanup`.
+      let holdTimer: number | undefined
+      if (!isMousePointer(pointerType) && onDragStart) {
+        holdTimer = window.setTimeout(() => {
+          holdTimer = undefined
+          const state = press.current
+          if (!state || state.lifted) return
+          state.lifted = true
+          onDragStart(origin)
+        }, LONG_PRESS_MS)
+      }
 
       const cleanup = () => {
+        window.clearTimeout(holdTimer)
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         window.removeEventListener('pointercancel', onCancel)
@@ -96,13 +161,21 @@ export function useCardGestures({
       // Reachable from unmount for as long as this press is in flight.
       activePressCleanup.current = cleanup
 
+      // Only this press's own pointer: a second finger (a pinch) must not drive it.
+      const own = (ev: PointerEvent) => ev.pointerId === origin.pointerId
+
       const onMove = (ev: PointerEvent) => {
+        if (!own(ev)) return
         const state = press.current
         if (!state || state.lifted) return
-        const moved =
-          Math.abs(ev.clientX - state.x) > MOVE_TOLERANCE_PX ||
-          Math.abs(ev.clientY - state.y) > MOVE_TOLERANCE_PX
-        if (!moved) return
+        const decision = cardMoveDecision(pointerType, ev.clientX - state.x, ev.clientY - state.y, false)
+        if (decision === 'wait') return
+        if (decision === 'abandon') {
+          // A finger moving before the long press is scrolling the grid.
+          press.current = null
+          cleanup()
+          return
+        }
         if (onDragStart) {
           // Movement past tolerance starts the drag at once, at any point during
           // the press. `lifted` marks the press as claimed by the drag so `onUp`
@@ -120,7 +193,8 @@ export function useCardGestures({
         cleanup()
       }
 
-      const onUp = () => {
+      const onUp = (ev: PointerEvent) => {
+        if (!own(ev)) return
         const state = press.current
         press.current = null
         cleanup()
@@ -133,14 +207,17 @@ export function useCardGestures({
         }, DOUBLE_CLICK_MS)
       }
 
-      const onCancel = () => {
+      const onCancel = (ev: PointerEvent) => {
+        if (!own(ev)) return
         press.current = null
         cleanup()
       }
 
+      // Not `once`: another pointer's event must not use up these listeners.
+      // `cleanup` removes them when this press ends.
       window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp, { once: true })
-      window.addEventListener('pointercancel', onCancel, { once: true })
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onCancel)
     },
     [onOpen, onToggleComplete, onDragStart],
   )

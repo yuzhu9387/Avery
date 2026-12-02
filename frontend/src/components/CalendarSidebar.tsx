@@ -44,7 +44,15 @@ export function CalendarSidebar({
   externalCalendars,
   hiddenSources,
   onToggleSource,
+  variant = 'rail',
+  selectedDate,
 }: {
+  /** `rail`: the desktop's 256px left column. `drawer`: inside the phone's drawer —
+   *  full width, and no mini month (the phone's title drops one down instead). */
+  variant?: 'rail' | 'drawer'
+  /** The first day on screen in the 1- and 3-day views, carried on every link so a
+   *  panel closes back onto the same days. */
+  selectedDate?: Date
   selectedWeekStart: Date
   onPickDay: (day: Date) => void
   ratios: UseQueryResult<Evaluation, Error>
@@ -89,17 +97,25 @@ export function CalendarSidebar({
   const context: Record<string, string> =
     view === 'month'
       ? { view }
-      : { week: formatDate(selectedWeekStart) }
+      : selectedDate
+        ? { week: formatDate(selectedWeekStart), date: formatDate(selectedDate) }
+        : { week: formatDate(selectedWeekStart) }
 
   const linkTo = (to: string, params: Record<string, string> = {}) =>
     `${to}?${new URLSearchParams({ ...params, ...context })}`
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
+    <aside
+      className={
+        variant === 'drawer'
+          ? 'flex min-h-0 flex-1 flex-col bg-surface'
+          : 'flex w-64 shrink-0 flex-col border-r border-line bg-surface'
+      }
+    >
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <MiniMonth selectedWeekStart={selectedWeekStart} onPick={onPickDay} />
+        {variant === 'rail' && <MiniMonth selectedWeekStart={selectedWeekStart} onPick={onPickDay} />}
 
-        <div className="mt-4 border-t border-line pt-4">
+        <div className={variant === 'rail' ? 'mt-4 border-t border-line pt-4' : ''}>
           <h2 className="mb-3 text-xs font-bold uppercase tracking-wide text-ink-faint">
             {periodLabel}
           </h2>

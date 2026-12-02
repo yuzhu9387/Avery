@@ -54,7 +54,9 @@ export default function App() {
   // 3. Signed in — the app, exactly as before the gate existed.
   return (
     <div className="flex h-full flex-col">
-      <header className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2">
+      {/* Desktop only. On a phone the calendar's own bar carries ☰ (which opens its
+       *  drawer) and the date, so a second bar would only eat height. */}
+      <header className="hidden shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 md:flex">
         <button
           type="button"
           aria-label="Toggle sidebar"

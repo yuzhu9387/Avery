@@ -70,10 +70,13 @@ export function AnchoredPanel({
       const height = panel.offsetHeight
       const vw = window.innerWidth
       const vh = window.innerHeight
+      // On a phone the panel is narrowed to the screen (see `maxWidth` below), and
+      // placement must use the width it will actually have.
+      const w = Math.min(width, vw - 2 * MARGIN)
       const r = el?.getBoundingClientRect()
       const next = r
-        ? placeBeside(r, width, height, vw, vh)
-        : { left: Math.max(MARGIN, (vw - width) / 2), top: Math.max(MARGIN, (vh - height) / 2) }
+        ? placeBeside(r, w, height, vw, vh)
+        : { left: Math.max(MARGIN, (vw - w) / 2), top: Math.max(MARGIN, (vh - height) / 2) }
       // This runs after every render; only a real move may set state, or it loops.
       setBox((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next))
     }
@@ -133,6 +136,7 @@ export function AnchoredPanel({
         left: box?.left ?? -9999,
         top: box?.top ?? 0,
         width,
+        maxWidth: `calc(100vw - ${2 * MARGIN}px)`,
         background: 'var(--surface-raised)',
         borderRadius: 'var(--radius)',
         boxShadow: 'var(--shadow-card)',

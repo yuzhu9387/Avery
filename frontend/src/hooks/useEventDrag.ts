@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { moveEvent, updateEvent } from '../api/events'
@@ -9,6 +9,7 @@ import type { CalendarItem } from '../lib/calendarItems'
 import type { GestureOrigin } from './useCardGestures'
 import { dayColumnDelta, resolveDrag, taskPatchFromDrag } from '../lib/drag'
 import type { DragPlan, TaskTimePatch } from '../lib/drag'
+import { setDragLock } from '../lib/dragLock'
 import { pxToMinutes } from '../lib/geometry'
 
 /** A live pointer offset for whichever event is mid-drag. Purely visual — the
@@ -19,6 +20,27 @@ export interface DragDraft {
   edge?: 'start' | 'end'
   dx: number
   dy: number
+}
+
+/**
+ * Ends a drag when its pointer lifts or is cancelled anywhere, as a safety net
+ * behind the captured element's own listeners. If that element leaves the DOM
+ * mid-drag (a re-render replaced it), its capture is lost and its listeners never
+ * hear the end — leaving the drag lock on, which blocks touch scrolling of the grid.
+ * Registered after the element's listeners, so on a normal drop the element's
+ * handler (which commits) runs first and this finds the drag already finished.
+ * Returns the function that removes it.
+ */
+function endDragWithPointer(pointerId: number, finish: () => void): () => void {
+  const onEnd = (ev: PointerEvent) => {
+    if (ev.pointerId === pointerId) finish()
+  }
+  window.addEventListener('pointerup', onEnd)
+  window.addEventListener('pointercancel', onEnd)
+  return () => {
+    window.removeEventListener('pointerup', onEnd)
+    window.removeEventListener('pointercancel', onEnd)
+  }
 }
 
 /**
@@ -35,6 +57,8 @@ export interface DragDraft {
 export function useEventDrag(pxPerHour: number) {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<DragDraft | null>(null)
+  // Leaving the page mid-drag must not leave the grid unable to scroll by touch.
+  useEffect(() => () => setDragLock(false), [])
 
   // Every key an event is visible through — see invalidateCalendar for why all of them.
   const settle = useCallback(() => invalidateCalendar(queryClient), [queryClient])
@@ -88,21 +112,27 @@ export function useEventDrag(pxPerHour: number) {
       // Pointer capture lets this element keep receiving move/up events once the
       // cursor leaves the card's bounds.
       el.setPointerCapture(origin.pointerId)
+      setDragLock(true)
       setDraft({ eventId: event.id, kind: 'move', dx: 0, dy: 0 })
 
       const handleMove = (ev: PointerEvent) => {
         setDraft({ eventId: event.id, kind: 'move', dx: ev.clientX - originX, dy: ev.clientY - originY })
       }
 
+      let finished = false
       const finish = () => {
+        if (finished) return
+        finished = true
         el.removeEventListener('pointermove', handleMove)
         el.removeEventListener('pointerup', handleUp)
         el.removeEventListener('pointercancel', handleCancel)
+        stopSafetyNet()
         try {
           el.releasePointerCapture(origin.pointerId)
         } catch {
           // The pointer is already gone on a cancel; releasing it again is not an error.
         }
+        setDragLock(false)
         setDraft(null)
       }
 
@@ -118,6 +148,7 @@ export function useEventDrag(pxPerHour: number) {
       // A cancelled gesture must clear the draft. Without this the card stays drawn at
       // a time it does not occupy until the next render.
       const handleCancel = () => finish()
+      const stopSafetyNet = endDragWithPointer(origin.pointerId, finish)
 
       el.addEventListener('pointermove', handleMove)
       el.addEventListener('pointerup', handleUp, { once: true })
@@ -133,21 +164,27 @@ export function useEventDrag(pxPerHour: number) {
       const pointerId = e.pointerId
 
       el.setPointerCapture(pointerId)
+      setDragLock(true)
       setDraft({ eventId: event.id, kind: 'resize', edge, dx: 0, dy: 0 })
 
       const handleMove = (ev: PointerEvent) => {
         setDraft({ eventId: event.id, kind: 'resize', edge, dx: 0, dy: ev.clientY - originY })
       }
 
+      let finished = false
       const finish = () => {
+        if (finished) return
+        finished = true
         el.removeEventListener('pointermove', handleMove)
         el.removeEventListener('pointerup', handleUp)
         el.removeEventListener('pointercancel', handleCancel)
+        stopSafetyNet()
         try {
           el.releasePointerCapture(pointerId)
         } catch {
           // The pointer is already gone on a cancel; releasing it again is not an error.
         }
+        setDragLock(false)
         setDraft(null)
       }
 
@@ -161,6 +198,7 @@ export function useEventDrag(pxPerHour: number) {
 
       // A cancelled gesture must clear the draft, for the same reason as beginMove.
       const handleCancel = () => finish()
+      const stopSafetyNet = endDragWithPointer(pointerId, finish)
 
       el.addEventListener('pointermove', handleMove)
       el.addEventListener('pointerup', handleUp, { once: true })
