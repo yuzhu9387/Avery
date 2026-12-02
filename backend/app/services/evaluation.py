@@ -4,9 +4,10 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Rule
+from app.models import Event, Rule, Task
 from app.services import events as event_service
 from app.services import rules as rule_service
+from app.services import tasks as task_service
 from app.services.analytics import Evaluation, EventSlice, evaluate
 
 
@@ -24,6 +25,15 @@ class RuleNotFound(Exception):
 
 class InvalidPeriod(Exception):
     """Raised when period_end is not strictly after period_start."""
+
+
+def task_slice(task: Task) -> EventSlice | None:
+    """A timed task as analytics sees it, or None for an untimed one. Its id is the
+    task's id negated, so it can never collide with an event's in overlap pairs."""
+    window = task_service.task_window(task)
+    if window is None:
+        return None
+    return EventSlice(id=-task.id, start_at=window[0], end_at=window[1], tag_ids=tuple(task.tag_ids))
 
 
 def to_slice(event: Event) -> EventSlice:
@@ -60,4 +70,8 @@ async def evaluate_period(
     # counting one would pour 1440 untagged minutes into the denominator and bend
     # every share in the rule readout.
     slices = [to_slice(e) for e in rows if not e.all_day]
+    # Timed tasks are time too (the user's decision): a planned slot counts with its
+    # tags, finished or not, exactly as an event does.
+    for task in await task_service.list_timed_tasks(session, user_id, period_start, period_end):
+        slices.append(task_slice(task))
     return evaluate(slices, rule_service.to_spec(rule), period_start, period_end), rule

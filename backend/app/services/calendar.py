@@ -3,10 +3,12 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event
+from app.models import Event, Task
 from app.models.event import EventSource
 from app.services import events as event_service
 from app.services import routines as routine_service
+from app.services import tasks as task_service
+from app.models.task import TaskStatus
 from app.services.analytics import EventSlice, split_minutes_by_day
 
 
@@ -17,8 +19,48 @@ def _is_materializable(monday: date) -> bool:
     return monday in (this_monday, this_monday + timedelta(days=7))
 
 
+async def week_tasks(
+    session: AsyncSession, monday: date, next_monday: date, user_id: int, today: date
+) -> list[Task]:
+    """The tasks a week view shows, placed by the frontend:
+
+    - tasks planned in the week, except unfinished ones already overdue (those are
+      shown on today, not on the past day they were planned for);
+    - when the week contains today, every overdue task;
+    - tasks finished in the week after their planned day (shown on the day finished).
+    """
+    finished = (TaskStatus.DONE, TaskStatus.ARCHIVED)
+    planned = await task_service.list_tasks(
+        session, user_id, planned_from=monday, planned_to=next_monday, include_archived=False
+    )
+    chosen = {
+        t.id: t for t in planned
+        if not (t.status not in finished and t.planned_date < today)
+    }
+    if monday <= today < next_monday:
+        for t in await task_service.list_tasks(session, user_id, overdue_on=today):
+            chosen[t.id] = t
+    done = await task_service.list_tasks(session, user_id, status=TaskStatus.DONE)
+    for t in done:
+        if (
+            t.completed_at is not None
+            and monday <= t.completed_at.date() < next_monday
+            and t.planned_date is not None
+            and t.completed_at.date() > t.planned_date
+        ):
+            chosen[t.id] = t
+    return sorted(
+        chosen.values(),
+        key=lambda t: (t.planned_date or date.max, t.planned_time is None, t.planned_time or datetime.min.time(), t.id),
+    )
+
+
 async def get_week(
-    session: AsyncSession, any_day: date, user_id: int, allow_materialize: bool = True
+    session: AsyncSession,
+    any_day: date,
+    user_id: int,
+    allow_materialize: bool = True,
+    today: date | None = None,
 ) -> dict:
     monday, next_monday = routine_service.week_bounds(any_day)
     start = datetime.combine(monday, datetime.min.time())
@@ -53,6 +95,7 @@ async def get_week(
         "week_end": next_monday.isoformat(),
         "materialized": materialized,
         "events": rows,
+        "tasks": await week_tasks(session, monday, next_monday, user_id, today or date.today()),
     }
 
 
@@ -68,13 +111,21 @@ async def get_month(session: AsyncSession, year: int, month: int, user_id: int) 
         end=datetime.combine(last_exclusive, datetime.min.time()),
     )
 
+    slices = [
+        EventSlice(id=row.id, start_at=row.start_at, end_at=row.end_at, tag_ids=tuple(row.tag_ids))
+        for row in rows
+    ]
+    # Timed tasks are time on the calendar too.
+    month_start = datetime.combine(first, datetime.min.time())
+    month_end = datetime.combine(last_exclusive, datetime.min.time())
+    for task in await task_service.list_timed_tasks(session, user_id, month_start, month_end):
+        start, end = task_service.task_window(task)
+        slices.append(EventSlice(id=-task.id, start_at=start, end_at=end, tag_ids=tuple(task.tag_ids)))
+
     per_day: dict[date, dict[int, int]] = {}
     counts: dict[date, int] = {}
     totals: dict[date, int] = {}
-    for row in rows:
-        slice_ = EventSlice(
-            id=row.id, start_at=row.start_at, end_at=row.end_at, tag_ids=tuple(row.tag_ids)
-        )
+    for slice_ in slices:
         tag_id = slice_.primary_tag_id
         for day, minutes in split_minutes_by_day(slice_).items():
             if not (first <= day < last_exclusive):
