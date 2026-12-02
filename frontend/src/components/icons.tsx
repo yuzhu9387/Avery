@@ -122,3 +122,109 @@ export function IconTrash(props: IconProps) {
     </svg>
   )
 }
+
+/** Task board toolbar: a checked box (status filter). */
+export function IconStatus(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2" width="12" height="12" rx="2" />
+      <path d="M5 8.2l2.1 2.1L11 6" />
+    </svg>
+  )
+}
+
+/** Task board toolbar: a funnel (filter). */
+export function IconFilter(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M2 3h12l-4.5 5.5V13l-3-1.5V8.5z" />
+    </svg>
+  )
+}
+
+/** Task board toolbar: up and down arrows (sort). */
+export function IconSort(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M5 13V3" />
+      <path d="M2.5 5.5L5 3l2.5 2.5" />
+      <path d="M11 3v10" />
+      <path d="M8.5 10.5L11 13l2.5-2.5" />
+    </svg>
+  )
+}
+
+/** Task board toolbar: stacked bars with a header (group). */
+export function IconGroup(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2.5" width="12" height="3.5" rx="1" />
+      <rect x="2" y="9" width="12" height="4.5" rx="1" />
+    </svg>
+  )
+}
+
+/** Task board toolbar: a gear (fields). */
+export function IconGear(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <circle cx="8" cy="8" r="2.25" />
+      <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05" />
+    </svg>
+  )
+}
+
+/** Task board fields panel: an open eye (column shown). */
+export function IconEye(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  )
+}
+
+/** Task board fields panel: a struck-through eye (column hidden). */
+export function IconEyeOff(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <path d="M2.5 13.5l11-11" />
+    </svg>
+  )
+}
+
+/** Task board fields panel: a six-dot drag handle. */
+export function IconGrip(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <circle cx="6" cy="4" r=".6" />
+      <circle cx="10" cy="4" r=".6" />
+      <circle cx="6" cy="8" r=".6" />
+      <circle cx="10" cy="8" r=".6" />
+      <circle cx="6" cy="12" r=".6" />
+      <circle cx="10" cy="12" r=".6" />
+    </svg>
+  )
+}
+
+/** Gantt toolbar: the Timeline-mode toggle (two offset bars). */
+export function IconTimeline(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="3.5" width="7" height="3" rx="1" />
+      <rect x="6" y="9.5" width="8" height="3" rx="1" />
+    </svg>
+  )
+}
+
+/** Gantt toolbar: display settings (two sliders), distinct from the Fields gear. */
+export function IconSliders(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M2 5h12M2 11h12" />
+      <circle cx="5.5" cy="5" r="1.5" />
+      <circle cx="10.5" cy="11" r="1.5" />
+    </svg>
+  )
+}

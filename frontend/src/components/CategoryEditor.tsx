@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Tag } from '../api/types'
+import { listenEscape } from '../lib/escapeClose'
 
 // `Tag` in api/types.ts has no `description` field yet — see the comment in
 // api/tags.ts. The backend has put one on every Tag since an earlier task, so it
@@ -64,11 +65,7 @@ export function CategoryEditor({
   useEffect(() => nameRef.current?.focus(), [])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return listenEscape(document, onClose)
   }, [onClose])
 
   const submit = () => {

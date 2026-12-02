@@ -5,10 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, Task
 from app.models.task import TaskStatus
-from app.schemas.task import TaskCreate, TaskUpdate
+from app.schemas.task import TaskCreate, TaskMove, TaskUpdate
 from app.services import analytics
 from app.services import events as event_service
 from app.services import tags as tag_service
+from app.services import task_order
+from app.services import task_values
 from app.services import routines as routine_service
 
 
@@ -24,7 +26,7 @@ async def list_tasks(
     stmt = (
         select(Task)
         .where(Task.user_id == user_id)
-        .order_by(Task.created_at.desc(), Task.id.desc())
+        .order_by(Task.sort_order, Task.id)
     )
     if status is not None:
         stmt = stmt.where(Task.status == status)
@@ -94,13 +96,38 @@ async def task_stats(
     }
 
 
+class NeighbourNotFound(Exception):
+    """A move/create named a neighbour task that is missing or belongs to someone else."""
+
+    def __init__(self, task_id: int):
+        super().__init__(f"task {task_id} not found")
+        self.task_id = task_id
+
+
+async def _neighbour(session: AsyncSession, task_id: int | None, user_id: int) -> Task | None:
+    if task_id is None:
+        return None
+    found = await get_task(session, task_id, user_id)
+    if found is None:
+        raise NeighbourNotFound(task_id)
+    return found
+
+
 async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> Task:
     await tag_service.assert_tags_exist(session, data.tag_ids, user_id)
-    payload = data.model_dump()
+    payload = data.model_dump(exclude={"after_id", "custom_fields"})
+    payload["custom_fields"] = await task_values.merge_custom_fields(
+        session, user_id, {}, data.custom_fields
+    )
+    after = await _neighbour(session, data.after_id, user_id)
     task = Task(user_id=user_id, **payload)
+    task.sort_order = await task_order.next_sort_order(session, user_id)
     if task.status == TaskStatus.DONE:
         task.completed_at = datetime.now()
     session.add(task)
+    if after is not None:
+        await session.flush()
+        await task_order.place(session, user_id, task, after=after, before=None)
     await session.commit()
     await session.refresh(task)
     return task
@@ -115,6 +142,11 @@ async def update_task(
     fields = data.model_dump(exclude_unset=True)
     if "tag_ids" in fields:
         await tag_service.assert_tags_exist(session, fields["tag_ids"], user_id)
+    if "custom_fields" in fields:
+        # Reassign a new dict: a plain JSON column does not see in-place mutation.
+        fields["custom_fields"] = await task_values.merge_custom_fields(
+            session, user_id, task.custom_fields, fields["custom_fields"]
+        )
     for key, value in fields.items():
         setattr(task, key, value)
     if "status" in fields:
@@ -125,6 +157,20 @@ async def update_task(
         # Archiving keeps the finish stamp, exactly as archive_task (DELETE) does: a
         # task card reads its done state from it, so clearing it here made a finished
         # card read open again the moment its task was archived by status.
+    await session.commit()
+    await session.refresh(task)
+    return task
+
+
+async def move_task(
+    session: AsyncSession, task_id: int, data: TaskMove, user_id: int
+) -> Task | None:
+    task = await get_task(session, task_id, user_id)
+    if task is None:
+        return None
+    after = await _neighbour(session, data.after_id, user_id)
+    before = await _neighbour(session, data.before_id, user_id)
+    await task_order.place(session, user_id, task, after=after, before=before)
     await session.commit()
     await session.refresh(task)
     return task
@@ -152,7 +198,15 @@ async def create_by_name(
     due_date: date | None = None,
 ) -> Task:
     """Always mints a new Task. Used where reuse would be wrong — see create_event."""
-    task = Task(user_id=user_id, name=name, tag_ids=list(tag_ids), due_date=due_date)
+    task = Task(
+        user_id=user_id,
+        name=name,
+        tag_ids=list(tag_ids),
+        due_date=due_date,
+        sort_order=await task_order.next_sort_order(session, user_id)
+        if user_id is not None
+        else 0.0,
+    )
     session.add(task)
     await session.commit()
     await session.refresh(task)

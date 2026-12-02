@@ -6,7 +6,7 @@ side (`plan_items.task_id`), so a draft never appears in any task or calendar
 query, and discarding one leaves nothing behind.
 
 Revision ID: a7d3e9c15b24
-Revises: 22d8b03f48f1
+Revises: 5c1e0a7b3d92
 """
 
 import sqlalchemy as sa
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a7d3e9c15b24"
-down_revision = "22d8b03f48f1"
+down_revision = "5c1e0a7b3d92"
 branch_labels = None
 depends_on = None
 

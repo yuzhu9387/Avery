@@ -375,3 +375,107 @@ async def test_rule_create_cannot_exclude_another_users_tag(make_client):
         },
     )
     assert resp.status_code == 422
+
+
+# ------------------------------------------------------------- manual order
+
+
+async def test_move_relative_to_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+    b_task_id = await _create_task(b)
+
+    for key in ("after_id", "before_id"):
+        r = await b.post(f"/api/tasks/{b_task_id}/move", json={key: a_task_id})
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == f"task {a_task_id} not found"
+
+
+async def test_moving_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+    b_task_id = await _create_task(b)
+
+    r = await b.post(f"/api/tasks/{a_task_id}/move", json={"after_id": b_task_id})
+    assert r.status_code == 404, r.text
+
+
+async def test_task_create_after_another_users_task_is_404(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    a_task_id = await _create_task(a)
+
+    r = await b.post("/api/tasks", json={"name": "x", "after_id": a_task_id})
+    assert r.status_code == 404, r.text
+
+
+# ------------------------------------------------------------- task fields
+
+
+async def test_task_fields_are_invisible_to_other_users(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    r = await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})
+    assert r.status_code == 201, r.text
+    field_id = r.json()["id"]
+
+    assert (await b.get("/api/task-fields")).json() == []
+    patched = await b.patch(f"/api/task-fields/{field_id}", json={"name": "x"})
+    assert patched.status_code == 404, patched.text
+    assert (await a.get("/api/task-fields")).json()[0]["name"] == "Stage"
+    # the same name is free for B: conflicts are per user
+    assert (await b.post("/api/task-fields", json={"name": "Stage", "type": "text"})).status_code == 201
+
+
+async def test_task_custom_fields_cannot_name_another_users_field(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    field_id = (await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})).json()["id"]
+    b_task = await _create_task(b)
+
+    patched = await b.patch(f"/api/tasks/{b_task}", json={"custom_fields": {str(field_id): "x"}})
+    assert patched.status_code == 422, patched.text
+    created = await b.post("/api/tasks", json={"name": "x", "custom_fields": {str(field_id): "x"}})
+    assert created.status_code == 422, created.text
+    assert (await b.get(f"/api/tasks/{b_task}")).json()["custom_fields"] == {}
+
+
+# ------------------------------------------------------- task view settings
+
+
+async def test_view_settings_are_per_user(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    doc = (await a.get("/api/task-view-settings")).json()
+    doc["active_view"] = "gantt"
+    doc["status"] = "completed"
+    assert (await a.put("/api/task-view-settings", json=doc)).status_code == 200
+
+    got = (await b.get("/api/task-view-settings")).json()
+    assert got["active_view"] == "list" and got["status"] == "all"
+    assert (await a.get("/api/task-view-settings")).json()["active_view"] == "gantt"
+
+
+async def test_view_settings_prune_another_users_field_reference(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    field_id = (await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})).json()["id"]
+    ref = f"cf:{field_id}"
+    body = {"views": {"list": {"filters": [{"field": ref, "op": "empty"}],
+                               "sort": {"key": ref}, "group_by": ref, "columns": [ref, "due"]}}}
+    r = await b.put("/api/task-view-settings", json=body)
+    assert r.status_code == 200, r.text
+    lst = r.json()["views"]["list"]
+    assert lst["filters"] == [] and lst["sort"]["key"] == "custom"
+    assert lst["group_by"] == "category" and lst["columns"] == ["due"]
+    # A's own reference is untouched
+    assert (await a.put("/api/task-view-settings", json=body)).json()["views"]["list"]["group_by"] == ref

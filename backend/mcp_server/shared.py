@@ -10,6 +10,9 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, time
 
+from collections.abc import Callable
+
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.fastmcp import FastMCP
 
 from mcp_server.client import AveryClient, AveryConfigError
@@ -55,11 +58,34 @@ def ensure_client_ready() -> AveryClient:
     return _client
 
 
+_remote_factory: Callable[[str], AveryClient] | None = None
+
+
+def configure_remote_client(factory: Callable[[str], AveryClient] | None) -> None:
+    """Called by the Avery app when it serves these tools at /mcp: `factory`
+    turns the caller's bearer token into a client that reaches Avery
+    in-process as that caller. This module never imports the app (the stdio
+    process must start without it), so the app hands the factory in."""
+    global _remote_factory
+    _remote_factory = factory
+
+
 def _get_client() -> AveryClient:
-    try:
-        return ensure_client_ready()
-    except AveryConfigError:
-        raise
+    """The client for this tool call.
+
+    Over HTTP (an authenticated /mcp request) it is built for this call from
+    the caller's own token, and never stored: a module-level client would let
+    one user's call run with another user's credential. Over stdio it is the
+    process's env-configured singleton, as before.
+    """
+    access_token = get_access_token()
+    if access_token is not None:
+        if _remote_factory is None:
+            # Fail closed: falling back to the stdio singleton would act as
+            # whoever AVERY_AGENT_TOKEN belongs to, not as the caller.
+            raise AveryConfigError("remote MCP client is not configured")
+        return _remote_factory(access_token.token)
+    return ensure_client_ready()
 
 
 def _require_naive_local(value: str, field_name: str) -> str:

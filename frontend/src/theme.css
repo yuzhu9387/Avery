@@ -17,6 +17,9 @@
   --clay: #c9a88f;
   --rose: #da96a4;
   --rose-deep: #c97b8b;
+  /* the other two of the eight task-board colours (lib/taskBoard/palette.ts) */
+  --mist-blue: #a9b9cc;
+  --slate: #9ea3ab;
   /* External calendar sources. One fixed colour per provider, deliberately NOT
      from the spring-mountain palette: these cards represent someone else's
      calendar, and reading as slightly foreign is the point. */

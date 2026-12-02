@@ -6,6 +6,7 @@ import { errorMessage } from '../api/client'
 import { oauthStart } from '../api/auth'
 import type { OAuthProvider } from '../api/auth'
 import { IconGoogle, IconLark } from '../components/icons'
+import { safeNext, stashNext } from '../lib/safeNext'
 import { useLinkOAuth, useLogin, useMe, useSignup } from '../hooks/useAuth'
 
 const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink'
@@ -44,11 +45,14 @@ function LabelledField({
 export default function LoginPage() {
   const [params] = useSearchParams()
   const linkToken = params.get('link_token')
+  // `/login?next=/connect?request=…` — where to return after signing in. Only a
+  // same-origin path is honoured (see safeNext).
+  const next = safeNext(params.get('next'))
 
-  // Already signed in — /login has nothing to offer; go to the dashboard. Covers
-  // both a bookmarked /login and the moment right after a successful sign-in below.
+  // Already signed in — /login has nothing to offer; go to `next` or the dashboard.
+  // Covers both a bookmarked /login and the moment right after a successful sign-in.
   const me = useMe()
-  if (me.data) return <Navigate to="/" replace />
+  if (me.data) return <Navigate to={next ?? '/'} replace />
 
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto p-6">
@@ -65,7 +69,7 @@ export default function LoginPage() {
               emailHint={params.get('email_hint') ?? ''}
             />
           ) : (
-            <CredentialsCard />
+            <CredentialsCard next={next} />
           )}
         </div>
       </div>
@@ -73,7 +77,7 @@ export default function LoginPage() {
   )
 }
 
-function CredentialsCard() {
+function CredentialsCard({ next }: { next: string | null }) {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -116,6 +120,9 @@ function CredentialsCard() {
     setOauthPending(provider)
     try {
       const { authorize_url } = await oauthStart(provider)
+      // The provider sends the browser back to `/`, not here, so `next` waits in
+      // sessionStorage for App's first signed-in render.
+      if (next) stashNext(next)
       window.location.assign(authorize_url)
       // Keep the button in its pending state while the browser navigates away.
     } catch (error) {

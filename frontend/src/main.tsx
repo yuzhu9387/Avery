@@ -5,6 +5,7 @@ import { RouterProvider, createBrowserRouter } from 'react-router-dom'
 
 import App from './App'
 import LoginPage from './pages/LoginPage'
+import ConnectPage from './pages/ConnectPage'
 import { CalendarOverlayShell } from './components/CalendarOverlayShell'
 import AccountPage from './pages/AccountPage'
 import EventDetailPage from './pages/EventDetailPage'
@@ -28,6 +29,9 @@ const router = createBrowserRouter([
   // without the app header/rail, and needs an address of its own so the backend's
   // OAuth callback can redirect to `/login?link_token=...` as a real page.
   { path: '/login', element: <LoginPage /> },
+  // The consent page AI apps send the browser to. Outside the App layout for the
+  // same reasons as /login; it handles the signed-out case itself.
+  { path: '/connect', element: <ConnectPage /> },
   {
     path: '/',
     element: <App />,
