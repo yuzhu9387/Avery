@@ -7,6 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.schemas.event import EventCreate, EventMove, EventOut, EventUpdate
+from app.schemas.repeat import Scope
 from app.services import events as service
 from app.services.calendar_links import RefreshFailed
 from app.services.google_calendar import PushFailed, PushUnsupported
@@ -57,11 +58,12 @@ async def get_event(event_id: int, session: AsyncSession = Depends(get_session),
 
 @router.patch("/{event_id}", response_model=EventOut)
 async def update_event(
-    event_id: int, data: EventUpdate, session: AsyncSession = Depends(get_session),
+    event_id: int, data: EventUpdate, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)
 ):
     try:
-        event = await service.update_event(session, event_id, data, user.id)
+        event = await service.update_event(session, event_id, data, user.id, scope)
     except service.TaskNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except UnknownTagIds as exc:

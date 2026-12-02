@@ -7,6 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.models.task import TaskStatus
+from app.schemas.repeat import Scope
 from app.schemas.task import TaskCreate, TaskMove, TaskOut, TaskRePlan, TaskStats, TaskUpdate
 from app.services import tags as tag_service
 from app.services import tasks as service
@@ -85,10 +86,11 @@ async def task_stats(
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
-async def update_task(task_id: int, data: TaskUpdate, session: AsyncSession = Depends(get_session),
+async def update_task(task_id: int, data: TaskUpdate, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)):
     try:
-        task = await service.update_task(session, task_id, data, user.id)
+        task = await service.update_task(session, task_id, data, user.id, scope)
         if task is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
         return task
@@ -100,6 +102,8 @@ async def update_task(task_id: int, data: TaskUpdate, session: AsyncSession = De
         )
     except CustomFieldInvalid as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.detail)
+    except ValueError as exc:  # repeat.RepeatRejected: a series edit that can't apply
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 @router.post("/{task_id}/move", response_model=TaskOut)

@@ -154,7 +154,11 @@ async def _push_back_if_external(
 
 
 async def update_event(
-    session: AsyncSession, event_id: int, data: EventUpdate, user_id: int
+    session: AsyncSession,
+    event_id: int,
+    data: EventUpdate,
+    user_id: int,
+    scope: repeat_service.Scope = "this",
 ) -> Event | None:
     """Validate against the PROSPECTIVE values before mutating anything.
 
@@ -162,6 +166,10 @@ async def update_event(
     session when the check fails: the caller gets its 422, but the next commit on
     that same session flushes the invalid row anyway. Requests share one session,
     so that is a real corruption path, not a theoretical one.
+
+    On an occurrence of a repeating series, `scope` says how far the edit reaches:
+    "this" changes only this row and detaches it from series edits; "following"
+    and "all" go through `repeat.edit_event_series`. Off a series, scope is moot.
     """
     event = await get_event(session, event_id, user_id)
     if event is None:
@@ -187,6 +195,13 @@ async def update_event(
     provider_fields_changed = (
         new_title != event.title or new_start != event.start_at or new_end != event.end_at
     )
+    if event.repeat_rule_id is not None and scope != "this" and fields:
+        # Series members are never external or routine: no push-back, no routine skip.
+        await repeat_service.edit_event_series(session, event, fields, scope)
+        await session.commit()
+        await session.refresh(event)
+        return event
+
     if provider_fields_changed:
         await _push_back_if_external(
             session, event, title=new_title, start_at=new_start, end_at=new_end
@@ -194,6 +209,8 @@ async def update_event(
     await _detach_if_routine(session, event)
     for key, value in fields.items():
         setattr(event, key, value)
+    if event.repeat_rule_id is not None and fields:
+        event.repeat_detached = True
     await session.commit()
     await session.refresh(event)
     return event
@@ -213,6 +230,8 @@ async def move_event(
     await _detach_if_routine(session, event)
     event.start_at = new_start
     event.end_at = new_start + duration
+    if event.repeat_rule_id is not None:
+        event.repeat_detached = True  # a drag on the grid moves this occurrence only
     await session.commit()
     await session.refresh(event)
     return event
@@ -247,6 +266,10 @@ async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bo
         # detached one recorded its original day when it was first changed, and its
         # current day may belong to another occurrence, so it records nothing new.
         await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
+    if event.repeat_rule_id is not None and event.repeat_index_date is not None:
+        # Detached or not, the row held its slot; with it gone the slot would
+        # regenerate on the next extension.
+        await repeat_service.record_skip(session, event.repeat_rule_id, event.repeat_index_date)
     await session.delete(event)
     await session.commit()
     return True

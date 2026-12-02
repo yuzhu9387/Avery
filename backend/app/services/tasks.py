@@ -203,8 +203,16 @@ async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> 
 
 
 async def update_task(
-    session: AsyncSession, task_id: int, data: TaskUpdate, user_id: int
+    session: AsyncSession,
+    task_id: int,
+    data: TaskUpdate,
+    user_id: int,
+    scope: repeat_service.Scope = "this",
 ) -> Task | None:
+    """On an occurrence of a repeating series, `scope` says how far an edit reaches:
+    "this" changes only this row and detaches it from series edits; "following" and
+    "all" go through `repeat.edit_task_series`. A status change is always this
+    occurrence's own — it never detaches and never copies."""
     task = await get_task(session, task_id, user_id)
     if task is None:
         return None
@@ -222,9 +230,16 @@ async def update_task(
         fields["custom_fields"] = await task_values.merge_custom_fields(
             session, user_id, task.custom_fields, fields["custom_fields"]
         )
-    for key, value in fields.items():
-        setattr(task, key, value)
+    edits = {k: v for k, v in fields.items() if k != "status"}
+    if task.repeat_rule_id is not None and scope != "this" and edits:
+        await repeat_service.edit_task_series(session, task, edits, scope)
+    else:
+        for key, value in edits.items():
+            setattr(task, key, value)
+        if task.repeat_rule_id is not None and edits:
+            task.repeat_detached = True
     if "status" in fields:
+        task.status = fields["status"]
         if fields["status"] == TaskStatus.DONE:
             task.completed_at = datetime.now()
         elif fields["status"] != TaskStatus.ARCHIVED:
@@ -256,6 +271,8 @@ async def re_plan_tasks(session: AsyncSession, data: TaskRePlan, user_id: int) -
     if finished:
         raise RePlanRejected(f"already finished: {finished}")
     for task in tasks:
+        if task.repeat_rule_id is not None and task.planned_date != data.to_date:
+            task.repeat_detached = True  # moved on its own, like any one-off edit
         task.planned_date = data.to_date
     await session.commit()
     for task in tasks:

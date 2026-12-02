@@ -329,3 +329,160 @@ def _move_to(row, day: date) -> None:
         row.end_at = row.end_at + delta
     else:
         row.planned_date = day
+
+
+# ------------------------------------------------------------------------- editing
+
+
+async def get_rule(session: AsyncSession, rule_id: int | None) -> RepeatRule | None:
+    if rule_id is None:
+        return None
+    return await session.get(RepeatRule, rule_id)
+
+
+async def record_skip(session: AsyncSession, rule_id: int, day: date) -> None:
+    """Remember that (rule, day) was deleted, idempotently."""
+    exists = await session.scalar(
+        select(RepeatSkip.id).where(
+            RepeatSkip.repeat_rule_id == rule_id, RepeatSkip.index_date == day
+        )
+    )
+    if exists is None:
+        session.add(RepeatSkip(repeat_rule_id=rule_id, index_date=day))
+
+
+async def split(session: AsyncSession, rule: RepeatRule, at: date) -> RepeatRule:
+    """End `rule` the day before `at` and continue it as a new rule from `at`.
+
+    Every occurrence on or after `at` moves to the new rule — detached ones too, so
+    the new rule never generates a twin in a slot a detached row still holds — and
+    so do the skips, so a deleted occurrence stays deleted."""
+    new = RepeatRule(
+        user_id=rule.user_id,
+        kind=rule.kind,
+        freq=rule.freq,
+        interval=rule.interval,
+        weekdays=list(rule.weekdays),
+        month_day=rule.month_day,
+        starts_on=at,
+        until=rule.until,
+        template=dict(rule.template),
+        reminder_offsets=list(rule.reminder_offsets or []),
+    )
+    session.add(new)
+    await session.flush()
+    for row in await occurrences(session, rule):
+        if row.repeat_index_date is not None and row.repeat_index_date >= at:
+            row.repeat_rule_id = new.id
+    skips = (
+        await session.scalars(
+            select(RepeatSkip).where(
+                RepeatSkip.repeat_rule_id == rule.id, RepeatSkip.index_date >= at
+            )
+        )
+    ).all()
+    for skip in skips:
+        skip.repeat_rule_id = new.id
+    rule.until = at - timedelta(days=1)
+    await session.flush()
+    return new
+
+
+async def _scope_targets(session: AsyncSession, row, scope: Scope) -> tuple[RepeatRule, list]:
+    """The rule a series edit lands on and the rows it changes: every non-detached
+    occurrence in scope, plus the edited row itself (detached or not)."""
+    rule = await get_rule(session, row.repeat_rule_id)
+    if scope == "following" and row.repeat_index_date <= rule.starts_on:
+        scope = "all"  # nothing precedes it: "this and following" is the whole series
+    if scope == "following":
+        rule = await split(session, rule, row.repeat_index_date)
+    rows = [r for r in await occurrences(session, rule) if not r.repeat_detached or r.id == row.id]
+    return rule, rows
+
+
+EVENT_COPY_FIELDS = ("title", "notes", "tag_ids", "task_id")
+TASK_COPY_FIELDS = (
+    "name", "notes", "tag_ids", "priority", "est_minutes", "custom_fields", "planned_time",
+)
+
+
+def _copy(value):
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, dict):
+        return dict(value)
+    return value
+
+
+def _reject_day_change() -> None:
+    raise RepeatRejected(
+        "only this occurrence can move to another day; to change which days the "
+        "series falls on, change its repeat"
+    )
+
+
+async def edit_event_series(session: AsyncSession, event: Event, fields: dict, scope: Scope) -> None:
+    """Apply an edit to `event` and, by scope, to the other occurrences of its series.
+
+    Title, notes, tags and the task link copy across. A time change re-times every
+    target on its own index date (the edited row keeps exactly the times given).
+    Completion is never part of an edit. Moving to another day is for one occurrence
+    only. Flushes, never commits."""
+    new_start = fields.get("start_at", event.start_at)
+    new_end = fields.get("end_at", event.end_at)
+    if new_start.date() != event.start_at.date():
+        _reject_day_change()
+    rule, rows = await _scope_targets(session, event, scope)
+    retimed = new_start != event.start_at or new_end != event.end_at
+    duration = new_end - new_start
+    copy = {k: v for k, v in fields.items() if k in EVENT_COPY_FIELDS}
+    for row in rows:
+        for key, value in copy.items():
+            setattr(row, key, _copy(value))
+        if not retimed:
+            continue
+        if row.id == event.id:
+            row.start_at, row.end_at = new_start, new_end
+        else:
+            start = datetime.combine(row.repeat_index_date, new_start.time())
+            row.start_at, row.end_at = start, start + duration
+    template = dict(rule.template)
+    template.update({k: _copy(v) for k, v in copy.items()})
+    if retimed:
+        template["start_time"] = new_start.time().isoformat()
+        template["minutes"] = int(duration.total_seconds() // 60)
+    rule.template = template  # reassigned: a JSON column does not see in-place changes
+    await session.flush()
+
+
+async def edit_task_series(session: AsyncSession, task: Task, fields: dict, scope: Scope) -> None:
+    """Apply an edit (never a status change) to `task` and, by scope, to the other
+    occurrences of its series. Name, notes, tags, priority, size, custom fields and
+    time copy across; a due date copies as "N days after the planned day". Moving to
+    another day is for one occurrence only. Flushes, never commits."""
+    if "planned_date" in fields and fields["planned_date"] != task.planned_date:
+        _reject_day_change()
+    base = task.planned_date or task.repeat_index_date
+    offset = None
+    if fields.get("due_date") is not None:
+        offset = (fields["due_date"] - base).days
+    rule, rows = await _scope_targets(session, task, scope)
+    copy = {k: v for k, v in fields.items() if k in TASK_COPY_FIELDS}
+    for row in rows:
+        for key, value in copy.items():
+            setattr(row, key, _copy(value))
+        if "due_date" in fields:
+            own = row.planned_date or row.repeat_index_date
+            row.due_date = own + timedelta(days=offset) if offset is not None else None
+    template = dict(rule.template)
+    for key, value in copy.items():
+        if key == "planned_time":
+            template[key] = value.isoformat() if value is not None else None
+        elif key == "priority":
+            template[key] = str(value)
+        else:
+            template[key] = _copy(value)
+    if "due_date" in fields:
+        template["due_offset_days"] = offset
+    rule.template = template
+    await session.flush()
