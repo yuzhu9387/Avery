@@ -51,6 +51,7 @@ class TaskOut(BaseModel):
     priority: Priority
     created_at: datetime
     completed_at: datetime | None
+    updated_at: datetime
 
 
 class TaskStats(BaseModel):
