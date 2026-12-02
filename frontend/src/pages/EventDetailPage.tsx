@@ -10,6 +10,7 @@ import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
 import { useTasks } from '../hooks/useTasks'
+import { sourceLabel } from '../lib/cardPopover'
 import { parseLocal, resolveDayTimeRange } from '../lib/datetime'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -206,6 +207,34 @@ export default function EventDetailPage() {
         </p>
       )}
 
+      {/* Done state in the same place as the task page's status bar. A routine
+       *  occurrence doesn't own its completion, so it gets the explanation instead. */}
+      {!isRoutine && (
+        <div className="mt-2 flex w-full max-w-[12rem] overflow-hidden rounded-full border border-line text-xs">
+          {([false, true] as const).map((done, i) => (
+            <button
+              key={String(done)}
+              type="button"
+              aria-pressed={isDone === done}
+              onClick={() => isDone !== done && toggleDone()}
+              className={`flex-1 px-3 py-1 transition-colors ${i > 0 ? 'border-l border-line' : ''} ${
+                isDone === done ? 'font-bold text-ink' : 'text-ink-muted hover:text-ink'
+              }`}
+              style={{
+                background:
+                  isDone && done
+                    ? 'color-mix(in srgb, var(--sage) 60%, var(--surface))'
+                    : !isDone && !done
+                      ? 'color-mix(in srgb, var(--ink-faint) 30%, var(--surface))'
+                      : 'var(--surface)',
+              }}
+            >
+              {done ? 'Done' : 'Not done'}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* The one-line "why", per the requirement that a routine occurrence must
        *  explain itself rather than just silently ignoring edits — every disabled
        *  control below is inert, not broken, and this is the sentence that says so. */}
@@ -282,33 +311,6 @@ export default function EventDetailPage() {
             </p>
           )}
         </dd>
-        <dt className="text-ink-faint">Time spent on</dt>
-        <dd>
-          <select
-            aria-label="Time spent on"
-            value={data.task_id ?? ''}
-            disabled={saveLink.isPending}
-            onChange={(e) => saveLink.mutate({ task_id: e.target.value === '' ? null : Number(e.target.value) })}
-            className="max-w-full rounded-[8px] px-2 py-1 text-sm"
-            style={{ background: 'var(--surface)' }}
-          >
-            <option value="">None</option>
-            {(tasksQuery.data ?? [])
-              .filter((t) => t.status !== 'done' || t.id === data.task_id)
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-          </select>
-          {saveLink.isError && (
-            <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
-              {errorMessage(saveLink.error)}
-            </p>
-          )}
-        </dd>
-        <dt className="text-ink-faint">Source</dt>
-        <dd>{data.source}</dd>
         <dt className="text-ink-faint">Notes</dt>
         <dd>
           <textarea
@@ -337,24 +339,59 @@ export default function EventDetailPage() {
         </p>
       )}
 
-      {/* The two actions that change or remove *this* event sit together on the left;
-       *  the links that navigate elsewhere are grouped to the right. Delete used to
-       *  carry `ml-auto`, which pushed it to the far edge — a long way from the other
-       *  control acting on the same event. */}
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        {/* Completion is a mutation like any other field above: a routine
-         *  occurrence doesn't own it, so the button that would fire it is gone
-         *  rather than present-but-disabled. */}
-        {!isRoutine && (
-          <button
-            type="button"
-            className="rounded-[8px] px-3 py-1.5 text-sm font-bold"
-            style={{ background: 'var(--pale)' }}
-            onClick={toggleDone}
+      {/* Same shape as the task page: the rows both kinds have above, the ones only
+       *  an event has in their own section, the destructive action alone at the end. */}
+      <section className="mt-6 border-t border-line pt-4">
+        <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-ink-faint">Event details</h2>
+        <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt className="text-ink-faint">Time spent on</dt>
+        <dd>
+          <select
+            aria-label="Time spent on"
+            value={data.task_id ?? ''}
+            disabled={saveLink.isPending}
+            onChange={(e) => saveLink.mutate({ task_id: e.target.value === '' ? null : Number(e.target.value) })}
+            className="max-w-full rounded-[8px] px-2 py-1 text-sm"
+            style={{ background: 'var(--surface)' }}
           >
-            {isDone ? 'Mark not done' : 'Mark done'}
-          </button>
-        )}
+            <option value="">None</option>
+            {(tasksQuery.data ?? [])
+              .filter((t) => t.status !== 'done' || t.id === data.task_id)
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </select>
+          {data.task_id !== null && (
+            <Link to={`/tasks/${data.task_id}`} className="ml-2 text-xs text-ink-muted hover:text-ink">
+              Open the task ›
+            </Link>
+          )}
+          {saveLink.isError && (
+            <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
+              {errorMessage(saveLink.error)}
+            </p>
+          )}
+        </dd>
+          <dt className="text-ink-faint">Source</dt>
+          <dd className="text-ink-muted">{sourceLabel(data.source)}</dd>
+          {/* A routine occurrence's schedule belongs to its block, edited on the
+           *  Routine page; `?block=` lands on that block. */}
+          {data.routine_block_id !== null && (
+            <>
+              <dt className="text-ink-faint">Routine</dt>
+              <dd>
+                <Link to={`/routine?block=${data.routine_block_id}`} className="text-ink hover:underline">
+                  Edit routine block ›
+                </Link>
+              </dd>
+            </>
+          )}
+        </dl>
+      </section>
+
+      <div className="mt-6">
         <button
           type="button"
           className="rounded-[8px] px-3 py-1.5 text-sm transition-colors hover:bg-[var(--blush)]/40"
@@ -364,38 +401,6 @@ export default function EventDetailPage() {
         >
           {remove.isPending ? 'Deleting…' : 'Delete'}
         </button>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-        {data.task_id !== null && (
-          <Link
-            to={`/tasks/${data.task_id}`}
-            className="rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50 hover:text-ink"
-          >
-            Open the task
-          </Link>
-        )}
-        {/* Routine-born events don't own their own schedule — the block that
-         *  generated them does, and only the Routine page edits blocks. Passed as a
-         *  `?block=<id>` query param on the route rather than router state, so the
-         *  link works even if the Routine page is opened directly (a state object
-         *  would be lost on a hard navigation or reload). Styled as the primary
-         *  action (matching "Mark done"'s pale button, above) when this page is
-         *  read-only — it is the ONLY way to actually change anything from here,
-         *  so it needs to read as more than an ordinary muted nav link. */}
-        {data.routine_block_id !== null && (
-          <Link
-            to={`/routine?block=${data.routine_block_id}`}
-            className={
-              isRoutine
-                ? 'rounded-[8px] px-3 py-1.5 text-sm font-bold'
-                : 'rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50 hover:text-ink'
-            }
-            style={isRoutine ? { background: 'var(--pale)' } : undefined}
-          >
-            Edit routine block
-          </Link>
-        )}
-        </div>
       </div>
 
       {(complete.isError || uncomplete.isError) && (

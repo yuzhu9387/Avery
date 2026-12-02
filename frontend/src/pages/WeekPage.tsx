@@ -348,12 +348,6 @@ export default function WeekPage() {
           onToday={() => setMonday(mondayOf(new Date()))}
         />
 
-        {week.data?.materialized && (
-          <div className="border-b border-line px-4 py-1.5 text-xs text-ink-faint">
-            Generated from your routine
-          </div>
-        )}
-
         {isEmptyPastWeek && (
           <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-2">
             <span className="text-sm text-ink-muted">This week has no events.</span>

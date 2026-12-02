@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { errorMessage } from '../api/client'
 import { deleteEvent } from '../api/events'
@@ -16,6 +16,7 @@ import { popoverRows, sourceLabel, whenLine } from '../lib/cardPopover'
 import { formatDate } from '../lib/datetime'
 import { formatDueDate } from '../lib/taskGroups'
 import { AnchoredPanel } from './AnchoredPanel'
+import { IconTrash } from './icons'
 import { StatusBar } from './StatusBar'
 import { TagChip } from './TagChip'
 
@@ -33,7 +34,9 @@ function IconButton({ label, onClick, children, danger }: {
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="rounded-[6px] px-1.5 py-1 text-[13px] leading-none transition-colors hover:bg-[var(--pale)]/60"
+      className={`flex items-center rounded-[6px] px-1.5 py-1 leading-none transition-colors hover:bg-[var(--pale)]/60 ${
+        danger ? 'opacity-55 hover:opacity-100' : ''
+      }`}
       style={{ color: danger ? 'var(--over)' : 'var(--ink-muted)' }}
     >
       {children}
@@ -60,7 +63,6 @@ function Row({ icon, label, children }: { icon: string; label: string; children:
  * on the grid (a thing to do — its own status, due date and page).
  */
 export function CardPopover({ item, onClose }: { item: CalendarItem; onClose: () => void }) {
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const tagMap = useTagMap()
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -105,18 +107,17 @@ export function CardPopover({ item, onClose }: { item: CalendarItem; onClose: ()
       consumeOutsideClick
     >
       <div className="-mt-1 mb-2 flex justify-end gap-0.5">
-        <IconButton label={isTask ? 'Open the task' : 'Edit'} onClick={() => navigate(page)}>✎</IconButton>
         {isTask ? (
           <IconButton
             label="Archive"
             danger
             onClick={() => archiveTask.mutate(item.taskId!, { onSuccess: onClose })}
           >
-            ⌫
+            <IconTrash width={13} height={13} />
           </IconButton>
         ) : (
           <IconButton label="Delete" danger onClick={() => remove.mutate()}>
-            🗑
+            <IconTrash width={13} height={13} />
           </IconButton>
         )}
         <button

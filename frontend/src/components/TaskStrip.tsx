@@ -1,8 +1,9 @@
 import type { Task } from '../api/types'
 import type { StripEntry } from '../lib/calendarItems'
 
-/** Fixed height for every day's strip in a week, so the header row stays even;
- *  about three rows, scrolling inside itself beyond that. */
+/** The most a day's strip grows to (about three rows); beyond that it scrolls
+ *  inside itself. Shorter lists take only the room they need — header cells in a
+ *  row share one height, so the row is as tall as the busiest day. */
 export const TASK_STRIP_PX = 72
 
 const SHORT = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
@@ -30,7 +31,7 @@ export function TaskStrip({
   return (
     <div
       className="mt-1 overflow-y-auto text-left"
-      style={{ height: TASK_STRIP_PX }}
+      style={{ maxHeight: TASK_STRIP_PX }}
       // The header cell is a sticky sibling of the grid; keep wheel scrolling here.
       onWheel={(e) => e.stopPropagation()}
     >
