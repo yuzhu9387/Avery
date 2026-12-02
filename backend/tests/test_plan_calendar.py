@@ -276,7 +276,7 @@ async def test_no_active_routine_is_not_an_error(client):
 async def test_past_week_is_not_materialized(client):
     await _active_routine(client)
     plan = await _plan(client, items=[_session(d(-14))])
-    await _schedule(client, plan["id"])
+    await _schedule_all(client, plan["id"])
     assert [e["title"] for e in await _events_on(client, d(-14))] == ["轻松跑 3 km"]
 
 
@@ -297,9 +297,15 @@ async def test_schedule_another_users_plan_is_404(make_client, client):
 # ------------------------------------------------------- after scheduling
 
 
+async def _schedule_all(client, plan_id: int):
+    """Place every item, past ones included — a whole-plan schedule skips the past."""
+    ids = [i["id"] for i in (await _detail(client, plan_id))["items"] if i["kind"] == "session"]
+    return await _schedule(client, plan_id, item_ids=ids)
+
+
 async def _scheduled(client, *items, **plan_over) -> tuple[dict, list[dict]]:
     plan = await _plan(client, items=list(items), **plan_over)
-    detail = (await _schedule(client, plan["id"])).json()
+    detail = (await _schedule_all(client, plan["id"])).json()
     return detail, detail["items"]
 
 
@@ -460,7 +466,7 @@ async def test_shift_moves_items_cards_phases_and_end_date(client):
             {"day": d(5), "kind": "rest"},
         ],
     )
-    detail = (await _schedule(client, plan["id"])).json()
+    detail = (await _schedule_all(client, plan["id"])).json()
     by_title = {i["title"]: i for i in detail["items"]}
     await client.post(f"/api/events/{by_title['done one']['event_id']}/complete")
     await client.patch(f"/api/plan-items/{by_title['skipped one']['id']}", json={"skipped": True})
@@ -526,3 +532,60 @@ async def test_shift_from_a_phases_first_day_keeps_its_start(client):
     assert shifted["start_date"] == d(0)
     by_title = {i["title"]: i["day"] for i in shifted["items"]}
     assert by_title == {"done today": d(0), "later": d(9)}
+
+
+# ------------------------------------------------------------ review fixes
+
+
+async def test_editing_duration_keeps_a_dragged_card_where_it_is(client):
+    plan, (item,) = await _scheduled(client, _session(d(14)))
+    await client.post(f"/api/events/{item['event_id']}/move", json={"start_at": f"{d(16)}T07:00:00"})
+    response = await client.patch(f"/api/plan-items/{item['id']}", json={"duration_minutes": 45})
+    assert response.status_code == 200, response.text
+    card = (await client.get(f"/api/events/{item['event_id']}")).json()
+    assert (card["start_at"], card["end_at"]) == (f"{d(16)}T07:00:00", f"{d(16)}T07:45:00")
+
+
+async def test_editing_time_keeps_a_rolled_over_card_on_its_day(client):
+    plan, (item,) = await _scheduled(client, _session(d(14)))
+    await client.post(f"/api/events/{item['event_id']}/move", json={"start_at": f"{d(15)}T08:15:00"})
+    await client.patch(f"/api/plan-items/{item['id']}", json={"start_time": "09:00:00"})
+    card = (await client.get(f"/api/events/{item['event_id']}")).json()
+    assert (card["start_at"], card["end_at"]) == (f"{d(15)}T09:00:00", f"{d(15)}T10:00:00")
+    task = (await client.get(f"/api/tasks/{item['task_id']}")).json()
+    assert task["due_date"] == d(15)
+
+
+async def test_title_edit_keeps_notes_written_on_the_task(client):
+    plan, (item,) = await _scheduled(client, _session(d(14), detail="可聊天强度"))
+    await client.patch(f"/api/tasks/{item['task_id']}", json={"notes": "膝盖有点紧"})
+    await client.patch(f"/api/plan-items/{item['id']}", json={"title": "轻松跑 4 km"})
+    task = (await client.get(f"/api/tasks/{item['task_id']}")).json()
+    assert (task["name"], task["notes"]) == ("轻松跑 4 km", "膝盖有点紧")
+
+
+async def test_rescheduling_a_card_less_item_moves_its_due_date(client):
+    plan, (item,) = await _scheduled(client, _session(d(14)))
+    await client.delete(f"/api/events/{item['event_id']}")
+    await client.patch(f"/api/plan-items/{item['id']}", json={"day": d(17)})
+    task = (await client.get(f"/api/tasks/{item['task_id']}")).json()
+    assert task["due_date"] == d(17)
+
+
+async def test_a_task_archived_elsewhere_is_not_reported_as_the_items_task(client):
+    plan, (item,) = await _scheduled(client, _session(d(14)))
+    await client.delete(f"/api/tasks/{item['task_id']}")
+    released = await _item(client, plan["id"], item["id"])
+    assert released["task_id"] is None
+
+
+async def test_schedule_skips_past_sessions_unless_they_are_named(client):
+    plan = await _plan(client, items=[_session(d(-3), "past"), _session(d(3), "next")])
+    detail = (await _schedule(client, plan["id"])).json()
+    by_title = {i["title"]: i for i in detail["items"]}
+    # A card in the past would count in that week's ratios as time spent.
+    assert by_title["past"]["task_id"] is None
+    assert by_title["next"]["state"] == "scheduled"
+
+    named = (await _schedule(client, plan["id"], item_ids=[by_title["past"]["id"]])).json()
+    assert next(i for i in named["items"] if i["title"] == "past")["event_id"] is not None

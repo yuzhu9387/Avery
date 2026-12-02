@@ -230,13 +230,19 @@ describe('unscheduledCount', () => {
   ]
 
   it('counts sessions that have no card yet and are not done or skipped', () => {
-    expect(unscheduledCount(items, [W01, W02], {})).toBe(2)
+    expect(unscheduledCount(items, [W01, W02], {}, '2026-12-01')).toBe(2)
   })
 
   it('narrows to a phase by planned day, or to given items', () => {
-    expect(unscheduledCount(items, [W01, W02], { phaseId: 'a' })).toBe(1)
-    expect(unscheduledCount(items, [W01, W02], { phaseId: 'b' })).toBe(1)
-    expect(unscheduledCount(items, [W01, W02], { itemIds: [6, 2] })).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { phaseId: 'a' }, '2026-12-01')).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { phaseId: 'b' }, '2026-12-01')).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { itemIds: [6, 2] }, '2026-12-01')).toBe(1)
+  })
+
+  it('leaves past sessions out unless they are named, like the server', () => {
+    expect(unscheduledCount(items, [W01, W02], {}, '2026-12-05')).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { phaseId: 'a' }, '2026-12-05')).toBe(0)
+    expect(unscheduledCount(items, [W01, W02], { itemIds: [1] }, '2026-12-05')).toBe(1)
   })
 })
 

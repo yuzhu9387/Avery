@@ -111,7 +111,7 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
   const done = plan.status === 'done'
   const groups = groupItems(plan.items, plan.phases)
   const palette = labelPalette(plan.items)
-  const unscheduled = unscheduledCount(plan.items, plan.phases, {})
+  const unscheduled = unscheduledCount(plan.items, plan.phases, {}, today)
   const labels = [...new Set(plan.items.map((i) => i.label).filter(Boolean))]
   const results = plan.items
     .filter((i) => i.result.trim())
@@ -341,7 +341,7 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
         <div className="flex flex-col gap-6">
           {groups.map((group) => {
             const phase = group.phase
-            const phaseUnscheduled = phase ? unscheduledCount(plan.items, plan.phases, { phaseId: phase.id }) : 0
+            const phaseUnscheduled = phase ? unscheduledCount(plan.items, plan.phases, { phaseId: phase.id }, today) : 0
             const showHeading = phase !== null || plan.phases.length > 0
             return (
               <div key={phase?.id ?? 'other'}>

@@ -38,7 +38,9 @@ async def _running_plan(client) -> tuple[dict, dict[str, dict]]:
             _session(d(5), "future one"),
         ],
     )
-    detail = (await client.post(f"/api/plans/{plan['id']}/schedule", json={})).json()
+    ids = [i["id"] for i in (await _detail(client, plan["id"]))["items"]]
+    # Named, because a whole-plan schedule leaves past sessions off the calendar.
+    detail = (await client.post(f"/api/plans/{plan['id']}/schedule", json={"item_ids": ids})).json()
     items = {i["title"]: i for i in detail["items"]}
     await client.post(f"/api/events/{items['done one']['event_id']}/complete")
     return detail, items
@@ -217,3 +219,51 @@ async def test_lifecycle_on_another_users_plan_is_404(make_client, client):
     assert (await other.post(f"/api/plans/{plan['id']}/shift", json={"days": 7})).status_code == 404
     assert (await other.delete(f"/api/plans/{plan['id']}")).status_code == 404
     assert (await _detail(client, plan["id"]))["status"] == "active"
+
+
+# ------------------------------------------------------------ review fixes
+
+
+async def test_finish_refuses_a_closing_day_in_the_future(client):
+    plan, _ = await _running_plan(client)
+    response = await _finish(client, plan, closed_on=d(30))
+    assert response.status_code == 422
+    assert (await _detail(client, plan["id"]))["status"] == "active"
+
+
+async def test_logging_an_accomplishment_in_the_future_is_refused(client):
+    response = await client.post(
+        "/api/plans",
+        json={"title": "t", "status": "done", "outcome": "achieved", "closed_on": d(5)},
+    )
+    assert response.status_code == 422
+
+
+async def test_finish_closes_the_plan_only_after_letting_go(client, monkeypatch):
+    import pytest
+
+    from app.services import plan_calendar
+
+    plan, items = await _running_plan(client)
+    real_let_go = plan_calendar.let_go
+    calls = {"n": 0}
+
+    async def failing_let_go(session, item, user_id):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("provider hiccup")
+        return await real_let_go(session, item, user_id)
+
+    monkeypatch.setattr(plan_calendar, "let_go", failing_let_go)
+    with pytest.raises(RuntimeError):
+        await _finish(client, plan)
+    # Still open, so finishing again can complete the job.
+    assert (await _detail(client, plan["id"]))["status"] == "active"
+
+    monkeypatch.setattr(plan_calendar, "let_go", real_let_go)
+    again = await _finish(client, plan)
+    assert again.status_code == 200, again.text
+    assert again.json()["final"]["done"] == 1
+    for title in ("missed one", "future one"):
+        task = (await client.get(f"/api/tasks/{items[title]['task_id']}")).json()
+        assert task["status"] == "archived"

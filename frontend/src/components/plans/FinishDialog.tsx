@@ -67,7 +67,13 @@ export function FinishDialog({
           </select>
         </Field>
         <Field label="Finished on">
-          <input type="date" value={closedOn} onChange={(e) => setClosedOn(e.target.value)} className={INPUT} />
+          <input
+            type="date"
+            value={closedOn}
+            max={formatDate(new Date())}
+            onChange={(e) => setClosedOn(e.target.value)}
+            className={INPUT}
+          />
         </Field>
       </div>
       {criteria.length > 0 && (

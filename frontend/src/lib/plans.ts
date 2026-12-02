@@ -176,17 +176,20 @@ export function shiftCount(items: PlanItem[], fromDay: string): number {
 }
 
 /** How many items "Put on calendar" would place — the server's rule: sessions
- *  with no card that are neither done nor skipped, in the chosen scope. A phase
- *  is matched by planned day, since an item without a card sits there. */
+ *  with no card that are neither done nor skipped, in the chosen scope, and not
+ *  in the past unless named. A phase is matched by planned day, since an item
+ *  without a card sits there. */
 export function unscheduledCount(
   items: PlanItem[],
   phases: PlanPhase[],
   scope: { phaseId?: string; itemIds?: number[] },
+  today: string,
 ): number {
   const phase = scope.phaseId ? phases.find((p) => p.id === scope.phaseId) : undefined
   return items.filter((i) => {
     if (i.kind !== 'session' || i.skipped || i.state === 'done' || i.event_id !== null) return false
     if (scope.itemIds) return scope.itemIds.includes(i.id)
+    if (i.day < today) return false
     if (phase) return i.day >= phase.start_date && i.day <= phase.end_date
     return true
   }).length

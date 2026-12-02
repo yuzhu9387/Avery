@@ -127,6 +127,8 @@ async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> 
     )
     if plan.status == PlanStatus.DONE:
         plan.closed_on = data.closed_on or date.today()
+        if plan.closed_on > date.today():
+            raise InvalidPlan("an accomplishment cannot be finished on a day that has not come yet")
     plan.items = [PlanItem(**item.model_dump()) for item in data.items]
     session.add(plan)
     await session.commit()
@@ -294,7 +296,9 @@ def item_payload(
         "result": item.result,
         "skipped": item.skipped,
         "sort_order": item.sort_order,
-        "task_id": item.task_id,
+        # A task archived elsewhere without being done is let go of: the item
+        # behaves, and reports, as if it had none.
+        "task_id": live_task,
         "event_id": event_ids.get(live_task) if live_task is not None else None,
         "state": plan_progress.item_state(
             fact, plan.status, as_of_for(plan, today),

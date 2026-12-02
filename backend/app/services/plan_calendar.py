@@ -127,6 +127,7 @@ async def schedule(
     default_minutes = fields.get("default_minutes", plan.default_minutes)
 
     facts = await load_facts(session, plan)
+    today = date.today()
     todo = [
         item
         for item in plan.items
@@ -135,6 +136,9 @@ async def schedule(
         and not facts[item.id].task_done
         and facts[item.id].card_start is None
         and _in_scope(item, plan, data)
+        # A card in the past counts in that week's ratios as time spent, so past
+        # sessions are placed only when asked for by name.
+        and (item.day >= today or data.item_ids is not None)
     ]
     untimed = [item.id for item in todo if (item.start_time or default_start) is None]
     if untimed:
@@ -231,9 +235,8 @@ async def let_go(session: AsyncSession, item: PlanItem, user_id: int) -> tuple[i
     removed = 0
     cards = await event_service.list_events(session, user_id, task_id=task.id)
     for card in cards:
-        # The card's own completion is read here only as a guard: before the
-        # card merge lands, a card can be marked complete while its task was
-        # reopened, and a completed card is history either way.
+        # The card's own completion is read only as a guard: a completed card
+        # is history and is never removed, whatever its task says.
         if card.kind == EventKind.TASK and card.completed_at is None:
             await event_service.delete_event(session, card.id, user_id)
             removed += 1
@@ -250,16 +253,24 @@ async def let_go(session: AsyncSession, item: PlanItem, user_id: int) -> tuple[i
 # ------------------------------------------------------------ keeping in step
 
 
-def _slot_for(item: PlanItem, plan: Plan, card: Event) -> tuple[datetime, datetime]:
-    """Where an edited item's card should go: the item's own time, else the plan's
-    default, else the time the card already has — and likewise for its length."""
-    start_time = item.start_time or plan.default_start_time or card.start_at.time()
-    minutes = (
-        item.duration_minutes
-        or plan.default_minutes
-        or int((card.end_at - card.start_at).total_seconds() // 60)
-    )
-    start = datetime.combine(item.day, start_time)
+def _slot_for(
+    item: PlanItem, plan: Plan, card: Event, changed: set[str]
+) -> tuple[datetime, datetime]:
+    """Where an edited item's card goes: where it already is, with only the parts
+    the edit changed replaced. A card dragged or rolled over on the calendar stays
+    on its day when only its time or length is edited.
+
+    A cleared time or length falls back to the plan's default, then to the card's
+    own.
+    """
+    day = item.day if "day" in changed else card.start_at.date()
+    start_time = card.start_at.time()
+    if "start_time" in changed:
+        start_time = item.start_time or plan.default_start_time or start_time
+    minutes = int((card.end_at - card.start_at).total_seconds() // 60)
+    if "duration_minutes" in changed:
+        minutes = item.duration_minutes or plan.default_minutes or minutes
+    start = datetime.combine(day, start_time)
     return start, start + timedelta(minutes=minutes)
 
 
@@ -276,23 +287,42 @@ async def propagate(
         return
     card = await card_of(session, task.id, user_id)
 
-    if changed & {"title", "detail"}:
-        await task_service.update_task(
-            session, task.id, TaskUpdate(name=item.title, notes=item.detail), user_id
-        )
-        if card is not None:
-            await event_service.update_event(
-                session, card.id, EventUpdate(title=item.title, notes=item.detail), user_id
-            )
+    # Only what the edit changed: notes written on the Tasks page survive a
+    # rename here. A card's title and notes are its task's, so the task is the
+    # one place to write them.
+    task_fields = {}
+    if "title" in changed:
+        task_fields["name"] = item.title
+    if "detail" in changed:
+        task_fields["notes"] = item.detail
+    if task_fields:
+        await task_service.update_task(session, task.id, TaskUpdate(**task_fields), user_id)
 
-    if card is not None and changed & {"day", "start_time", "duration_minutes"}:
-        start, end = _slot_for(item, plan, card)
-        if (start, end) != (card.start_at, card.end_at):
-            await ensure_routine(session, user_id, [start.date()])
-            card = await event_service.update_event(
-                session, card.id, EventUpdate(start_at=start, end_at=end), user_id
-            )
-        await sync_due_date(session, task, card, user_id)
+    if not changed & _TIME_FIELDS:
+        return
+    if card is None:
+        # No card to follow, so the due date follows the item itself.
+        _, _, end = plan_progress.effective_slot(
+            plan_progress.ItemFacts(
+                id=item.id, kind=item.kind, skipped=item.skipped, day=item.day,
+                start_time=item.start_time, duration_minutes=item.duration_minutes,
+                has_live_task=True, task_done=False,
+                card_start=None, card_end=None, card_complete=False,
+            ),
+            plan.default_start_time,
+            plan.default_minutes,
+        )
+        due = end.date() if end is not None else item.day
+        if task.due_date != due:
+            await task_service.update_task(session, task.id, TaskUpdate(due_date=due), user_id)
+        return
+    start, end = _slot_for(item, plan, card, changed)
+    if (start, end) != (card.start_at, card.end_at):
+        await ensure_routine(session, user_id, [start.date()])
+        card = await event_service.update_event(
+            session, card.id, EventUpdate(start_at=start, end_at=end), user_id
+        )
+    await sync_due_date(session, task, card, user_id)
 
 
 _TIME_FIELDS = frozenset({"day", "start_time", "duration_minutes"})
@@ -435,10 +465,20 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
         raise InvalidPlan("grade every criterion, or finish the plan as dropped")
 
     closed_on = data.closed_on or date.today()
+    if closed_on > date.today():
+        raise InvalidPlan("a plan cannot be finished on a day that has not come yet")
+
     facts = await load_facts(session, plan)
     # Frozen as of the closing day, with the health it had while it ran.
     plan.closed_on = closed_on
     frozen = plan_progress.snapshot(compute_progress(plan, facts, closed_on))
+    plan.closed_on = None
+
+    # Let go first and close last: if this stops halfway the plan is still open,
+    # and finishing it again completes the job (letting go is idempotent).
+    for item in plan.items:
+        if item.kind == ItemKind.SESSION and not facts[item.id].task_done:
+            await let_go(session, item, plan.user_id)
 
     plan.criteria = [
         {**c, "result": graded[c["id"]].result, "actual": graded[c["id"]].actual}
@@ -449,13 +489,10 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
     plan.outcome = data.outcome
     plan.retro = data.retro
     plan.final = frozen
+    plan.closed_on = closed_on
     plan.status = PlanStatus.DONE
     plan.updated_at = datetime.now()
     await session.commit()
-
-    for item in plan.items:
-        if item.kind == ItemKind.SESSION and not facts[item.id].task_done:
-            await let_go(session, item, plan.user_id)
     await session.refresh(plan)
 
 

@@ -120,7 +120,13 @@ export function PlanForm({
         </Field>
         {mode === 'log' ? (
           <Field label="Finished">
-            <input type="date" value={closedOn} onChange={(e) => setClosedOn(e.target.value)} className={INPUT} />
+            <input
+              type="date"
+              value={closedOn}
+              max={formatDate(new Date())}
+              onChange={(e) => setClosedOn(e.target.value)}
+              className={INPUT}
+            />
           </Field>
         ) : (
           <Field label="Target date">

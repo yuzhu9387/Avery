@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { PlanDetail } from '../../api/types'
 import { useSchedulePlan } from '../../hooks/usePlans'
+import { formatDate } from '../../lib/datetime'
 import { unscheduledCount } from '../../lib/plans'
 import { Field } from '../Field'
 import { BUTTON_PRIMARY, BUTTON_QUIET, INPUT } from './styles'
@@ -30,7 +31,7 @@ export function ScheduleDialog({
   const schedule = useSchedulePlan()
   const [time, setTime] = useState(plan.default_start_time?.slice(0, 5) ?? '08:00')
   const [minutes, setMinutes] = useState(String(plan.default_minutes ?? 60))
-  const count = unscheduledCount(plan.items, plan.phases, scope)
+  const count = unscheduledCount(plan.items, plan.phases, scope, formatDate(new Date()))
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()

@@ -102,7 +102,7 @@ async def avery_plans(
     retro: Annotated[str | None, Field(description="The retrospective.")] = None,
     closed_on: Annotated[str | None, Field(description='The day it finished, "YYYY-MM-DD". Defaults to today.')] = None,
     phase_id: Annotated[str | None, Field(description="schedule: only this phase.")] = None,
-    item_ids: Annotated[list[int] | None, Field(description="schedule: only these items.")] = None,
+    item_ids: Annotated[list[int] | None, Field(description="schedule: only these items (the only way to place a past session).")] = None,
     days: Annotated[int | None, Field(description="shift: how many days later, 1-365. Required for shift.")] = None,
     from_day: Annotated[str | None, Field(description='shift: move everything not done from this day on, "YYYY-MM-DD". Defaults to today.')] = None,
     day: Annotated[str | None, Field(description='check_in: the check-in\'s day, "YYYY-MM-DD". Defaults to today.')] = None,
@@ -121,7 +121,8 @@ async def avery_plans(
     reviews and edits in the app. Call action="schedule" only when the user
     asks to put the plan (or a phase, or some items) on the calendar; it turns
     each session into a to-do with a calendar card, and needs a time for each
-    item (its own, or default_start_time).
+    item (its own, or default_start_time). Sessions dated before today are left
+    off unless named in item_ids — a card in the past counts as time spent.
 
     Progress comes back on every read: per item a state (planned, scheduled,
     done, missed, skipped, rest) and per plan the counts, adherence and health.
