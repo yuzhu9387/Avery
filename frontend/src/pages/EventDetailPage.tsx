@@ -3,15 +3,20 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { errorMessage } from '../api/client'
-import { deleteEvent, getEvent, updateEvent } from '../api/events'
+import { deleteEvent, getEvent, getEventSeries, setEventRepeat, updateEvent } from '../api/events'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
+import type { RepeatSpec, SeriesScope } from '../api/types'
+import { RepeatEditor, repeatEditorKey } from '../components/RepeatEditor'
+import { SeriesLists } from '../components/SeriesLists'
+import { useSeriesScope } from '../components/SeriesScopeDialog'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
 import { useTasks } from '../hooks/useTasks'
 import { sourceLabel } from '../lib/cardPopover'
 import { parseLocal, resolveDayTimeRange } from '../lib/datetime'
+import { canRepeatEvent, eventSeriesEntry, specFromRule } from '../lib/repeatDraft'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const toTimeInput = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`
@@ -45,16 +50,26 @@ export default function EventDetailPage() {
   const [tagIdsDraft, setTagIdsDraft] = useState<number[] | null>(null)
 
   const event = useQuery({ queryKey: qk.event(id), queryFn: () => getEvent(id) })
+  const repeatable = !!event.data && canRepeatEvent(event.data)
+  const inSeries = event.data?.repeat_rule_id != null
+  // The series' rule (for the Repeat row) and its other occurrences (Upcoming / Past).
+  const series = useQuery({
+    queryKey: qk.eventSeries(id),
+    queryFn: () => getEventSeries(id),
+    enabled: repeatable,
+  })
+  // Edits and the delete of a series occurrence ask how far they reach.
+  const { ask, dialog } = useSeriesScope(inSeries, 'event')
   // The to-dos this time could have been spent on. Peers: linking only records it.
   const tasksQuery = useTasks({ include_archived: false })
 
   const saveLink = useMutation({
-    mutationFn: (body: { task_id: number | null }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { task_id: number | null }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const remove = useMutation({
-    mutationFn: () => deleteEvent(id),
+    mutationFn: (scope: SeriesScope) => deleteEvent(id, scope),
     onSuccess: () => {
       invalidateCalendar(queryClient)
       navigate('/')
@@ -64,23 +79,33 @@ export default function EventDetailPage() {
   // `updateEvent` isn't wrapped by `useEventMutations`, so this page wires its own
   // invalidation through the same shared helper every other write uses.
   const saveTimes = useMutation({
-    mutationFn: (body: { start_at: string; end_at: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { start_at: string; end_at: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveName = useMutation({
-    mutationFn: (body: { title: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { title: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveTags = useMutation({
-    mutationFn: (body: { tag_ids: number[] }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { tag_ids: number[] }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
   const saveNotes = useMutation({
-    mutationFn: (body: { notes: string }) => updateEvent(id, body),
+    mutationFn: ({ body, scope }: { body: { notes: string }; scope: SeriesScope }) => updateEvent(id, body, scope),
     onSuccess: () => invalidateCalendar(queryClient),
+  })
+
+  // Start, change (whole series) or stop the repeat. A change can remove the very
+  // occurrence on screen; the server then names the nearest one to show instead.
+  const setRepeat = useMutation({
+    mutationFn: (spec: RepeatSpec | null) => setEventRepeat(id, spec),
+    onSuccess: (result) => {
+      invalidateCalendar(queryClient)
+      if (result.item_id !== id) navigate(result.item_id ? `/events/${result.item_id}` : '/')
+    },
   })
 
   if (event.isLoading) return <p className="p-6 text-sm text-ink-faint">Loading…</p>
@@ -142,12 +167,14 @@ export default function EventDetailPage() {
     // this should never see changed text, but a mutation guard costs nothing.
     if (isRoutine) return
     const trimmed = displayName.trim()
-    if (trimmed && trimmed !== data.title) saveName.mutate({ title: trimmed })
+    if (trimmed && trimmed !== data.title)
+      ask({ run: (scope) => saveName.mutate({ body: { title: trimmed }, scope }), cancel: () => setNameDraft(null) })
   }
 
   const commitNotes = () => {
     if (isRoutine) return
-    if (displayNotes !== data.notes) saveNotes.mutate({ notes: displayNotes })
+    if (displayNotes !== data.notes)
+      ask({ run: (scope) => saveNotes.mutate({ body: { notes: displayNotes }, scope }), cancel: () => setNotesDraft(null) })
   }
 
   const toggleTag = (tagId: number) => {
@@ -159,10 +186,14 @@ export default function EventDetailPage() {
     // flight and is dropped once the server copy agrees; a failed save also drops
     // it, so the chips fall back to what is actually stored.
     setTagIdsDraft(next)
-    saveTags.mutate(
-      { tag_ids: next },
-      { onSettled: () => setTagIdsDraft((cur) => (cur === next ? null : cur)) },
-    )
+    ask({
+      run: (scope) =>
+        saveTags.mutate(
+          { body: { tag_ids: next }, scope },
+          { onSettled: () => setTagIdsDraft((cur) => (cur === next ? null : cur)) },
+        ),
+      cancel: () => setTagIdsDraft(null),
+    })
   }
 
   const commitTimes = () => {
@@ -172,7 +203,14 @@ export default function EventDetailPage() {
     const savedStart = start.getHours() * 60 + start.getMinutes()
     const savedEnd = end.getHours() * 60 + end.getMinutes()
     if (startMinutes === savedStart && endMinutes === savedEnd) return
-    saveTimes.mutate(resolveDayTimeRange(day, startMinutes, endMinutes))
+    const body = resolveDayTimeRange(day, startMinutes, endMinutes)
+    ask({
+      run: (scope) => saveTimes.mutate({ body, scope }),
+      cancel: () => {
+        setStartMinutes(savedStart)
+        setEndMinutes(savedEnd)
+      },
+    })
   }
 
   return (
@@ -283,6 +321,27 @@ export default function EventDetailPage() {
           />
           {saveTimes.isPending && <span className="text-xs text-ink-faint">Saving…</span>}
         </dd>
+        {/* Only events the user made repeat: the routine and synced calendars own
+         *  their own schedules. */}
+        {repeatable && (
+          <>
+            <dt className="text-ink-faint">Repeat</dt>
+            <dd>
+              {series.isLoading ? (
+                <span className="text-ink-faint">…</span>
+              ) : (
+                <RepeatEditor
+                  key={repeatEditorKey(specFromRule(series.data?.rule))}
+                  saved={specFromRule(series.data?.rule)}
+                  day={data.repeat_index_date ?? data.start_at.slice(0, 10)}
+                  pending={setRepeat.isPending}
+                  error={setRepeat.isError ? errorMessage(setRepeat.error) : null}
+                  onSave={(spec) => setRepeat.mutate(spec)}
+                />
+              )}
+            </dd>
+          </>
+        )}
         <dt className="text-ink-faint">Categories</dt>
         <dd>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -350,7 +409,10 @@ export default function EventDetailPage() {
             aria-label="Time spent on"
             value={data.task_id ?? ''}
             disabled={saveLink.isPending}
-            onChange={(e) => saveLink.mutate({ task_id: e.target.value === '' ? null : Number(e.target.value) })}
+            onChange={(e) => {
+              const body = { task_id: e.target.value === '' ? null : Number(e.target.value) }
+              ask({ run: (scope) => saveLink.mutate({ body, scope }) })
+            }}
             className="max-w-full rounded-[8px] px-2 py-1 text-sm"
             style={{ background: 'var(--surface)' }}
           >
@@ -389,6 +451,15 @@ export default function EventDetailPage() {
             </>
           )}
         </dl>
+        {series.data?.rule && (
+          <SeriesLists
+            upcoming={series.data.upcoming.map(eventSeriesEntry)}
+            past={series.data.past.map(eventSeriesEntry)}
+            missedLabel={null}
+            busy={complete.isPending || uncomplete.isPending}
+            onToggle={(entry) => (entry.done ? uncomplete.mutate(entry.id) : complete.mutate(entry.id))}
+          />
+        )}
       </section>
 
       <div className="mt-6">
@@ -397,7 +468,9 @@ export default function EventDetailPage() {
           className="rounded-[8px] px-3 py-1.5 text-sm transition-colors hover:bg-[var(--blush)]/40"
           style={{ color: 'var(--over)' }}
           disabled={remove.isPending}
-          onClick={() => remove.mutate()}
+          onClick={() =>
+            ask({ run: (scope) => remove.mutate(scope), title: 'Delete repeating event', confirmLabel: 'Delete' })
+          }
         >
           {remove.isPending ? 'Deleting…' : 'Delete'}
         </button>
@@ -414,6 +487,8 @@ export default function EventDetailPage() {
           {errorMessage(remove.error)}
         </p>
       )}
+
+      {dialog}
     </div>
   )
 }
