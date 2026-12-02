@@ -12,7 +12,7 @@ import {
 } from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
-import type { Task, TaskPatch } from '../api/types'
+import type { SeriesScope, Task, TaskPatch } from '../api/types'
 
 export function useTasks(params?: Record<string, unknown>) {
   return useQuery({ queryKey: qk.tasks(params), queryFn: () => listTasks(params) })
@@ -48,7 +48,8 @@ export function useCreateTask() {
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: TaskPatch }) => updateTask(id, body),
+    mutationFn: ({ id, body, scope }: { id: number; body: TaskPatch; scope?: SeriesScope }) =>
+      updateTask(id, body, scope),
     onSuccess: (_data, { id }) => {
       invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })
@@ -62,10 +63,13 @@ export function useUpdateTask() {
 export function useArchiveTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => archiveTask(id),
-    onSuccess: (_data, id) => {
+    // A bare id archives one task; `{id, scope}` reaches further along a series.
+    mutationFn: (arg: number | { id: number; scope?: SeriesScope }) =>
+      typeof arg === 'number' ? archiveTask(arg) : archiveTask(arg.id, arg.scope),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: qk.task(id) })
+      // Every occurrence's page may have changed with a series scope.
+      queryClient.invalidateQueries({ queryKey: ['task'] })
       queryClient.invalidateQueries({ queryKey: ['week'] })
       queryClient.invalidateQueries({ queryKey: ['evaluate'] })
     },

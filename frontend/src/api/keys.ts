@@ -5,6 +5,9 @@ export const qk = {
   tasks: (params?: Record<string, unknown>) => ['tasks', params ?? {}] as const,
   task: (id: number) => ['task', id] as const,
   taskStats: (id: number) => ['task', id, 'stats'] as const,
+  // Under the 'task' / 'events' prefixes so invalidateCalendar refreshes them too.
+  taskSeries: (id: number) => ['task', id, 'series'] as const,
+  eventSeries: (id: number) => ['events', 'series', id] as const,
   events: (params?: Record<string, unknown>) => ['events', params ?? {}] as const,
   event: (id: number) => ['events', 'one', id] as const,
   week: (day: string) => ['week', day] as const,

@@ -31,6 +31,11 @@ export interface Task {
   updated_at: string
   sort_order: number
   custom_fields: Record<string, CustomFieldValue>
+  /** Set on an occurrence of a repeating series (the rule, and the day it was made
+   *  for); `repeat_detached` once it was edited on its own. */
+  repeat_rule_id?: number | null
+  repeat_index_date?: string | null
+  repeat_detached?: boolean
 }
 
 export type CustomFieldValue = string | number | boolean | string[]
@@ -183,6 +188,48 @@ export interface AveryEvent {
   all_day: boolean
   notes: string
   completed_at: string | null
+  /** Set on an occurrence of a repeating series (the rule, and the day it was made
+   *  for); `repeat_detached` once it was edited on its own. */
+  repeat_rule_id?: number | null
+  repeat_index_date?: string | null
+  repeat_detached?: boolean
+}
+
+export type RepeatFreq = 'daily' | 'weekly' | 'monthly'
+
+/** How a series repeats; it starts on the item's own day. */
+export interface RepeatSpec {
+  freq: RepeatFreq
+  interval: number
+  /** ISO weekdays, 1 = Mon .. 7 = Sun (weekly). */
+  weekdays: number[]
+  /** Day of the month (monthly); months without it are skipped. */
+  month_day: number | null
+  /** Last day (inclusive), or null for never. */
+  until: string | null
+}
+
+export interface RepeatRule extends RepeatSpec {
+  id: number
+  kind: 'event' | 'task'
+  starts_on: string
+  reminder_offsets: number[]
+}
+
+/** How far an edit or delete of a series occurrence reaches. */
+export type SeriesScope = 'this' | 'following' | 'all'
+
+export interface RepeatChange {
+  rule: RepeatRule | null
+  /** The occurrence to show now (the edited one unless the change removed it). */
+  item_id: number | null
+}
+
+/** A series' other occurrences: the next 10 and the last 10. */
+export interface Series<T> {
+  rule: RepeatRule | null
+  upcoming: T[]
+  past: T[]
 }
 
 export interface RoutineBlock {
