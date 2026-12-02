@@ -97,7 +97,13 @@ export function CardPopover({ item, onClose }: { item: CalendarItem; onClose: ()
   const today = formatDate(new Date())
 
   return (
-    <AnchoredPanel anchor={`[data-event-id="${item.id}"]`} width={360} label={item.title} onClose={onClose}>
+    <AnchoredPanel
+      anchor={`[data-event-id="${item.id}"]`}
+      width={360}
+      label={item.title}
+      onClose={onClose}
+      consumeOutsideClick
+    >
       <div className="-mt-1 mb-2 flex justify-end gap-0.5">
         <IconButton label={isTask ? 'Open the task' : 'Edit'} onClick={() => navigate(page)}>✎</IconButton>
         {isTask ? (

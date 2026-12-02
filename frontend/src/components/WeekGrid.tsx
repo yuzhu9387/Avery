@@ -336,6 +336,10 @@ export function WeekGrid({
                 <button
                   key={`allday-${event.id}`}
                   type="button"
+                  // The popover anchors here, and a second click closes it rather
+                  // than counting as an outside click.
+                  data-event-id={event.id}
+                  data-panel-anchor=""
                   onClick={() => onOpen(event)}
                   className="mt-0.5 block w-full truncate rounded-[4px] px-1 text-left text-[9px] font-medium leading-[14px] text-white"
                   style={{

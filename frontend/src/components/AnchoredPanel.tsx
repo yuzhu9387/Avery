@@ -46,12 +46,18 @@ export function AnchoredPanel({
   label,
   onClose,
   children,
+  consumeOutsideClick = false,
 }: {
   anchor: string
   width?: number
   label: string
   onClose: () => void
   children: ReactNode
+  /** When true, a press outside the panel only closes it: the press (and the click
+   *  it becomes) is swallowed, so whatever sits underneath — an empty calendar slot,
+   *  a day cell — does not also act on it. Presses on `[data-panel-anchor]` elements
+   *  still go through, so another card can swap the panel. */
+  consumeOutsideClick?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<PanelBox | null>(null)
@@ -95,14 +101,27 @@ export function AnchoredPanel({
       // A click on the anchor itself (or another block) is handled by its own
       // button; closing here first would just re-open the panel.
       if ((target as Element).closest?.('[data-panel-anchor]')) return
+      if (consumeOutsideClick) {
+        // Capture phase on window runs before any handler on the page, so stopping
+        // here keeps the press from reaching them; the click that follows the press
+        // is swallowed too (briefly — a press that never becomes a click must not
+        // leave a trap for an unrelated click later).
+        e.stopPropagation()
+        const swallow = (ev: Event) => {
+          ev.stopPropagation()
+          ev.preventDefault()
+        }
+        window.addEventListener('click', swallow, { capture: true, once: true })
+        window.setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 600)
+      }
       onClose()
     }
-    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('pointerdown', onDown, { capture: consumeOutsideClick })
     return () => {
       stopEscape()
-      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerdown', onDown, { capture: consumeOutsideClick })
     }
-  }, [onClose])
+  }, [onClose, consumeOutsideClick])
 
   return (
     <div
