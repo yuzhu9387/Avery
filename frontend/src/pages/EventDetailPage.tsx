@@ -6,6 +6,7 @@ import { errorMessage } from '../api/client'
 import { deleteEvent, getEvent, updateEvent } from '../api/events'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
+import { RemindersRow } from '../components/RemindersRow'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
@@ -98,6 +99,7 @@ export default function EventDetailPage() {
   // once. `routine_block_id` is always set alongside this (see
   // `services/routines.py`'s `materialize_week`), so the two checks agree.
   const isRoutine = data.source === 'routine'
+  const canRemind = data.source === 'manual' || data.source === 'agent'
 
   // "Adjusting state during rendering" (a React-documented pattern): when the
   // loaded event changes, re-derive the time drafts from its data before this
@@ -283,6 +285,9 @@ export default function EventDetailPage() {
           />
           {saveTimes.isPending && <span className="text-xs text-ink-faint">Saving…</span>}
         </dd>
+        {/* Routine occurrences are regenerated from their block, and Google/Lark
+         *  events have their provider's own reminders: neither can carry one. */}
+        {canRemind && <RemindersRow target={{ event_id: data.id }} />}
         <dt className="text-ink-faint">Categories</dt>
         <dd>
           <div className="flex flex-wrap items-center gap-1.5">
