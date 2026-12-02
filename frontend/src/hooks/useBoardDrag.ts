@@ -68,6 +68,9 @@ export function useBoardDrag({
     const body = document.body
     const prev = { select: body.style.userSelect, cursor: body.style.cursor }
     const noSelect = (ev: Event) => ev.preventDefault()
+    // A native anchor/image drag would fire pointercancel and kill this gesture.
+    const noNativeDrag = (ev: Event) => ev.preventDefault()
+    document.addEventListener('dragstart', noNativeDrag)
     let stopEscape: (() => void) | null = null
 
     const swallowClick = () => {
@@ -85,6 +88,7 @@ export function useBoardDrag({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
       document.removeEventListener('selectstart', noSelect)
+      document.removeEventListener('dragstart', noNativeDrag)
       stopEscape?.()
       body.style.userSelect = prev.select
       body.style.cursor = prev.cursor
@@ -102,7 +106,14 @@ export function useBoardDrag({
         window.getSelection()?.removeAllRanges()
         stopEscape = listenEscape(document, () => {
           end()
-          swallowClick()
+          // The button is still down: the click comes at its release, not now.
+          const arm = () => {
+            window.removeEventListener('pointerup', arm, true)
+            window.removeEventListener('pointercancel', arm, true)
+            swallowClick()
+          }
+          window.addEventListener('pointerup', arm, true)
+          window.addEventListener('pointercancel', arm, true)
         })
       }
       const zone = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-board-group]')

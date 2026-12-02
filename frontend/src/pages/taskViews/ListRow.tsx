@@ -79,6 +79,7 @@ export function ListRow({
           </button>
           <Link
             to={`/tasks/${task.id}`}
+            draggable={false}
             className={`min-w-0 flex-1 truncate text-sm hover:underline ${
               done ? 'text-ink-faint line-through' : 'text-ink'
             }`}
