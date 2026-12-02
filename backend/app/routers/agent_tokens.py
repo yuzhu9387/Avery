@@ -2,15 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.deps import get_current_user
+from app.deps import get_cookie_user
 from app.models import User
 from app.schemas.agent_token import AgentTokenCreate, AgentTokenIssued, AgentTokenOut
 from app.services import agent_auth
 
-# Cookie-authenticated only: these are managed from the Avery UI by the human
-# who owns the account, not by the agent tokens themselves — an agent token
-# minting more agent tokens would make revocation meaningless, since a caller
-# that got compromised could just re-arm itself.
+# Cookie-authenticated only, enforced by get_cookie_user (any Bearer header is
+# a 403): these are managed from the Avery UI by the human who owns the
+# account, not by the agent tokens themselves — an agent token minting more
+# agent tokens would make revocation meaningless, since a caller that got
+# compromised could just re-arm itself.
 router = APIRouter(prefix="/api/agent-tokens", tags=["agent-tokens"])
 
 
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/api/agent-tokens", tags=["agent-tokens"])
 async def issue_agent_token(
     data: AgentTokenCreate,
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
 ):
     row, plaintext = await agent_auth.issue(
         session, user, name=data.name, workspace=data.workspace
@@ -39,7 +40,7 @@ async def issue_agent_token(
 @router.get("", response_model=list[AgentTokenOut])
 async def list_agent_tokens(
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
 ):
     return await agent_auth.list_for_user(session, user)
 
@@ -48,7 +49,7 @@ async def list_agent_tokens(
 async def revoke_agent_token(
     token_id: int,
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
 ):
     revoked = await agent_auth.revoke(session, user, token_id)
     if not revoked:

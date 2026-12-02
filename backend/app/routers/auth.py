@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_session
-from app.deps import get_current_user
+from app.deps import get_cookie_user, get_current_user
 from app.models import User
 from app.schemas.auth import (
     LoginIn,
@@ -98,7 +98,7 @@ async def me(request: Request, db: AsyncSession = Depends(get_session)):
 async def update_me(
     data: MeUpdate,
     db: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
 ):
     try:
         user = await auth_service.update_profile(db, user, name=data.name, email=data.email)
@@ -111,7 +111,7 @@ async def update_me(
 async def update_password(
     data: PasswordUpdate,
     db: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
 ):
     try:
         user = await auth_service.change_password(
@@ -360,9 +360,14 @@ async def list_integrations(
 
 
 @integrations_router.get("/{provider}/authorize")
-async def authorize_calendar(provider: str, user: User = Depends(get_current_user)):
+async def authorize_calendar(provider: str, user: User = Depends(get_cookie_user)):
     """Start the calendar consent. Auth required — the consent attaches to *this*
-    account, so there has to be one before the round-trip begins."""
+    account, so there has to be one before the round-trip begins.
+
+    Cookie-only (get_cookie_user): a consent is something the account owner
+    grants in their own browser, and the state minted here is what lets a
+    callback attach a calendar *and* a sign-in identity to an account. No agent
+    has a use for one, so no agent token may mint one."""
     spec = _provider_or_404(provider)
     if not spec.get("calendar_scope"):
         raise HTTPException(
@@ -375,11 +380,15 @@ async def authorize_calendar(provider: str, user: User = Depends(get_current_use
 @integrations_router.delete("/{provider}/calendar", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_calendar(
     provider: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_cookie_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Drops the tokens. Sign-in is untouched: `users.google_sub` stays, so the
-    account can still be signed into with Google afterwards."""
+    account can still be signed into with Google afterwards.
+
+    Cookie-only (get_cookie_user): this withdraws a consent the human granted,
+    and only the human can grant it again, so an agent token must not be able
+    to remove it."""
     _provider_or_404(provider)
     await calendar_links.delete_connection(db, user.id, provider)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
