@@ -12,7 +12,7 @@ import { useViewSettings } from '../hooks/useViewSettings'
 import { formatDate } from '../lib/datetime'
 import type { BoardContext } from '../lib/taskBoard/derive'
 import { boardFields } from '../lib/taskBoard/fields'
-import { applyFilters, applyStatus } from '../lib/taskBoard/filter'
+import { applyFilters, applyStatus, isActiveCondition } from '../lib/taskBoard/filter'
 import { sortTasks } from '../lib/taskBoard/sort'
 import { DateView } from './taskViews/DateView'
 import { GanttView } from './taskViews/GanttView'
@@ -67,19 +67,21 @@ export default function TasksPage() {
   const columns =
     active === 'kanban'
       ? (viewSettings as Views['kanban']).card_fields
-      : active === 'date'
-        ? undefined
-        : (viewSettings as Views['list']).columns
+      : (viewSettings as Views['list' | 'gantt' | 'date']).columns
   const sortable = active !== 'date' ? (viewSettings as Views['list']) : undefined
 
   const anyLoading = tasksQuery.isLoading || eventsQuery.isLoading || fieldsQuery.isLoading
   const anyError = tasksQuery.isError || eventsQuery.isError
 
-  const viewProps = { tasks: visible, fields, ctx, settings: viewSettings, onSettings }
+  const filtering = viewSettings.filters.some((c) => isActiveCondition(c, fields, ctx))
+  const viewProps = { tasks: visible, fields, ctx, settings: viewSettings, filtering, onSettings }
+  // Kanban and Gantt are framed boards that fill the panel below the toolbar and
+  // scroll inside; List and Date flow with the page.
+  const framed = active === 'kanban' || active === 'gantt'
 
   return (
-    <div className="p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div className={framed ? 'flex h-full flex-col p-6' : 'p-6'}>
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
         <ViewTabs active={active} onChange={(v) => update((d) => ({ ...d, active_view: v }))} />
         <Toolbar
           view={active}
@@ -104,10 +106,11 @@ export default function TasksPage() {
       {anyError && <p className="text-sm text-ink-faint">Couldn't load tasks.</p>}
 
       {!anyLoading && !anyError && (
-        <>
+        <div className={framed ? 'flex min-h-0 flex-1 flex-col' : undefined}>
           {active === 'date' ? (
             <DateView
               {...viewProps}
+              settings={viewSettings as Views['date']}
               status={settings.status}
               onStatus={(status) => update((d) => ({ ...d, status }))}
             />
@@ -118,7 +121,7 @@ export default function TasksPage() {
           ) : (
             <GanttView {...viewProps} settings={viewSettings as Views['gantt']} />
           )}
-        </>
+        </div>
       )}
     </div>
   )

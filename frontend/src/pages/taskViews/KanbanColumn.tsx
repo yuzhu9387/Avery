@@ -32,17 +32,24 @@ export function KanbanColumn({
   return (
     <section
       aria-label={group.label}
-      className={`flex shrink-0 flex-col rounded-[12px] border border-line bg-[var(--bg)] ${group.muted ? 'opacity-60' : ''}`}
+      className={`flex min-h-0 shrink-0 flex-col rounded-[10px] bg-[var(--bg)] ${group.muted ? 'opacity-60' : ''}`}
       style={{ width: COLUMN_WIDTH }}
     >
-      <div data-board-group={group.key} data-board-edge="start" className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-ink">
+      <div
+        data-board-group={group.key}
+        data-board-edge="start"
+        className="flex shrink-0 items-center gap-2 px-3 py-2 text-sm font-medium text-ink"
+      >
         {group.colorVar && <span className="size-2 shrink-0 rounded-full" style={{ background: group.colorVar }} aria-hidden />}
         <span className="min-w-0 truncate" style={group.overdue ? { color: 'var(--over)' } : undefined}>
           {group.label}
         </span>
         <span className="text-xs font-normal text-ink-faint">{group.tasks.length}</span>
       </div>
-      <div data-board-group={group.key} className="relative flex min-h-16 flex-1 flex-col gap-2 px-2 pb-2">
+      <div
+        data-board-group={group.key}
+        className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-y-contain px-2 pb-2"
+      >
         {at === 0 && group.tasks.length === 0 && <InsertionLine at="before" />}
         {group.tasks.map((task, i) => (
           <TaskCard

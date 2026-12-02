@@ -125,7 +125,7 @@ function ValueEditor({
           type="text"
           maxLength={MAX_TEXT_FILTER_LENGTH}
           aria-label="Value"
-          className={`${CONTROL} min-w-0 flex-1`}
+          className={`${CONTROL} w-full min-w-0`}
           value={typeof row.value === 'string' ? row.value : ''}
           onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
         />
@@ -135,7 +135,7 @@ function ValueEditor({
         <input
           type="number"
           aria-label="Value"
-          className={`${CONTROL} w-24`}
+          className={`${CONTROL} w-24 min-w-0 max-w-full`}
           value={typeof row.value === 'number' ? row.value : ''}
           onChange={(e) => onChange(Number.isNaN(e.target.valueAsNumber) ? undefined : e.target.valueAsNumber)}
         />
@@ -174,7 +174,7 @@ export function FilterPanel({
   const update = (r: DraftRow, next: DraftRow) => commit(rows.map((x) => (x.rid === r.rid ? next : x)))
 
   return (
-    <div className="w-[30rem] max-w-[85vw] px-3 py-2">
+    <div className="w-[37rem] max-w-[calc(100vw-2rem)] px-3 py-2">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="text-sm font-medium text-ink">Filter</h2>
         <button
@@ -192,11 +192,13 @@ export function FilterPanel({
           const active = isActiveRow(r, fields, ctx)
           return (
             <div key={r.rid} className={`flex flex-col gap-1 ${active ? '' : 'opacity-60'}`}>
-              <div className="flex items-center gap-1.5">
+              {/* Fixed field and operator columns keep rows aligned; the value column
+               *  takes the rest and wraps inside itself, so nothing spills out of the panel. */}
+              <div className="grid grid-cols-[1rem_minmax(0,9rem)_minmax(0,8.5rem)_minmax(0,1fr)_auto] items-center gap-1.5">
                 <span className="text-xs text-ink-faint">If</span>
                 <select
                   aria-label="Field"
-                  className={CONTROL}
+                  className={`${CONTROL} w-full min-w-0`}
                   value={r.field}
                   onChange={(e) => {
                     const f = offered.find((x) => x.key === e.target.value)
@@ -212,10 +214,10 @@ export function FilterPanel({
                     </option>
                   ))}
                 </select>
-                {field && (
+                {field ? (
                   <select
                     aria-label="Operator"
-                    className={CONTROL}
+                    className={`${CONTROL} w-full min-w-0`}
                     value={r.op}
                     onChange={(e) => update(r, changeOp(r, e.target.value as FilterOp))}
                   >
@@ -225,20 +227,26 @@ export function FilterPanel({
                       </option>
                     ))}
                   </select>
+                ) : (
+                  <span />
                 )}
-                {field && needsValue(r.op) && field.kind !== 'priority' && field.kind !== 'category' &&
-                  field.kind !== 'single_select' && field.kind !== 'multi_select' && (
-                    <ValueEditor row={r} field={field} onChange={(v) => update(r, withValue(r, v))} />
-                  )}
-                {!active && <span className="ml-auto text-xs text-ink-faint">Incomplete</span>}
-                <button
-                  type="button"
-                  aria-label="Remove condition"
-                  onClick={() => commit(rows.filter((x) => x.rid !== r.rid))}
-                  className={`${active ? 'ml-auto' : ''} px-1 text-ink-faint hover:text-ink`}
-                >
-                  ×
-                </button>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {field && needsValue(r.op) && field.kind !== 'priority' && field.kind !== 'category' &&
+                    field.kind !== 'single_select' && field.kind !== 'multi_select' && (
+                      <ValueEditor row={r} field={field} onChange={(v) => update(r, withValue(r, v))} />
+                    )}
+                </div>
+                <div className="flex items-center gap-1">
+                  {!active && <span className="text-xs text-ink-faint">Incomplete</span>}
+                  <button
+                    type="button"
+                    aria-label="Remove condition"
+                    onClick={() => commit(rows.filter((x) => x.rid !== r.rid))}
+                    className="px-1 text-ink-faint hover:text-ink"
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
               {field && needsValue(r.op) &&
                 (field.kind === 'priority' || field.kind === 'category' ||

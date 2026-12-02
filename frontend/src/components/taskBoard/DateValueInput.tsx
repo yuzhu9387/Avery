@@ -1,7 +1,8 @@
 import type { DateFilterValue, RelativeDateValue } from '../../api/types'
 import { clampN, dateModeValue, RELATIVE_LABELS } from '../../lib/taskBoard/filterRows'
 
-const CONTROL = 'rounded-[6px] border border-line bg-surface px-2 py-1 text-sm text-ink'
+// min-w-0/max-w-full: the controls shrink to fit a narrow value column instead of spilling out.
+const CONTROL = 'min-w-0 max-w-full rounded-[6px] border border-line bg-surface px-2 py-1 text-sm text-ink'
 
 /** Exact date (native `YYYY-MM-DD` input) or one of the relative choices; N-day kinds also take `n` (1-365). */
 export function DateValueInput({

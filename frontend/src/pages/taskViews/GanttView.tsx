@@ -1,25 +1,23 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { GanttViewSettings } from '../../api/types'
+import { useSwipeGuard } from '../../hooks/useSwipeGuard'
 import { useTags } from '../../hooks/useTags'
-import { ganttBar, monthHeaders, timelineColumns, timelineRange, type GanttScale } from '../../lib/taskBoard/gantt'
+import { ganttBar, monthHeaders, timelineColumns, timelineRange, withMinimumReach } from '../../lib/taskBoard/gantt'
 import { dayCenter, flattenRows, initialScrollLeft, tableNaturalWidth } from '../../lib/taskBoard/ganttLayout'
-import { groupTasks } from '../../lib/taskBoard/group'
+import { groupTasks, visibleGroups } from '../../lib/taskBoard/group'
 import { GanttTableBody, GanttTableHeader } from './GanttTable'
 import { GanttTimelineBody, GanttTimelineHeader } from './GanttTimeline'
 import type { TaskViewProps } from './types'
 
 const STRIP_WIDTH = 32
 
-const SCALES: { value: GanttScale; label: string }[] = [
-  { value: 'days', label: 'Days' },
-  { value: 'weeks', label: 'Weeks' },
-  { value: 'months', label: 'Months' },
-]
-
 /** Table on the left, timeline on the right, in one scroll container so rows stay
- *  aligned. The table is sticky on the left; the page itself never scrolls sideways. */
-export function GanttView({ tasks, fields, ctx, settings, onSettings }: TaskViewProps<GanttViewSettings>) {
+ *  aligned. The table is sticky on the left; the page itself never scrolls sideways.
+ *  The container fills the height it is given and scrolls inside it; a sideways
+ *  swipe never turns into the browser's back/forward. The Days/Weeks/Months switch
+ *  lives in the toolbar. */
+export function GanttView({ tasks, fields, ctx, settings, filtering, onSettings }: TaskViewProps<GanttViewSettings>) {
   const tagsQuery = useTags(true)
   // Group collapse is local: the backend's strict Gantt schema has no key for it.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -36,12 +34,15 @@ export function GanttView({ tasks, fields, ctx, settings, onSettings }: TaskView
     [settings.columns, fields],
   )
   const groups = useMemo(
-    () => groupTasks(tasks, settings.group_by, { tags: tagsQuery.data ?? [], fields, ctx }),
-    [tasks, settings.group_by, tagsQuery.data, fields, ctx],
+    () => visibleGroups(groupTasks(tasks, settings.group_by, { tags: tagsQuery.data ?? [], fields, ctx }), filtering),
+    [tasks, settings.group_by, tagsQuery.data, fields, ctx, filtering],
   )
   const rows = useMemo(() => flattenRows(groups, collapsed), [groups, collapsed])
   const bars = useMemo(() => new Map(tasks.map((t) => [t.id, ganttBar(t, ctx)])), [tasks, ctx])
-  const range = useMemo(() => timelineRange([...bars.values()], ctx.today), [bars, ctx.today])
+  const range = useMemo(
+    () => withMinimumReach(timelineRange([...bars.values()], ctx.today), ctx.today, settings.scale),
+    [bars, ctx.today, settings.scale],
+  )
   const timeCols = useMemo(() => timelineColumns(range, settings.scale), [range, settings.scale])
   const months = useMemo(() => monthHeaders(range), [range])
 
@@ -64,6 +65,7 @@ export function GanttView({ tasks, fields, ctx, settings, onSettings }: TaskView
     const tableWidth = tableRef.current?.offsetWidth ?? 0
     el.scrollLeft = initialScrollLeft(latest.current.todayX, el.clientWidth - tableWidth)
   }, [settings.scale, tagsQuery.isLoading])
+  useSwipeGuard(scrollRef, !tagsQuery.isLoading)
 
   if (tagsQuery.isLoading) return <p className="text-sm text-ink-faint">Loading tasks…</p>
 
@@ -76,87 +78,68 @@ export function GanttView({ tasks, fields, ctx, settings, onSettings }: TaskView
     })
 
   return (
-    <div>
-      <div className="mb-2 flex justify-end">
-        <div role="group" aria-label="Timeline scale" className="flex rounded-[8px] border border-line p-0.5 text-xs">
-          {SCALES.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              aria-pressed={settings.scale === s.value}
-              onClick={() => onSettings({ scale: s.value })}
-              className={`rounded-[6px] px-2.5 py-1 ${
-                settings.scale === s.value ? 'bg-[var(--pale)] text-ink' : 'text-ink-muted hover:text-ink'
-              }`}
+    <div
+      ref={scrollRef}
+      className="min-h-0 overflow-auto overscroll-x-none rounded-[12px] border border-line bg-surface"
+      style={{ containerType: 'inline-size' }}
+    >
+      <div style={{ width: 'max-content', minWidth: '100%' }}>
+        <div className="sticky top-0 z-30 flex bg-surface">
+          {showTable && (
+            <div
+              ref={tableHeadRef}
+              className="sticky left-0 z-20 shrink-0 overflow-hidden border-r border-line-strong bg-surface"
+              style={{ width: tableWidth }}
             >
-              {s.label}
-            </button>
-          ))}
+              <GanttTableHeader columns={columns} onCollapse={() => onSettings({ table_collapsed: true })} />
+            </div>
+          )}
+          {collapsedStrip && (
+            <div
+              className="sticky left-0 z-20 shrink-0 border-b border-r border-line border-r-line-strong bg-surface"
+              style={{ width: STRIP_WIDTH }}
+            >
+              <button
+                type="button"
+                aria-label="Expand table"
+                title="Expand table"
+                onClick={() => onSettings({ table_collapsed: false })}
+                className="m-1 rounded px-1.5 text-sm text-ink-muted hover:bg-[var(--pale)]/50 hover:text-ink"
+              >
+                »
+              </button>
+            </div>
+          )}
+          <GanttTimelineHeader columns={timeCols} months={months} scale={settings.scale} />
         </div>
-      </div>
-      <div
-        ref={scrollRef}
-        className="overflow-auto rounded-[12px] border border-line bg-surface"
-        style={{ maxHeight: 'calc(100vh - 14rem)', containerType: 'inline-size' }}
-      >
-        <div style={{ width: 'max-content', minWidth: '100%' }}>
-          <div className="sticky top-0 z-30 flex bg-surface">
-            {showTable && (
-              <div
-                ref={tableHeadRef}
-                className="sticky left-0 z-20 shrink-0 overflow-hidden border-r border-line-strong bg-surface"
-                style={{ width: tableWidth }}
-              >
-                <GanttTableHeader columns={columns} onCollapse={() => onSettings({ table_collapsed: true })} />
-              </div>
-            )}
-            {collapsedStrip && (
-              <div
-                className="sticky left-0 z-20 shrink-0 border-b border-r border-line border-r-line-strong bg-surface"
-                style={{ width: STRIP_WIDTH }}
-              >
-                <button
-                  type="button"
-                  aria-label="Expand table"
-                  title="Expand table"
-                  onClick={() => onSettings({ table_collapsed: false })}
-                  className="m-1 rounded px-1.5 text-sm text-ink-muted hover:bg-[var(--pale)]/50 hover:text-ink"
-                >
-                  »
-                </button>
-              </div>
-            )}
-            <GanttTimelineHeader columns={timeCols} months={months} scale={settings.scale} />
-          </div>
-          <div className="flex">
-            {showTable && (
-              <div
-                ref={tableRef}
-                className="sticky left-0 z-20 shrink-0 overflow-x-auto border-r border-line-strong bg-surface"
-                style={{ width: tableWidth }}
-                onScroll={(e) => {
-                  if (tableHeadRef.current) tableHeadRef.current.scrollLeft = e.currentTarget.scrollLeft
-                }}
-              >
-                <GanttTableBody rows={rows} columns={columns} ctx={ctx} onToggleGroup={toggleGroup} />
-              </div>
-            )}
-            {collapsedStrip && (
-              <div className="sticky left-0 z-20 shrink-0 border-r border-line-strong bg-surface" style={{ width: STRIP_WIDTH }} />
-            )}
-            <GanttTimelineBody
-              rows={rows}
-              bars={bars}
-              columns={timeCols}
-              scale={settings.scale}
-              today={ctx.today}
-              color={settings.color}
-              workingDaysOnly={settings.working_days_only}
-              timelineMode={timelineMode}
-              groupLabels={showTable ? null : { left: collapsedStrip ? STRIP_WIDTH : 0 }}
-              onToggleGroup={toggleGroup}
-            />
-          </div>
+        <div className="flex">
+          {showTable && (
+            <div
+              ref={tableRef}
+              className="sticky left-0 z-20 shrink-0 overflow-x-auto border-r border-line-strong bg-surface"
+              style={{ width: tableWidth }}
+              onScroll={(e) => {
+                if (tableHeadRef.current) tableHeadRef.current.scrollLeft = e.currentTarget.scrollLeft
+              }}
+            >
+              <GanttTableBody rows={rows} columns={columns} ctx={ctx} onToggleGroup={toggleGroup} />
+            </div>
+          )}
+          {collapsedStrip && (
+            <div className="sticky left-0 z-20 shrink-0 border-r border-line-strong bg-surface" style={{ width: STRIP_WIDTH }} />
+          )}
+          <GanttTimelineBody
+            rows={rows}
+            bars={bars}
+            columns={timeCols}
+            scale={settings.scale}
+            today={ctx.today}
+            color={settings.color}
+            workingDaysOnly={settings.working_days_only}
+            timelineMode={timelineMode}
+            groupLabels={showTable ? null : { left: collapsedStrip ? STRIP_WIDTH : 0 }}
+            onToggleGroup={toggleGroup}
+          />
         </div>
       </div>
     </div>

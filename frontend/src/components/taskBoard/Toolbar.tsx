@@ -8,6 +8,7 @@ import { isActiveCondition } from '../../lib/taskBoard/filter'
 import { IconFilter, IconGear, IconGroup, IconSliders, IconSort, IconStatus, IconTimeline } from '../icons'
 import { FilterPanel } from './FilterPanel'
 import { FieldsPanel } from './FieldsPanel'
+import { GanttScaleToggle } from './GanttScaleToggle'
 import { GanttSettings } from './GanttSettings'
 import { GroupMenu } from './GroupMenu'
 import { NewTaskButton } from './NewTaskButton'
@@ -61,7 +62,8 @@ function MenuButton({
 
 /**
  * Right-hand toolbar: status, filter, sort, group, fields, then New Task.
- * On the Gantt view it also carries the Timeline toggle and the Gantt settings gear.
+ * On the Gantt view it also carries the Days/Weeks/Months switch, the Timeline
+ * toggle and the Gantt settings gear.
  */
 export function Toolbar({
   view,
@@ -89,19 +91,24 @@ export function Toolbar({
   fields: BoardField[]
   filters: FilterCondition[]
   ctx: BoardContext
-  /** Visible field keys of the active view (`card_fields` in Kanban); absent for Date. */
-  columns: string[] | undefined
+  /** Visible field keys of the active view (`card_fields` in Kanban, row fields in Date). */
+  columns: string[]
   onColumns: (cols: string[]) => void
   onSort: (s: SortSpec) => void
   onGroupBy: (key: string) => void
   onFilters: (filters: FilterCondition[]) => void
   /** The Gantt view's own settings; present only on that view. */
-  gantt?: Pick<GanttViewSettings, 'color' | 'working_days_only' | 'timeline_mode'>
+  gantt?: Pick<GanttViewSettings, 'color' | 'working_days_only' | 'timeline_mode' | 'scale'>
   onGantt?: (patch: Partial<GanttViewSettings>) => void
 }) {
   const activeFilters = filters.filter((c) => isActiveCondition(c, fields, ctx)).length
   return (
     <div className="flex items-center gap-1">
+      {view === 'gantt' && gantt && onGantt && (
+        <div className="mr-2">
+          <GanttScaleToggle scale={gantt.scale} onChange={(scale) => onGantt({ scale })} />
+        </div>
+      )}
       <MenuButton label="Status" icon={<IconStatus />}>
         {(close) => (
           <StatusMenu

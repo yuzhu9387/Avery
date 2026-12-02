@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ganttBar, barDays, clipBar, ganttWindow, durationLabel, timelineRange, timelineColumns, monthHeaders, groupSpan } from './gantt'
+import { ganttBar, barDays, clipBar, ganttWindow, durationLabel, timelineRange, timelineColumns, monthHeaders, groupSpan, withMinimumReach } from './gantt'
 import { mkTask, mkEvent, mkCtx } from './helpers.testutil'
 
 describe('ganttBar', () => {
@@ -168,5 +168,28 @@ describe('window clamping', () => {
   it('a clamped range keeps the column count bounded', () => {
     const range = timelineRange([{ start: '0002-12-25', end: '9999-12-31' }], '2026-12-01')
     expect(timelineColumns(range, 'days').length).toBeLessThan(1500)
+  })
+})
+
+describe('withMinimumReach', () => {
+  it('widens a short range to a month back and three months ahead on the days scale', () => {
+    const range = timelineRange([{ start: '2026-12-03', end: '2026-12-05' }], '2026-12-01')
+    expect(withMinimumReach(range, '2026-12-01', 'days')).toEqual({ from: '2026-11-01', to: '2027-03-01' })
+  })
+  it('reaches further on coarser scales, inside the window', () => {
+    expect(withMinimumReach({ from: '2026-11-30', to: '2026-12-02' }, '2026-12-01', 'months')).toEqual({
+      from: '2025-12-01',
+      to: '2028-11-30',
+    })
+  })
+  it('keeps a range that already reaches further', () => {
+    const wide = { from: '2025-06-09', to: '2027-08-04' }
+    expect(withMinimumReach(wide, '2026-12-01', 'days')).toEqual(wide)
+  })
+  it('stays wider than a wide screen at every scale', () => {
+    for (const [scale, px] of [['days', 36], ['weeks', 96], ['months', 120]] as const) {
+      const range = withMinimumReach({ from: '2026-11-30', to: '2026-12-02' }, '2026-12-01', scale)
+      expect(timelineColumns(range, scale).length * px).toBeGreaterThan(2560)
+    }
   })
 })

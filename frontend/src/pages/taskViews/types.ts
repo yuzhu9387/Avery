@@ -8,5 +8,7 @@ export interface TaskViewProps<S = unknown> {
   fields: BoardField[]
   ctx: BoardContext
   settings: S
+  /** At least one filter condition is applied (not counting the status menu). */
+  filtering: boolean
   onSettings: (patch: Partial<S>) => void
 }

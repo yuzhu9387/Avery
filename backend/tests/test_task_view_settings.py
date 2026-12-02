@@ -25,7 +25,7 @@ async def test_defaults_when_nothing_saved(client):
     assert g["columns"] == ["due"] and g["color"] == 0 and g["scale"] == "days"
     assert g["working_days_only"] is False and g["timeline_mode"] is False
     assert g["table_collapsed"] is False
-    assert d["views"]["date"] == {"filters": []}
+    assert d["views"]["date"] == {"filters": [], "columns": ["start", "category"]}
 
 
 async def test_round_trip(client):
@@ -100,7 +100,7 @@ async def test_hidden_field_references_pruned_on_read(client):
                        "card_fields": [ref, "due"]},
             "gantt": {"filters": filt, "sort": {"key": keepref}, "group_by": "due",
                       "columns": [ref]},
-            "date": {"filters": filt},
+            "date": {"filters": filt, "columns": [ref, "category", keepref]},
         }
     }
     assert (await client.put(URL, json=body)).status_code == 200
@@ -119,6 +119,7 @@ async def test_hidden_field_references_pruned_on_read(client):
     assert v["gantt"]["sort"]["key"] == keepref and v["gantt"]["group_by"] == "due"
     assert v["gantt"]["columns"] == []
     assert v["date"]["filters"] == expect_filters
+    assert v["date"]["columns"] == ["category", keepref]
 
 
 async def test_nonexistent_field_reference_pruned_on_put_response(client):
@@ -151,6 +152,23 @@ async def test_stale_stored_shape_falls_back_to_defaults(client, session):
     r = await client.get(URL)
     assert r.status_code == 200
     assert r.json()["active_view"] == "list"
+
+
+async def test_date_view_saved_before_columns_gets_default_columns(client, session):
+    """Settings saved before the Date view had columns read back with the default
+    ones, keeping everything else that was saved."""
+    await client.put(URL, json={"active_view": "date"})
+    row = (await session.scalars(select(TaskViewSettings))).one()
+    stored = dict(row.settings)
+    stored["views"] = {**stored["views"], "date": {"filters": [{"field": "due", "op": "empty"}]}}
+    row.settings = stored
+    await session.commit()
+    d = (await client.get(URL)).json()
+    assert d["active_view"] == "date"
+    assert d["views"]["date"] == {
+        "filters": [{"field": "due", "op": "empty", "value": None}],
+        "columns": ["start", "category"],
+    }
 
 
 async def test_defaults_are_not_shared_between_instances():

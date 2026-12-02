@@ -105,6 +105,9 @@ class GanttViewSettings(_Strict):
 
 class DateViewSettings(_Strict):
     filters: list[FilterCondition] = Field(default_factory=_filters)
+    # The fields shown on each row; the default matches what rows showed before
+    # the Date view had a choice. Older saved docs without it get this default.
+    columns: list[FieldKey] = Field(default_factory=lambda: ["start", "category"])
 
 
 class TaskViews(_Strict):
