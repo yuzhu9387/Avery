@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://avery.dodofamily.com"><strong>🌐 Live app</strong></a> ·
-  <a href="#install--the-mcp-server">🤖 MCP server</a> ·
+  <a href="#connect-an-ai-agent-mcp">🤖 AI agents (MCP)</a> ·
   <a href="#the-lark-bot">💬 Lark bot</a> ·
   <a href="#connecting-google--lark-calendars">📅 Calendar sync</a>
 </p>
@@ -42,7 +42,7 @@ instance runs on Cloud Run + Cloud SQL (see [`DEPLOY.md`](DEPLOY.md)).
 - [Concepts](#concepts)
 - [Features](#features)
 - [Integrations](#integrations)
-  - [The MCP server](#install--the-mcp-server)
+  - [AI agents (MCP)](#connect-an-ai-agent-mcp)
   - [The Lark bot](#the-lark-bot)
   - [Google / Lark calendars](#connecting-google--lark-calendars)
 - [Onboarding — as a user](#onboarding--as-a-user)
@@ -140,50 +140,121 @@ job rolls next week's routine every Sunday.
 ## Integrations
 
 Three ways in besides the web UI. All of them end at the same authenticated HTTP API — there is no
-side door.
+side door. The MCP server runs inside the same service at `/mcp`, and its tools call the API
+in-process as the caller's own credential.
 
 ```mermaid
 flowchart LR
     subgraph clients ["Clients"]
       UI["🖥 Web UI"]
-      MCP["🤖 MCP client<br/>(Claude Code / Desktop)"]
+      MCP["🤖 MCP clients<br/>(Claude apps, Claude Code,<br/>ChatGPT, Cursor, bots)"]
       LARK["💬 Lark chat"]
     end
     GOOSE["Goose bridge<br/>(gateway + intent router)"]
+    MCPS["/mcp<br/>(OAuth or agent token)"]
     API["Avery HTTP API<br/>(session cookie / agent token)"]
     DB[("SQLite / Postgres")]
     GCAL["Google Calendar"]
     LCAL["Lark Calendar"]
 
     UI -->|session cookie| API
-    MCP -->|agent token| API
+    MCP -->|Streamable HTTP| MCPS -->|in-process, as the caller| API
     LARK -->|webhook| GOOSE -->|agent token| API
     API --> DB
     API <-->|OAuth mirror| GCAL
     API <-->|OAuth mirror| LCAL
 ```
 
-### Install — the MCP server
+### Connect an AI agent (MCP)
 
-Lets an MCP client (Claude Code, Claude Desktop, …) read and change your schedule in conversation.
-It talks to the HTTP API over stdio, authenticating with an **agent token**.
+Avery serves its tools over MCP (Streamable HTTP) at **`https://<your Avery host>/mcp`**, for the
+hosted instance `https://avery.dodofamily.com/mcp`. Two ways to sign in, both to the same URL:
 
-**1. Issue an agent token.** There is **no UI for this yet**. While signed in to the web app, open
-the browser console and run:
+- **Apps that can open a browser** use OAuth: you paste the URL, Avery's page asks you to approve,
+  and the app gets its own tokens. Nothing to copy.
+- **Bots without a browser** send an **agent token**: `Authorization: Bearer <token>`.
 
-```js
-await fetch('/api/agent-tokens', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ name: 'claude', workspace: 'personal' }),
-}).then(r => r.json())
+Every credential belongs to one Avery account and sees only that account's data. Tools never take
+an account, email or token as an argument.
+
+**Claude — web, desktop, iOS, Android.**
+
+1. On [claude.ai](https://claude.ai), open the Connectors settings and choose **Add custom
+   connector**.
+2. Name it `Avery`, URL `https://avery.dodofamily.com/mcp`. Keep the authentication option Claude
+   detects, and click **Add**.
+3. Click **Connect**. Avery's consent page opens: sign in if asked, check that it names **Claude**
+   and says you'll return to `claude.ai`, and click **Allow**.
+4. On your phone there is nothing to add: connectors added on claude.ai come with your Claude
+   account to the iOS and Android apps. In a chat, turn Avery on from the tools menu.
+
+On the Free plan Claude allows one custom connector; on Team and Enterprise an owner adds it for
+the organization. If connecting fails with "Use Claude's published identity", edit the connector
+and pick **Register automatically** instead.
+
+**Claude Code — any machine.**
+
+```bash
+claude mcp add --transport http avery https://avery.dodofamily.com/mcp
 ```
 
-Copy the `token` field. **It is shown exactly once** — only its hash is stored. Revoke it later with
-`DELETE /api/agent-tokens/{id}`.
+Then run `/mcp` inside Claude Code and pick `avery` to sign in in your browser. For a headless
+machine, use a token instead:
 
-**2. Point your client at the server.** Copy `.mcp.json.example` to `.mcp.json`, replace the two
-absolute paths and paste your token:
+```bash
+claude mcp add --transport http avery https://avery.dodofamily.com/mcp --header "Authorization: Bearer $AVERY_TOKEN"
+```
+
+**Other MCP clients (ChatGPT, Cursor, VS Code, …).** Add a remote (HTTP) MCP server with the same
+URL. They sign in through the same consent page.
+
+**Bots and scripts.** In Avery, **Account → AI agents & apps → New token**. The token is shown once
+(only its hash is stored), with a ready-to-paste client config. Send it as
+`Authorization: Bearer <token>` to `/mcp`.
+
+**Managing access.** The same Account card lists connected apps (**Disconnect**) and tokens
+(**Revoke**); disconnecting from inside the app works too. An OAuth app's access token lasts an
+hour and refreshes itself, so a connection lasts until you end it. Reconnecting a web app (Claude,
+ChatGPT) replaces its earlier connection; apps on your devices (Claude Code, Cursor) keep one
+connection per device.
+
+**The consent page** names the app, who vouches for that name ("published by claude.ai" for apps
+that publish a client metadata document, "provided by the app itself" otherwise), and where you'll
+be sent after allowing. **Only allow a connection you just started yourself** — if someone sends
+you an Avery approval link, cancel it.
+
+**Tools.** Ten cover one entity each and take an `action`; `avery_today` is the cross-entity
+"what's my day" aggregation.
+
+| Tool | Actions |
+|---|---|
+| `avery_today(date?)` | — one call for the day's schedule, open to-dos and anything overdue |
+| `avery_events` | list, get, create, update, delete, move, complete, uncomplete, roll_over |
+| `avery_tasks` | list, get, create, update, archive, stats |
+| `avery_tags` | list, get, create, update, delete, archive |
+| `avery_routines` | list, get, active, create, update, delete, preview, materialize |
+| `avery_routine_blocks` | create, update, delete |
+| `avery_rules` | list, get, active, create, update, delete |
+| `avery_reminders` | list, get, create, update, delete |
+| `avery_reports` | list, run, get, delete |
+| `avery_calendar` | week, month |
+| `avery_analytics` | evaluate |
+
+All datetimes are naive local (`2026-08-12T15:00:00`); timezone suffixes are
+rejected rather than guessed at.
+
+**Not exposed as tools, deliberately:** `auth`, `agent-tokens`, `jobs`, `seed`, and connected
+apps. An agent that could reach `agent-tokens` could mint itself fresh credentials; one that could
+reach `auth` could change the account password. Beyond that, changing the email or password,
+managing tokens and connected apps, and calendar consents refuse bearer tokens outright, so no
+credential an agent holds can reach them over plain HTTP either.
+
+#### Local stdio (development)
+
+The same tools also run as a local stdio process, for working on the MCP server itself or pointing
+a client at a local backend. Create a token on the Account page (or, without the UI, `POST
+/api/agent-tokens` from a signed-in browser), then copy `.mcp.json.example` to `.mcp.json`, fill in
+the two absolute paths and paste the token:
 
 ```json
 {
@@ -201,35 +272,9 @@ absolute paths and paste your token:
 }
 ```
 
-Set `AVERY_BASE_URL` to `http://127.0.0.1:8001` for a local backend, or to your deployed URL
-(e.g. `https://avery.dodofamily.com`) to let the assistant manage the hosted schedule.
-`.mcp.json` is git-ignored — it holds a live credential.
-
-**3. Tools it exposes.** Eleven. Ten cover one entity each and take an `action`;
-`avery_today` is the cross-entity "what's my day" aggregation.
-
-| Tool | Actions |
-|---|---|
-| `avery_today(date?)` | — one call for the day's schedule, open to-dos and anything overdue |
-| `avery_events` | list, get, create, update, delete, move, complete, uncomplete, roll_over |
-| `avery_tasks` | list, get, create, update, archive, stats |
-| `avery_tags` | list, get, create, update, delete, archive |
-| `avery_routines` | list, get, active, create, update, delete, preview, materialize |
-| `avery_routine_blocks` | create, update, delete |
-| `avery_rules` | list, get, active, create, update, delete |
-| `avery_reminders` | list, get, create, update, delete |
-| `avery_reports` | list, run, get, delete |
-| `avery_calendar` | week, month |
-| `avery_analytics` | evaluate |
-
-All datetimes are naive local (`2026-08-12T15:00:00`); timezone suffixes are
-rejected rather than guessed at. The server fails loudly at startup if
-`AVERY_AGENT_TOKEN` is missing, rather than on the first tool call.
-
-**Not exposed, deliberately:** `auth`, `agent-tokens`, `jobs`, `seed`. An agent
-that could reach `agent-tokens` could mint itself fresh credentials; one that
-could reach `auth` could change the account password. Tokens are issued and
-revoked from the web app only.
+`.mcp.json` is git-ignored — it holds a live credential. The stdio server fails loudly at startup
+if `AVERY_AGENT_TOKEN` is missing, rather than on the first tool call. To try the remote endpoint
+locally, start the backend with `PUBLIC_BASE_URL=http://localhost:8001`.
 
 ### The Lark bot
 
@@ -242,7 +287,7 @@ uses.
 
 To wire it up you need the Goose repo running, then:
 
-1. **Issue an Avery agent token** (console call above) and put it in Goose's env.
+1. **Create an Avery agent token** (Account → AI agents & apps → New token) and put it in Goose's env.
 2. **Create a Lark app** with a bot capability; put its `App ID` / `App Secret` / `Encrypt Key`
    in Goose's env.
 3. **Point the Lark app's event subscription** at the Goose gateway:
@@ -288,7 +333,7 @@ You need nothing installed — a deployed instance does it all in the browser
    empty space to create, double-click a card to complete, drag to move.
 4. *(Optional)* **Connect your calendars** — Account page → connect Google / Lark; provider events
    mirror in and count toward your ratios.
-5. *(Optional)* **Talk to it** — hook up [an MCP client](#install--the-mcp-server) or
+5. *(Optional)* **Talk to it** — hook up [an AI agent](#connect-an-ai-agent-mcp) or
    [the Lark bot](#the-lark-bot) and manage your schedule in conversation.
 
 ## Onboarding — as a developer
@@ -299,11 +344,11 @@ back, React 19 + TypeScript + Vite + Tailwind 4 on the front.
 ```
 backend/          FastAPI + async SQLAlchemy + SQLite + Alembic
   app/            models, routers, services, scheduler
-  mcp_server/     stdio MCP server exposing 4 intent-shaped tools
+  mcp_server/     the MCP tools: stdio entry point, also served at /mcp by the app
   seeds/          one-shot importer for a real routine/tags/rules snapshot
-  tests/          pytest (308 passing)
+  tests/          pytest (651 passing)
 frontend/         React 19 + TypeScript + Vite + Tailwind 4
-  src/            pages, components, hooks, pure-logic lib (133 vitest passing)
+  src/            pages, components, hooks, pure-logic lib (162 vitest passing)
 docs/             design specs, plans, backlog, OAuth setup
 data/             your SQLite database lives here (git-ignored)
 Dockerfile        single-container build: static frontend served by the backend
@@ -389,12 +434,14 @@ Manager, and two Cloud Scheduler jobs hitting the token-guarded `/api/jobs/*` en
 ## API surface
 
 Everything is under `/api` and requires authentication (session cookie **or** `Authorization: Bearer
-<agent-token>`).
+<agent-token>`). The MCP endpoint (`/mcp`), the OAuth endpoints (`/oauth/*`) and their discovery
+documents (`/.well-known/*`) sit outside `/api` and are on only when `PUBLIC_BASE_URL` is set.
 
 | Router | Routes |
 |---|---|
 | `/api/auth` | signup, login, logout, me, password, OAuth start/callback/link |
-| `/api/agent-tokens` | issue, list, revoke |
+| `/api/agent-tokens` | issue, list, revoke (browser session only) |
+| `/api/oauth` | consent requests (approve, deny), connected apps (list, disconnect), MCP URL (browser session only) |
 | `/api/tags` | CRUD + `POST /{id}/archive` (delete 409s when in use) |
 | `/api/tasks` | CRUD + `GET /{id}/stats` (week/month/all-time rollups) |
 | `/api/events` | CRUD + `/move`, `/complete`, `/uncomplete`, `/roll-over` |
@@ -416,7 +463,6 @@ Interactive docs at `http://127.0.0.1:8001/docs` while signed in.
 
 Honest list; see [`docs/BACKLOG.md`](docs/BACKLOG.md) for detail.
 
-- **No UI for agent tokens** — issuing one needs the API call above.
 - **The monthly Review page is switched off** in the router. The backend computes reports fine; the
   page is one line in `frontend/src/main.tsx` away from returning. Report narratives are a hardcoded
   placeholder — the LLM writer was never built.

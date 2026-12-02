@@ -1,8 +1,8 @@
 # Remote MCP server on Cloud Run — design
 
 **Date:** 2026-12-01 (revised 2026-12-02)
-**Status:** direction approved by the user ("照这个改"); document awaiting
-final sign-off
+**Status:** approved by the user (2026-12-02); implemented on
+`feat/remote-mcp-connector`
 **Supersedes:** the untracked first draft of this file in the main checkout,
 which limited the server to the Claude apps.
 
@@ -440,14 +440,19 @@ hand-made agent token) behave as today.
   /api/oauth/grants/{id}`, or `DELETE /api/agent-tokens/{id}` on one of a
   grant's access tokens all revoke the whole grant (`revoked_at` on the grant
   and all its access tokens).
-- **Reconnecting replaces, it does not pile up** *(my call)*: a new grant
-  revokes the user's earlier live grants that have the same `client_id`, or
+- **Reconnecting a web app replaces, it does not pile up** *(my call;
+  narrowed during implementation)*: a new grant whose redirect goes to a web
+  host revokes the user's earlier live grants with the same `client_id`, or
   the same `client_name` and `redirect_host`. Without this, DCR clients
   (which register anew on every reconnect) would leave a never-expiring
   grant behind each time, since clients may never call `/oauth/revoke`.
-  Different apps (Claude, ChatGPT, Cursor) keep separate grants. A
-  phishing grant made through the attacker's own Claude account would also
-  replace the victim's Claude grant, so the victim notices.
+  Different apps (Claude, ChatGPT) keep separate grants. A phishing grant
+  made through the attacker's own Claude account would also replace the
+  victim's Claude grant, so the victim notices. Apps on the user's device
+  (loopback or private-use redirects, e.g. Claude Code, Cursor) are *not*
+  replaced: Claude Code's CIMD `client_id` is the same on every machine, so
+  replacing by id would sign out the user's other machines. Stale device
+  grants are visible, with their last-used date, on the Account page.
 
 All secrets are `secrets.token_urlsafe(32)` stored as SHA-256, like agent
 tokens.
