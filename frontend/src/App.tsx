@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, Navigate, Outlet } from 'react-router-dom'
+import { Link, Navigate, Outlet, useNavigate } from 'react-router-dom'
 
 import { useMe } from './hooks/useAuth'
 import { popStashedNext } from './lib/safeNext'
@@ -16,13 +16,19 @@ export interface HeaderSlot {
 export default function App() {
   const [railOpen, setRailOpen] = useState(true)
   const me = useMe()
+  const navigate = useNavigate()
   // Where a Google/Lark sign-in that started from `/login?next=…` meant to go
-  // (the provider returns to `/`). `undefined` until the first signed-in render
-  // has looked, so it is read once and only once someone is signed in.
-  const [stashedNext, setStashedNext] = useState<string | null | undefined>(undefined)
+  // (the provider returns to `/`). Looked at once, on the first signed-in
+  // render, and followed with a single navigation — never kept as state the
+  // render keeps redirecting on, which would blank the app if `next` is a
+  // page inside it.
+  const [checkedStash, setCheckedStash] = useState(false)
   useEffect(() => {
-    if (me.data && stashedNext === undefined) setStashedNext(popStashedNext())
-  }, [me.data, stashedNext])
+    if (!me.data || checkedStash) return
+    setCheckedStash(true)
+    const next = popStashedNext()
+    if (next) navigate(next, { replace: true })
+  }, [me.data, checkedStash, navigate])
 
   // The AuthGate. Three states, no routes involved — a swap here is simpler and more
   // robust than an auth redirect, and it means a signed-out deep link to /tasks keeps
@@ -44,7 +50,6 @@ export default function App() {
   //    something useful about it. A real redirect to /login (not an in-place swap),
   //    so signing in has its own URL and the address bar tells the truth.
   if (!me.data) return <Navigate to="/login" replace />
-  if (stashedNext) return <Navigate to={stashedNext} replace />
 
   // 3. Signed in — the app, exactly as before the gate existed.
   return (

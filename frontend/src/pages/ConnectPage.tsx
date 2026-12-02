@@ -7,6 +7,7 @@ import { ApiError, errorMessage } from '../api/client'
 import { approveConnect, denyConnect, getConnectRequest } from '../api/oauth'
 import type { ConnectRequest } from '../api/oauth'
 import { useMe } from '../hooks/useAuth'
+import { identityLine, loginRedirectFor } from '../lib/consentCopy'
 
 const PRIMARY =
   'flex-1 rounded-[8px] bg-[var(--pale)] px-3 py-2 text-sm font-medium text-ink transition-opacity hover:opacity-80 disabled:opacity-50'
@@ -36,10 +37,7 @@ export default function ConnectPage() {
   })
 
   if (me.isPending) return <Shell>{null}</Shell>
-  if (!me.data) {
-    const next = encodeURIComponent(location.pathname + location.search)
-    return <Navigate to={`/login?next=${next}`} replace />
-  }
+  if (!me.data) return <Navigate to={loginRedirectFor(location.pathname, location.search)} replace />
 
   const expired =
     !requestId || (request.error instanceof ApiError && request.error.status === 404)
@@ -106,11 +104,7 @@ function Consent({
         <h1 className="text-lg">
           <strong>{name}</strong> wants to use your Avery calendar and to-do list.
         </h1>
-        <p className="mt-1 text-xs text-ink-muted">
-          {request.identity === 'published'
-            ? `Identity published by ${request.publisher_host}`
-            : 'Name provided by the app itself'}
-        </p>
+        <p className="mt-1 text-xs text-ink-muted">{identityLine(request)}</p>
       </div>
 
       <p className="text-sm text-ink">
