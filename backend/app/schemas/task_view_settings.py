@@ -56,9 +56,13 @@ class FilterCondition(_Strict):
         # A value that claims to be a date (carries a "kind") must be a valid one.
         v = self.value
         if isinstance(v, dict) and "kind" in v:
-            model = {"exact": ExactDate, "relative": RelativeDate}.get(v["kind"])
-            if model is None:
-                raise ValueError(f"unknown date kind: {v['kind']!r}")
+            kind = v["kind"]
+            if kind == "exact":
+                model = ExactDate
+            elif kind == "relative":
+                model = RelativeDate
+            else:
+                raise ValueError(f"unknown date kind: {kind!r}")
             self.value = model.model_validate(v).model_dump(mode="json")
         return self
 

@@ -159,3 +159,15 @@ async def test_defaults_are_not_shared_between_instances():
     a, b = TaskViewSettingsDoc(), TaskViewSettingsDoc()
     a.views.list.columns.append("id")
     assert b.views.list.columns == ["start", "due"]
+
+
+async def test_malformed_date_value_is_422_not_500(client):
+    bad = [
+        {"kind": []},
+        {"kind": {"a": 1}},
+        {"kind": "weekly"},
+        {"kind": "exact", "date": "not-a-date"},
+    ]
+    for v in bad:
+        r = await client.put(URL, json=_with_date(v))
+        assert r.status_code == 422, (v, r.status_code, r.text[:200])
