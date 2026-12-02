@@ -170,6 +170,10 @@ async def update_event(
 
     if fields.get("tag_ids"):
         await assert_tags_exist(session, fields["tag_ids"], user_id)
+    if fields.get("task_id") is not None:
+        # Only a link: validated (scoped to this user), never read or modified.
+        if await task_service.get_task(session, fields["task_id"], user_id) is None:
+            raise TaskNotFound(f"task {fields['task_id']} not found")
 
     # Push back only when a provider-owned field actually changed. Tags, notes and
     # completion are Avery's own; pushing on those would round-trip to Google for

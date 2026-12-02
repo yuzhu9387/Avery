@@ -4,25 +4,17 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { qk } from '../api/keys'
 import { createReminder, deleteReminder, listReminders, updateReminder } from '../api/reminders'
-import type { Channel, Reminder, TaskStatus } from '../api/types'
-import { Field } from '../components/Field'
+import { errorMessage } from '../api/client'
+import type { Channel, Priority, Reminder, Task } from '../api/types'
 import { Modal } from '../components/Modal'
 import { TagChip } from '../components/TagChip'
-import { TaskForm } from '../components/TaskForm'
+import { StatusBar } from '../components/StatusBar'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
-import { useTagMap } from '../hooks/useTags'
+import { useTags } from '../hooks/useTags'
 import { formatDate, formatLocal, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
 import type { AveryEvent } from '../api/types'
 
-const STATUSES: TaskStatus[] = ['todo', 'doing', 'done']
-
-/** A tinted background per status, so the state reads at a glance. */
-const STATUS_TINT: Record<TaskStatus, string> = {
-  todo: 'color-mix(in srgb, var(--ink-faint) 16%, var(--surface))',
-  doing: 'color-mix(in srgb, var(--teal) 28%, var(--surface))',
-  done: 'color-mix(in srgb, var(--sage) 38%, var(--surface))',
-  archived: 'var(--surface)',
-}
+const PRIORITIES: Priority[] = ['low', 'normal', 'high']
 const CHANNELS: Channel[] = ['inapp', 'lark', 'both']
 
 const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink'
@@ -49,79 +41,77 @@ function TaskDetail({ taskId }: { taskId: number }) {
 
   const taskQuery = useTask(taskId)
   const statsQuery = useTaskStats(taskId)
-  const tagMap = useTagMap()
+  const tagsQuery = useTags()
 
   const updateTask = useUpdateTask()
   const archiveTask = useArchiveTask()
 
-  const [editOpen, setEditOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  // `null` = no draft, read live from the task (the same convention as the event page).
   const [name, setName] = useState<string | null>(null)
   const [notes, setNotes] = useState<string | null>(null)
+  const [est, setEst] = useState<string | null>(null)
 
   const task = taskQuery.data
-  const displayName = name ?? task?.name ?? ''
-  const displayNotes = notes ?? task?.notes ?? ''
-
   if (taskQuery.isLoading) return <p className="p-6 text-sm text-ink-faint">Loading task…</p>
   if (taskQuery.isError || !task) return <p className="p-6 text-sm text-ink-faint">Couldn't load this task.</p>
 
-  const commitName = () => {
-    if (name !== null && name.trim() !== task.name) {
-      updateTask.mutate({ id: task.id, body: { name: name.trim() } })
-    }
-  }
+  const save = (body: Partial<Task>) => updateTask.mutate({ id: task.id, body })
+  const archived = task.status === 'archived'
+  const finished = task.status === 'done' || archived
+  const today = formatDate(new Date())
+  const displayName = name ?? task.name
+  const displayNotes = notes ?? task.notes
+  const displayEst = est ?? (task.est_minutes != null ? String(task.est_minutes) : '')
 
-  const commitNotes = () => {
-    if (notes !== null && notes !== task.notes) {
-      updateTask.mutate({ id: task.id, body: { notes } })
-    }
+  const commitName = () => {
+    const trimmed = displayName.trim()
+    if (trimmed && trimmed !== task.name) save({ name: trimmed })
+    setName(null)
   }
+  const commitNotes = () => {
+    if (displayNotes !== task.notes) save({ notes: displayNotes })
+    setNotes(null)
+  }
+  const commitEst = () => {
+    const value = displayEst.trim() === '' ? null : Math.max(1, Math.round(Number(displayEst)))
+    if (value !== task.est_minutes && (value === null || Number.isFinite(value))) save({ est_minutes: value })
+    setEst(null)
+  }
+  const toggleTag = (id: number) =>
+    save({ tag_ids: task.tag_ids.includes(id) ? task.tag_ids.filter((t) => t !== id) : [...task.tag_ids, id] })
+
+  const upcoming = statsQuery.data?.upcoming ?? []
+  const recent = statsQuery.data?.recent ?? []
 
   return (
-    <div className="mx-auto max-w-2xl p-6">
-      <div className="mb-2 flex items-start justify-between gap-3">
-        <input
-          value={displayName}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={commitName}
-          className="w-full flex-1 border-none bg-transparent font-display text-2xl outline-none focus:ring-0"
-          aria-label="Task name"
-        />
-        <div className="flex shrink-0 gap-2">
-          <button
-            type="button"
-            onClick={() => setEditOpen(true)}
-            className="rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50 hover:text-ink"
-          >
-            Edit details
-          </button>
-          <button
-            type="button"
-            onClick={() => setArchiveOpen(true)}
-            className="rounded-[8px] px-3 py-1.5 text-sm text-[var(--over)] transition-colors hover:bg-[var(--over)]/15"
-          >
-            Archive
-          </button>
-        </div>
-      </div>
+    <div className="mx-auto max-w-lg p-6">
+      <Link to="/tasks" className="text-xs text-ink-muted">
+        ‹ Back to tasks
+      </Link>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {task.tag_ids.map((id) => (
-          <TagChip key={id} tag={tagMap.get(id)} />
-        ))}
-        {task.status === 'archived' ? (
-          // Folding "archived" into the "done" option made re-archiving unreachable:
-          // the select already read "done", so picking "done" again fired no change
-          // event. Showing it as its own state with an explicit Restore action is the
-          // only way back.
-          <div className="ml-2 flex items-center gap-2">
-            <span className="rounded-[8px] border border-line bg-surface px-2 py-1 text-xs text-ink-faint">
+      <input
+        value={displayName}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={commitName}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
+        }}
+        aria-label="Task name"
+        style={task.status === 'done' ? { textDecoration: 'line-through' } : undefined}
+        className="mt-3 w-full border-none bg-transparent text-xl outline-none focus:ring-0"
+      />
+
+      <div className="mt-2">
+        {archived ? (
+          // Archived sits outside the progression: its own state, with the way back.
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-ink-faint">
               archived
             </span>
             <button
               type="button"
-              onClick={() => updateTask.mutate({ id: task.id, body: { status: 'todo' } })}
+              onClick={() => save({ status: 'todo' })}
               disabled={updateTask.isPending}
               className="text-xs font-medium text-ink-muted underline hover:text-ink disabled:opacity-50"
             >
@@ -129,73 +119,152 @@ function TaskDetail({ taskId }: { taskId: number }) {
             </button>
           </div>
         ) : (
-          <select
-            value={task.status}
-            onChange={(e) =>
-              updateTask.mutate({ id: task.id, body: { status: e.target.value as TaskStatus } })
-            }
-            aria-label="Status"
-            className="ml-2 cursor-pointer rounded-full border border-line px-2.5 py-1 text-xs font-medium text-ink"
-            style={{ background: STATUS_TINT[task.status] }}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+          <StatusBar status={task.status} disabled={updateTask.isPending} onChange={(status) => save({ status })} />
         )}
       </div>
-
-      <Field label="Notes">
-        <textarea
-          value={displayNotes}
-          onChange={(e) => setNotes(e.target.value)}
-          onBlur={commitNotes}
-          rows={3}
-          className={INPUT}
-        />
-      </Field>
-
-      {/* The number the user came for. It comes from the API, not a client-side
-       *  sum over events, so it can never disagree with the Review page's ratios —
-       *  both share the same minute-clipping rule. */}
-      <section className="my-6 rounded-[12px] border border-line bg-surface p-5">
-        {statsQuery.isLoading && <p className="text-sm text-ink-faint">Loading stats…</p>}
-        {statsQuery.isError && <p className="text-sm text-ink-faint">Couldn't load stats.</p>}
-        {statsQuery.data && (
-          <div className="grid grid-cols-3 gap-4 text-center">
-            <Stat label="This week" minutes={statsQuery.data.minutes_this_week} />
-            <Stat label="This month" minutes={statsQuery.data.minutes_this_month} />
-            <Stat label="All time" minutes={statsQuery.data.minutes_all_time} />
-          </div>
-        )}
-        {statsQuery.data && (
-          <p className="mt-4 text-center text-xs text-ink-faint">
-            {statsQuery.data.event_count} event{statsQuery.data.event_count === 1 ? '' : 's'} total
-          </p>
-        )}
-      </section>
-
-      {statsQuery.data && (
-        <div className="mb-6 grid grid-cols-2 gap-6">
-          <EventList title="Upcoming" events={statsQuery.data.upcoming} />
-          <EventList title="Recent" events={statsQuery.data.recent} />
-        </div>
+      {updateTask.isError && (
+        <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
+          {errorMessage(updateTask.error)}
+        </p>
       )}
 
-      <RemindersSection taskId={task.id} />
+      <dl className="mt-4 grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        <dt className="text-ink-faint">When</dt>
+        <dd className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
+          <input
+            type="date"
+            aria-label="Planned date"
+            value={task.planned_date ?? ''}
+            onChange={(e) =>
+              save(e.target.value ? { planned_date: e.target.value } : { planned_date: null, planned_time: null })
+            }
+            className="rounded-[8px] px-2 py-1"
+            style={{ background: 'var(--surface)' }}
+          />
+          <input
+            type="time"
+            step={60}
+            aria-label="Planned time"
+            value={task.planned_time?.slice(0, 5) ?? ''}
+            disabled={!task.planned_date}
+            onChange={(e) => save({ planned_time: e.target.value ? `${e.target.value}:00` : null })}
+            className="rounded-[8px] px-2 py-1 disabled:opacity-50"
+            style={{ background: 'var(--surface)' }}
+          />
+          <input
+            type="number"
+            min={1}
+            aria-label="Duration in minutes"
+            placeholder="30"
+            value={displayEst}
+            onChange={(e) => setEst(e.target.value)}
+            onBlur={commitEst}
+            className="w-14 rounded-[8px] px-2 py-1"
+            style={{ background: 'var(--surface)' }}
+          />
+          <span className="text-ink-faint">min</span>
+        </dd>
 
-      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit task">
-        <TaskForm
-          task={task}
-          submitting={updateTask.isPending}
-          onCancel={() => setEditOpen(false)}
-          onSubmit={(body) =>
-            updateTask.mutate({ id: task.id, body }, { onSuccess: () => setEditOpen(false) })
-          }
-        />
-      </Modal>
+        <dt className="text-ink-faint">Categories</dt>
+        <dd className="flex flex-wrap items-center gap-1.5">
+          {(tagsQuery.data ?? []).filter((t) => !t.archived || task.tag_ids.includes(t.id)).map((tag) => (
+            <button
+              key={tag.id}
+              type="button"
+              onClick={() => toggleTag(tag.id)}
+              className="rounded-full transition-opacity"
+              style={{ opacity: task.tag_ids.includes(tag.id) ? 1 : 0.4 }}
+            >
+              <TagChip tag={tag} size="xs" />
+            </button>
+          ))}
+          {tagsQuery.isSuccess && (tagsQuery.data ?? []).length === 0 && (
+            <span className="text-xs text-ink-faint">No tags yet.</span>
+          )}
+        </dd>
+
+        <dt className="text-ink-faint">Notes</dt>
+        <dd>
+          <textarea
+            value={displayNotes}
+            onChange={(e) => setNotes(e.target.value)}
+            onBlur={commitNotes}
+            rows={3}
+            aria-label="Notes"
+            placeholder="Add notes…"
+            className="w-full rounded-[8px] border border-line px-2.5 py-1.5 text-sm outline-none placeholder:text-ink-faint focus:border-ink-muted"
+            style={{ background: 'var(--surface)' }}
+          />
+        </dd>
+      </dl>
+
+      <section className="mt-6 border-t border-line pt-4">
+        <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-ink-faint">Task details</h2>
+        <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+          <dt className="text-ink-faint">Priority</dt>
+          <dd className="flex">
+            {PRIORITIES.map((p, i) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => p !== task.priority && save({ priority: p })}
+                className={`px-3 py-1 text-xs capitalize ${i === 0 ? 'rounded-l-full' : ''} ${
+                  i === PRIORITIES.length - 1 ? 'rounded-r-full' : ''
+                } border border-line ${i > 0 ? '-ml-px' : ''} ${p === task.priority ? 'font-bold text-ink' : 'text-ink-muted'}`}
+                style={{ background: p === task.priority ? 'var(--pale)' : 'var(--surface)' }}
+              >
+                {p}
+              </button>
+            ))}
+          </dd>
+
+          <dt className="text-ink-faint">Due date</dt>
+          <dd className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Due date"
+              value={task.due_date ?? ''}
+              onChange={(e) => save({ due_date: e.target.value || null })}
+              className="rounded-[8px] px-2 py-1"
+              style={{
+                background: 'var(--surface)',
+                color: task.due_date && task.due_date < today && !finished ? 'var(--over)' : undefined,
+              }}
+            />
+          </dd>
+
+          <dt className="text-ink-faint">Time spent</dt>
+          <dd className="text-ink-muted">
+            {statsQuery.data
+              ? `${formatMinutes(statsQuery.data.minutes_this_week)} this week · ${formatMinutes(
+                  statsQuery.data.minutes_this_month,
+                )} this month · ${formatMinutes(statsQuery.data.minutes_all_time)} all time`
+              : '—'}
+          </dd>
+        </dl>
+
+        {(upcoming.length > 0 || recent.length > 0) && (
+          <div className="mt-4 grid grid-cols-2 gap-6">
+            <EventList title="Upcoming" events={upcoming} />
+            <EventList title="Recent" events={recent} />
+          </div>
+        )}
+
+        <div className="mt-6">
+          <RemindersSection taskId={task.id} />
+        </div>
+      </section>
+
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={() => setArchiveOpen(true)}
+          className="rounded-[8px] px-3 py-1.5 text-sm transition-colors hover:bg-[var(--blush)]/40"
+          style={{ color: 'var(--over)' }}
+        >
+          Archive
+        </button>
+      </div>
 
       <Modal open={archiveOpen} onClose={() => setArchiveOpen(false)} title="Archive this task?">
         <p className="mb-4 text-sm text-ink-muted">
@@ -213,24 +282,13 @@ function TaskDetail({ taskId }: { taskId: number }) {
           <button
             type="button"
             disabled={archiveTask.isPending}
-            onClick={() =>
-              archiveTask.mutate(task.id, { onSuccess: () => navigate('/tasks') })
-            }
+            onClick={() => archiveTask.mutate(task.id, { onSuccess: () => navigate('/tasks') })}
             className="rounded-[8px] bg-[var(--over)] px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-80 disabled:opacity-50"
           >
             {archiveTask.isPending ? 'Archiving…' : 'Archive'}
           </button>
         </div>
       </Modal>
-    </div>
-  )
-}
-
-function Stat({ label, minutes }: { label: string; minutes: number }) {
-  return (
-    <div>
-      <div className="font-display text-2xl text-ink">{formatMinutes(minutes)}</div>
-      <div className="mt-1 text-xs uppercase tracking-wide text-ink-faint">{label}</div>
     </div>
   )
 }

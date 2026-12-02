@@ -79,3 +79,20 @@ async def test_roll_over_route_is_gone(client):
     resp = await client.post("/api/events/roll-over", json={"event_ids": [1], "to_date": "2026-12-03"})
     assert resp.status_code == 410
     assert "tasks/re-plan" in resp.json()["detail"]
+
+
+async def test_event_task_link_can_be_set_and_cleared(client):
+    task = await _task(client)
+    event = await _event(client)
+    linked = await client.patch(f"/api/events/{event['id']}", json={"task_id": task["id"]})
+    assert linked.status_code == 200 and linked.json()["task_id"] == task["id"]
+    # Linking never renames the event or changes the task.
+    assert linked.json()["title"] == "Work on it"
+    cleared = await client.patch(f"/api/events/{event['id']}", json={"task_id": None})
+    assert cleared.status_code == 200 and cleared.json()["task_id"] is None
+
+
+async def test_event_task_link_rejects_another_users_or_missing_task(client):
+    event = await _event(client)
+    resp = await client.patch(f"/api/events/{event['id']}", json={"task_id": 99999})
+    assert resp.status_code == 404

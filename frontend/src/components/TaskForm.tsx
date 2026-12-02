@@ -30,6 +30,7 @@ export function TaskForm({
   const [tagIds, setTagIds] = useState<number[]>(task?.tag_ids ?? [])
   const [notes, setNotes] = useState(task?.notes ?? '')
   const [dueDate, setDueDate] = useState(task?.due_date ?? '')
+  const [plannedDate, setPlannedDate] = useState(task?.planned_date ?? '')
   const [estMinutes, setEstMinutes] = useState(
     task?.est_minutes != null ? String(task.est_minutes) : '',
   )
@@ -47,6 +48,7 @@ export function TaskForm({
       tag_ids: tagIds,
       notes,
       due_date: dueDate === '' ? null : dueDate,
+      planned_date: plannedDate === '' ? null : plannedDate,
       est_minutes: estMinutes.trim() === '' ? null : Number(estMinutes),
       priority,
     })
@@ -96,6 +98,16 @@ export function TaskForm({
       </Field>
 
       <div className="flex gap-3">
+        {/* The day it goes on the calendar; left empty, the task is unscheduled. */}
+        <Field label="Planned date">
+          <input
+            type="date"
+            value={plannedDate}
+            onChange={(e) => setPlannedDate(e.target.value)}
+            className={INPUT}
+          />
+        </Field>
+
         <Field label="Due date">
           <input
             type="date"

@@ -62,6 +62,8 @@ async def update_event(
 ):
     try:
         event = await service.update_event(session, event_id, data, user.id)
+    except service.TaskNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except UnknownTagIds as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}")
     except ValueError as exc:

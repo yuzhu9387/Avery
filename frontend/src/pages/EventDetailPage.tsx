@@ -9,6 +9,7 @@ import { qk } from '../api/keys'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
+import { useTasks } from '../hooks/useTasks'
 import { parseLocal, resolveDayTimeRange } from '../lib/datetime'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -43,6 +44,13 @@ export default function EventDetailPage() {
   const [tagIdsDraft, setTagIdsDraft] = useState<number[] | null>(null)
 
   const event = useQuery({ queryKey: qk.event(id), queryFn: () => getEvent(id) })
+  // The to-dos this time could have been spent on. Peers: linking only records it.
+  const tasksQuery = useTasks({ include_archived: false })
+
+  const saveLink = useMutation({
+    mutationFn: (body: { task_id: number | null }) => updateEvent(id, body),
+    onSuccess: () => invalidateCalendar(queryClient),
+  })
 
   const remove = useMutation({
     mutationFn: () => deleteEvent(id),
@@ -271,6 +279,31 @@ export default function EventDetailPage() {
           {saveTags.isError && (
             <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
               {errorMessage(saveTags.error)}
+            </p>
+          )}
+        </dd>
+        <dt className="text-ink-faint">Time spent on</dt>
+        <dd>
+          <select
+            aria-label="Time spent on"
+            value={data.task_id ?? ''}
+            disabled={saveLink.isPending}
+            onChange={(e) => saveLink.mutate({ task_id: e.target.value === '' ? null : Number(e.target.value) })}
+            className="max-w-full rounded-[8px] px-2 py-1 text-sm"
+            style={{ background: 'var(--surface)' }}
+          >
+            <option value="">None</option>
+            {(tasksQuery.data ?? [])
+              .filter((t) => t.status !== 'done' || t.id === data.task_id)
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+          </select>
+          {saveLink.isError && (
+            <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
+              {errorMessage(saveLink.error)}
             </p>
           )}
         </dd>

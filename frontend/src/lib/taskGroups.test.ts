@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import type { AveryEvent, Task } from '../api/types'
+import type { Task } from '../api/types'
 import {
   doneTasksSorted,
   formatDueDate,
-  groupActiveTasksByDueDate,
-  latestEventEndDate,
+  groupActiveTasksByPlannedDate,
   paginate,
-  paginateActiveTasksByDueDate,
+  paginateActiveTasksByPlannedDate,
 } from './taskGroups'
 
 /** Every field a `Task` needs, with sane defaults — tests override only what they
@@ -29,137 +28,6 @@ function makeTask(overrides: Partial<Task> & { id: number }): Task {
     ...overrides,
   }
 }
-
-/** Every field an `AveryEvent` needs, with sane defaults. */
-function makeEvent(overrides: Partial<AveryEvent> & { id: number; task_id: number }): AveryEvent {
-  return {
-    title: `Event ${overrides.id}`,
-    start_at: '2026-08-12T09:00:00',
-    end_at: '2026-08-12T10:00:00',
-    tag_ids: [],
-    source: 'manual',
-    routine_block_id: null,
-    external_id: null,
-    all_day: false,
-    notes: '',
-    completed_at: null,
-    ...overrides,
-  }
-}
-
-describe('groupActiveTasksByDueDate', () => {
-  it('sorts dated sections ascending', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: '2026-08-20' }),
-      makeTask({ id: 2, due_date: '2026-08-12' }),
-      makeTask({ id: 3, due_date: '2026-08-15' }),
-    ]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups.map((g) => g.dueDate)).toEqual(['2026-08-12', '2026-08-15', '2026-08-20'])
-  })
-
-  it('marks a section overdue when its date is before today', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: '2026-08-01' }),
-      makeTask({ id: 2, due_date: '2026-08-11' }),
-      makeTask({ id: 3, due_date: '2026-08-12' }),
-    ]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    const overdueByDate = Object.fromEntries(groups.map((g) => [g.dueDate, g.overdue]))
-    expect(overdueByDate).toEqual({
-      '2026-08-01': true,
-      '2026-08-11': false, // due today is not yet overdue
-      '2026-08-12': false,
-    })
-  })
-
-  it('puts null-due-date tasks in a final "No due date" bucket, never overdue', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: null }),
-      makeTask({ id: 2, due_date: '2026-08-01' }),
-    ]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups.at(-1)).toMatchObject({ key: 'no-due-date', dueDate: null, overdue: false })
-    expect(groups.at(-1)?.tasks.map((t) => t.id)).toEqual([1])
-  })
-
-  it('omits the no-due-date bucket entirely when nothing is undated', () => {
-    const tasks = [makeTask({ id: 1, due_date: '2026-08-01' })]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups.some((g) => g.key === 'no-due-date')).toBe(false)
-  })
-
-  it('excludes done and archived tasks', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: '2026-08-01', status: 'done', completed_at: '2026-08-02T00:00:00' }),
-      makeTask({ id: 2, due_date: '2026-08-01', status: 'archived' }),
-      makeTask({ id: 3, due_date: '2026-08-01', status: 'todo' }),
-    ]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups).toHaveLength(1)
-    expect(groups[0].tasks.map((t) => t.id)).toEqual([3])
-  })
-
-  it('groups same-day tasks together under one section', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: '2026-08-12' }),
-      makeTask({ id: 2, due_date: '2026-08-12' }),
-    ]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups).toHaveLength(1)
-    expect(groups[0].tasks.map((t) => t.id)).toEqual([1, 2])
-  })
-
-  it('falls back to the latest event end date when due_date is null and events are given', () => {
-    const tasks = [makeTask({ id: 1, due_date: null })]
-    const eventsByTask = new Map([
-      [
-        1,
-        [
-          makeEvent({ id: 10, task_id: 1, end_at: '2026-08-12T10:00:00' }),
-          makeEvent({ id: 11, task_id: 1, end_at: '2026-08-15T10:00:00' }),
-        ],
-      ],
-    ])
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11', eventsByTask)
-    expect(groups).toHaveLength(1)
-    expect(groups[0].dueDate).toBe('2026-08-15')
-  })
-
-  it('prefers a real due_date over the event fallback', () => {
-    const tasks = [makeTask({ id: 1, due_date: '2026-08-20' })]
-    const eventsByTask = new Map([[1, [makeEvent({ id: 10, task_id: 1, end_at: '2026-08-12T10:00:00' })]]])
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11', eventsByTask)
-    expect(groups[0].dueDate).toBe('2026-08-20')
-  })
-
-  it('still lands in "No due date" when neither due_date nor an event is available', () => {
-    const tasks = [makeTask({ id: 1, due_date: null })]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11', new Map())
-    expect(groups.at(-1)).toMatchObject({ key: 'no-due-date', dueDate: null })
-  })
-
-  it('lands in "No due date" when no event lookup is given at all, same as before', () => {
-    const tasks = [makeTask({ id: 1, due_date: null })]
-    const groups = groupActiveTasksByDueDate(tasks, '2026-08-11')
-    expect(groups.at(-1)).toMatchObject({ key: 'no-due-date', dueDate: null })
-  })
-})
-
-describe('latestEventEndDate', () => {
-  it('returns null for an empty list', () => {
-    expect(latestEventEndDate([])).toBeNull()
-  })
-
-  it('returns the YYYY-MM-DD of the latest end_at among several events', () => {
-    const events = [
-      makeEvent({ id: 1, task_id: 1, end_at: '2026-08-12T10:00:00' }),
-      makeEvent({ id: 2, task_id: 1, end_at: '2026-08-20T09:00:00' }),
-      makeEvent({ id: 3, task_id: 1, end_at: '2026-08-15T23:00:00' }),
-    ]
-    expect(latestEventEndDate(events)).toBe('2026-08-20')
-  })
-})
 
 describe('doneTasksSorted', () => {
   it('sorts by completed_at descending', () => {
@@ -223,52 +91,6 @@ describe('paginate', () => {
   })
 })
 
-describe('paginateActiveTasksByDueDate', () => {
-  it('splits a due-date section across a page boundary without dropping or duplicating tasks', () => {
-    // 15 tasks due 08-12, 10 tasks due 08-13 — page size 20 cuts the first section.
-    const tasks = [
-      ...Array.from({ length: 15 }, (_, i) => makeTask({ id: i, due_date: '2026-08-12' })),
-      ...Array.from({ length: 10 }, (_, i) => makeTask({ id: 100 + i, due_date: '2026-08-13' })),
-    ]
-    const page1 = paginateActiveTasksByDueDate(tasks, '2026-08-11', 1, 20)
-    const page2 = paginateActiveTasksByDueDate(tasks, '2026-08-11', 2, 20)
-
-    expect(page1.pageCount).toBe(2)
-    expect(page1.totalActive).toBe(25)
-    const page1Ids = page1.groups.flatMap((g) => g.tasks.map((t) => t.id))
-    const page2Ids = page2.groups.flatMap((g) => g.tasks.map((t) => t.id))
-    expect(page1Ids).toHaveLength(20)
-    expect(page2Ids).toHaveLength(5)
-    // No task appears twice, none missing.
-    expect(new Set([...page1Ids, ...page2Ids]).size).toBe(25)
-
-    // Page 1 exhausts the 15 tasks due 08-12 and takes the first 5 of the 10 due
-    // 08-13; the 08-13 section then continues as page 2's only section.
-    expect(page1.groups.map((g) => g.dueDate)).toEqual(['2026-08-12', '2026-08-13'])
-    expect(page1.groups[1].tasks).toHaveLength(5)
-    expect(page2.groups.map((g) => g.dueDate)).toEqual(['2026-08-13'])
-    expect(page2.groups[0].tasks).toHaveLength(5)
-  })
-
-  it('is stable: re-requesting the same page returns the same slice', () => {
-    const tasks = Array.from({ length: 30 }, (_, i) => makeTask({ id: i, due_date: '2026-08-12' }))
-    const a = paginateActiveTasksByDueDate(tasks, '2026-08-11', 2, 20)
-    const b = paginateActiveTasksByDueDate(tasks, '2026-08-11', 2, 20)
-    expect(a.groups.flatMap((g) => g.tasks.map((t) => t.id))).toEqual(
-      b.groups.flatMap((g) => g.tasks.map((t) => t.id)),
-    )
-  })
-
-  it('excludes done tasks from pagination entirely', () => {
-    const tasks = [
-      makeTask({ id: 1, due_date: '2026-08-12', status: 'done', completed_at: '2026-08-11T00:00:00' }),
-      makeTask({ id: 2, due_date: '2026-08-12', status: 'todo' }),
-    ]
-    const result = paginateActiveTasksByDueDate(tasks, '2026-08-11', 1, 20)
-    expect(result.totalActive).toBe(1)
-    expect(result.groups.flatMap((g) => g.tasks.map((t) => t.id))).toEqual([2])
-  })
-})
 
 describe('formatDueDate', () => {
   it('formats as "Mon D, Ddd"', () => {
@@ -277,5 +99,38 @@ describe('formatDueDate', () => {
 
   it('handles a different month/weekday combination', () => {
     expect(formatDueDate('2026-01-01')).toBe('Jan 1, Thu')
+  })
+})
+
+
+describe('groupActiveTasksByPlannedDate', () => {
+  const TODAY = '2026-12-02'
+  it('groups by planned date with overdue first and Unscheduled last', () => {
+    const tasks = [
+      makeTask({ id: 1, name: 'later', planned_date: '2026-12-05' }),
+      makeTask({ id: 2, name: 'loose' }),
+      makeTask({ id: 3, name: 'late b', planned_date: '2026-11-30' }),
+      makeTask({ id: 4, name: 'today', planned_date: TODAY }),
+      makeTask({ id: 5, name: 'late a', planned_date: '2026-11-20' }),
+      makeTask({ id: 6, name: 'done', planned_date: TODAY, status: 'done' }),
+    ]
+    const groups = groupActiveTasksByPlannedDate(tasks, TODAY)
+    expect(groups.map((g) => [g.key, g.plannedDate, g.overdue, g.tasks.map((t) => t.id)])).toEqual([
+      ['overdue', null, true, [5, 3]],
+      [TODAY, TODAY, false, [4]],
+      ['2026-12-05', '2026-12-05', false, [1]],
+      ['unscheduled', null, false, [2]],
+    ])
+  })
+})
+
+describe('paginateActiveTasksByPlannedDate', () => {
+  it('splits a section across pages without dropping or duplicating tasks', () => {
+    const tasks = Array.from({ length: 5 }, (_, i) => makeTask({ id: i + 1, planned_date: '2026-12-05' }))
+    const one = paginateActiveTasksByPlannedDate(tasks, '2026-12-02', 1, 3)
+    const two = paginateActiveTasksByPlannedDate(tasks, '2026-12-02', 2, 3)
+    expect(one.groups.flatMap((g) => g.tasks.map((t) => t.id))).toEqual([1, 2, 3])
+    expect(two.groups.flatMap((g) => g.tasks.map((t) => t.id))).toEqual([4, 5])
+    expect([one.pageCount, one.totalActive]).toEqual([2, 5])
   })
 })

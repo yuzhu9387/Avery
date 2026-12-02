@@ -2,22 +2,16 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 
-import { listEvents } from '../api/events'
 import { qk } from '../api/keys'
 import { listTasks } from '../api/tasks'
-import type { AveryEvent, Task } from '../api/types'
+import type { Task } from '../api/types'
 import { Modal } from '../components/Modal'
 import { TagChip } from '../components/TagChip'
 import { TaskForm } from '../components/TaskForm'
 import { useCreateTask, useUpdateTask } from '../hooks/useTasks'
 import { useTagMap } from '../hooks/useTags'
-import { formatDate, formatLocal, formatTimeRange, parseLocal } from '../lib/datetime'
-import {
-  doneTasksSorted,
-  formatDueDate,
-  nextUpcomingEvent,
-  paginateActiveTasksByDueDate,
-} from '../lib/taskGroups'
+import { formatDate } from '../lib/datetime'
+import { doneTasksSorted, formatDueDate, paginateActiveTasksByPlannedDate } from '../lib/taskGroups'
 
 const PAGE_SIZE = 20
 const DONE_CAP = 20
@@ -34,31 +28,11 @@ export default function TasksPage() {
     queryKey: qk.tasks({ include_archived: false }),
     queryFn: () => listTasks({ include_archived: false }),
   })
-  // A single, unparameterized fetch: this is a single-user app, so there is no
-  // per-page or per-task events endpoint worth calling N times — one list, then
-  // grouped client-side by task_id below.
-  const eventsQuery = useQuery({ queryKey: qk.events(), queryFn: () => listEvents() })
-
-  const eventsByTask = useMemo(() => {
-    const map = new Map<number, AveryEvent[]>()
-    for (const event of eventsQuery.data ?? []) {
-      // A plain calendar event or a routine-materialized event carries no Task —
-      // only a to-do (`task_id` set) belongs in this per-task lookup.
-      if (event.task_id === null) continue
-      const list = map.get(event.task_id)
-      if (list) list.push(event)
-      else map.set(event.task_id, [event])
-    }
-    return map
-  }, [eventsQuery.data])
-
   const tasks = tasksQuery.data ?? []
   const today = useMemo(() => formatDate(new Date()), [])
-  const now = useMemo(() => formatLocal(new Date()), [])
-
   const paged = useMemo(
-    () => paginateActiveTasksByDueDate(tasks, today, page, PAGE_SIZE, eventsByTask),
-    [tasks, today, page, eventsByTask],
+    () => paginateActiveTasksByPlannedDate(tasks, today, page, PAGE_SIZE),
+    [tasks, today, page],
   )
   const done = useMemo(() => doneTasksSorted(tasks, DONE_CAP), [tasks])
   const totalDone = useMemo(() => tasks.filter((t) => t.status === 'done').length, [tasks])
@@ -70,8 +44,8 @@ export default function TasksPage() {
     updateTask.mutate({ id: task.id, body: { status: task.status === 'done' ? 'todo' : 'done' } })
   }
 
-  const anyLoading = tasksQuery.isLoading || eventsQuery.isLoading
-  const anyError = tasksQuery.isError || eventsQuery.isError
+  const anyLoading = tasksQuery.isLoading
+  const anyError = tasksQuery.isError
 
   return (
     <div className="p-6">
@@ -103,7 +77,11 @@ export default function TasksPage() {
                     className="mb-2 text-xs font-bold uppercase tracking-wide"
                     style={{ color: group.overdue ? 'var(--over)' : 'var(--ink-faint)' }}
                   >
-                    {group.dueDate ? formatDueDate(group.dueDate) : 'No due date'}
+                    {group.overdue
+                      ? 'Overdue'
+                      : group.plannedDate
+                        ? formatDueDate(group.plannedDate)
+                        : 'Unscheduled'}
                   </h2>
                   <ul className="rounded-[12px] border border-line bg-surface">
                     {group.tasks.map((task) => (
@@ -111,7 +89,6 @@ export default function TasksPage() {
                         key={task.id}
                         task={task}
                         tagMap={tagMap}
-                        event={nextUpcomingEvent(eventsByTask.get(task.id) ?? [], now)}
                         today={today}
                         overdue={group.overdue}
                         onToggleDone={toggleDone}
@@ -182,31 +159,27 @@ export default function TasksPage() {
   )
 }
 
-/** The one row of times worth showing: the task's next upcoming event, with its
- *  date prefixed only when that date isn't today — today's own time range doesn't
- *  need the date restated. An em dash stands in for "no events at all". */
-function timeLabel(event: AveryEvent | null, today: string): string {
-  if (!event) return '—'
-  const eventDate = formatDate(parseLocal(event.start_at))
-  const range = formatTimeRange(event.start_at, event.end_at)
-  return eventDate === today ? range : `${formatDueDate(eventDate)} ${range}`
+/** What the row says about when: the planned time (and, for an overdue task, the
+ *  day it was planned for), then the deadline if it has one. */
+function whenLabel(task: Task, overdue: boolean): string {
+  const parts: string[] = []
+  if (overdue && task.planned_date) parts.push(formatDueDate(task.planned_date))
+  if (task.planned_time) parts.push(task.planned_time.slice(0, 5))
+  return parts.join(' ') || '—'
 }
 
 function TaskRow({
   task,
   tagMap,
-  event,
   today,
   overdue,
   onToggleDone,
 }: {
   task: Task
   tagMap: ReturnType<typeof useTagMap>
-  event: AveryEvent | null
   today: string
-  /** From the row's own due-date section, so "late" is decided in one place
-   *  (`groupActiveTasksByDueDate`) rather than recomputed per row and risking a row
-   *  that disagrees with the heading above it. */
+  /** From the row's own section, so "late" is decided in one place
+   *  (`groupActiveTasksByPlannedDate`) rather than recomputed per row. */
   overdue: boolean
   onToggleDone: (task: Task) => void
 }) {
@@ -241,8 +214,16 @@ function TaskRow({
         className="shrink-0 text-xs"
         style={{ color: overdue ? 'var(--over)' : 'var(--ink-faint)' }}
       >
-        {timeLabel(event, today)}
+        {whenLabel(task, overdue)}
       </span>
+      {task.due_date && (
+        <span
+          className="shrink-0 text-xs"
+          style={{ color: task.due_date < today ? 'var(--over)' : 'var(--ink-faint)' }}
+        >
+          due {formatDueDate(task.due_date)}
+        </span>
+      )}
       {task.tag_ids.length > 0 && (
         <div className="flex shrink-0 items-center gap-1">
           <TagChip tag={tagMap.get(task.tag_ids[0])} size="xs" />

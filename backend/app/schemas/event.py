@@ -31,6 +31,8 @@ class EventCreate(BaseModel):
 
 class EventUpdate(BaseModel):
     title: str | None = None
+    # Nullable on purpose: null unlinks the to-do this time was spent on.
+    task_id: int | None = None
     start_at: datetime | None = None
     end_at: datetime | None = None
     tag_ids: list[int] | None = None
