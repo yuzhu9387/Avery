@@ -26,6 +26,133 @@ export interface Task {
   priority: Priority
   created_at: string
   completed_at: string | null
+  updated_at: string
+  sort_order: number
+  custom_fields: Record<string, CustomFieldValue>
+}
+
+export type CustomFieldValue = string | number | boolean | string[]
+
+export type FieldType =
+  | 'text'
+  | 'number'
+  | 'date'
+  | 'single_select'
+  | 'multi_select'
+  | 'checkbox'
+
+export interface FieldOption {
+  id: string
+  name: string
+  /** Index into TASK_COLOR_VARS, 0..7. */
+  color: number
+  hidden: boolean
+}
+
+export interface TaskField {
+  id: number
+  name: string
+  type: FieldType
+  options: FieldOption[]
+  sort_order: number
+  hidden: boolean
+  created_at: string
+}
+
+export type FilterOp =
+  | 'is'
+  | 'before'
+  | 'after'
+  | 'empty'
+  | 'not_empty'
+  | 'any_of'
+  | 'none_of'
+  | 'contains_any'
+  | 'contains_none'
+  | 'contains'
+  | 'not_contains'
+  | 'eq'
+  | 'ne'
+  | 'gt'
+  | 'lt'
+  | 'checked'
+  | 'unchecked'
+
+export type RelativeDateValue =
+  | 'today'
+  | 'tomorrow'
+  | 'yesterday'
+  | 'this_week'
+  | 'last_week'
+  | 'next_week'
+  | 'this_month'
+  | 'last_month'
+  | 'next_month'
+  | 'past_n_days'
+  | 'next_n_days'
+
+/** A date filter value; `n` is required for past_n_days / next_n_days and absent otherwise. */
+export type DateFilterValue =
+  | { kind: 'exact'; date: string }
+  | { kind: 'relative'; value: RelativeDateValue; n?: number | null }
+
+export interface FilterCondition {
+  /** built-in key (start, due, category, ...) or `cf:<field_id>` */
+  field: string
+  op: FilterOp
+  value?: unknown
+}
+
+export interface SortSpec {
+  /** 'custom' or a field key */
+  key: string
+  dir: 'asc' | 'desc'
+}
+
+export type ViewName = 'list' | 'kanban' | 'gantt' | 'date'
+export type StatusFilter = 'ongoing' | 'completed' | 'all'
+
+export interface ListViewSettings {
+  filters: FilterCondition[]
+  sort: SortSpec
+  group_by: string
+  columns: string[]
+  collapsed_groups: string[]
+}
+
+export interface KanbanViewSettings {
+  filters: FilterCondition[]
+  sort: SortSpec
+  group_by: string
+  card_fields: string[]
+}
+
+export interface GanttViewSettings {
+  filters: FilterCondition[]
+  sort: SortSpec
+  group_by: string
+  columns: string[]
+  /** Colour index 0..7. */
+  color: number
+  working_days_only: boolean
+  timeline_mode: boolean
+  scale: 'days' | 'weeks' | 'months'
+  table_collapsed: boolean
+}
+
+export interface DateViewSettings {
+  filters: FilterCondition[]
+}
+
+export interface TaskViewSettingsDoc {
+  active_view: ViewName
+  status: StatusFilter
+  views: {
+    list: ListViewSettings
+    kanban: KanbanViewSettings
+    gantt: GanttViewSettings
+    date: DateViewSettings
+  }
 }
 
 export interface AveryEvent {

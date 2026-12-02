@@ -25,6 +25,9 @@ function makeTask(overrides: Partial<Task> & { id: number }): Task {
     priority: 'normal',
     created_at: '2026-08-01T00:00:00',
     completed_at: null,
+    updated_at: '2026-08-01T00:00:00',
+    sort_order: overrides.id,
+    custom_fields: {},
     ...overrides,
   }
 }

@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { archiveTask, createTask, getTask, getTaskStats, listTasks, updateTask } from '../api/tasks'
+import {
+  archiveTask,
+  createTask,
+  getTask,
+  getTaskStats,
+  listTasks,
+  moveTask,
+  updateTask,
+} from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
 import type { Task } from '../api/types'
@@ -20,7 +28,7 @@ export function useTaskStats(id: number) {
 export function useCreateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: Partial<Task>) => createTask(body),
+    mutationFn: (body: Partial<Task> & { after_id?: number }) => createTask(body),
     // A new task can change what the Scheduled/Floating split looks like.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
   })
@@ -54,5 +62,18 @@ export function useArchiveTask() {
       queryClient.invalidateQueries({ queryKey: ['week'] })
       queryClient.invalidateQueries({ queryKey: ['evaluate'] })
     },
+  })
+}
+
+/** A move against a neighbour that no longer exists is a 404 and changes nothing
+ *  server-side, so on error the refetch is what corrects the stale UI. */
+export function useMoveTask() {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['tasks'] })
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: { after_id?: number; before_id?: number } }) =>
+      moveTask(id, body),
+    onSuccess: refresh,
+    onError: refresh,
   })
 }
