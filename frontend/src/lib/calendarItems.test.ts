@@ -111,6 +111,77 @@ describe('gridTasks', () => {
   })
 })
 
+describe('missed repeating tasks', () => {
+  // A daily series (rule 9) with occurrences on every day of the week; ids are 100 + day.
+  const occ = (day: string, over: Partial<Task> = {}) =>
+    task({
+      id: 100 + Number(day.slice(8, 10)),
+      name: 'Water',
+      planned_date: day,
+      repeat_rule_id: 9,
+      repeat_index_date: day,
+      ...over,
+    })
+
+  it("shows today's occurrence on today with the missed count", () => {
+    const tasks = [occ('2026-11-30'), occ('2026-12-01'), occ(TODAY), occ('2026-12-03')]
+    const strip = stripTasksByDay(tasks, WEEK, TODAY)
+    expect(strip.get(TODAY)!.map((e) => [e.task.id, e.overdueFrom, e.missed])).toEqual([[102, null, 2]])
+  })
+
+  it('older missed occurrences stay on their own days', () => {
+    const tasks = [occ('2026-11-30'), occ('2026-12-01'), occ(TODAY)]
+    const strip = stripTasksByDay(tasks, WEEK, TODAY)
+    expect(strip.get('2026-11-30')!.map((e) => [e.task.id, e.missed ?? 0])).toEqual([[130, 0]])
+    expect(strip.get('2026-12-01')!.map((e) => e.task.id)).toEqual([101])
+  })
+
+  it('the latest missed represents a series without one today', () => {
+    const tasks = [occ('2026-11-30'), occ('2026-12-01', { status: 'done', completed_at: '2026-12-01T09:00:00' }), occ('2026-11-29')]
+    const strip = stripTasksByDay(tasks, WEEK, TODAY)
+    expect(strip.get(TODAY)!.map((e) => [e.task.id, e.overdueFrom, e.missed])).toEqual([[130, '2026-11-30', 2]])
+    expect(strip.get('2026-11-30')).toBeUndefined()
+    // Done on its day: greyed there, not missed.
+    expect(strip.get('2026-12-01')!.map((e) => e.task.id)).toEqual([101])
+  })
+
+  it('counts one entry per series', () => {
+    const other = (day: string) => occ(day, { id: 200 + Number(day.slice(8, 10)), name: 'Stretch', repeat_rule_id: 10 })
+    const tasks = [occ('2026-12-01'), occ(TODAY), other('2026-11-30'), other('2026-12-01')]
+    const today = stripTasksByDay(tasks, WEEK, TODAY).get(TODAY)!
+    expect(today.map((e) => [e.task.name, e.missed])).toEqual([
+      ['Stretch', 2],
+      ['Water', 1],
+    ])
+  })
+
+  it('a timed representative leaves the grid; missed timed ones stay on theirs', () => {
+    const tasks = [
+      occ('2026-11-30', { planned_time: '08:00:00' }),
+      occ('2026-12-01', { planned_time: '08:00:00' }),
+      occ(TODAY, { planned_time: '08:00:00' }),
+      occ('2026-12-03', { planned_time: '08:00:00' }),
+    ]
+    expect(gridTasks(tasks, TODAY).map((t) => t.id).sort()).toEqual([101, 103, 130])
+    expect(stripTasksByDay(tasks, WEEK, TODAY).get(TODAY)!.map((e) => [e.task.id, e.missed])).toEqual([[102, 2]])
+  })
+
+  it('a series with nothing missed is placed as usual', () => {
+    const tasks = [occ(TODAY), occ('2026-12-03', { planned_time: '09:00:00' })]
+    expect(stripTasksByDay(tasks, WEEK, TODAY).get(TODAY)!.map((e) => [e.task.id, e.missed ?? 0])).toEqual([[102, 0]])
+    expect(gridTasks(tasks, TODAY).map((t) => t.id)).toEqual([103])
+  })
+
+  it('a one-off overdue task still moves to today', () => {
+    const once = task({ id: 1, name: 'Once', planned_date: '2026-11-30' })
+    const strip = stripTasksByDay([once, occ('2026-12-01')], WEEK, TODAY)
+    expect(strip.get(TODAY)!.map((e) => [e.task.id, e.overdueFrom])).toEqual([
+      [1, '2026-11-30'],
+      [101, '2026-12-01'],
+    ])
+  })
+})
+
 describe('monthTasksByDay', () => {
   it('puts timed and untimed tasks on their day, overdue on today, as task items', () => {
     const timed = task({ id: 1, name: 'timed', planned_date: '2026-12-03', planned_time: '09:00:00' })
