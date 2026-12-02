@@ -161,7 +161,7 @@ export default function WeekPage() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), [])
 
   // A callback ref (via state) rather than a plain useRef: the grid only mounts once
-  // `week.isSuccess` (see the conditional render below), so on a cold load a plain
+  // `week.data` exists (see the conditional render below), so on a cold load a plain
   // ref's object identity never changes and an effect keyed on it would attach to
   // nothing and never retry. Keying zoom and the mount-scroll effect on this state
   // value instead makes them re-run whenever the actual DOM node appears, changes,
@@ -432,6 +432,7 @@ export default function WeekPage() {
           picker={(close) => (
             <MiniMonth
               selectedWeekStart={monday}
+              initialMonth={days[days.length - 1]}
               onPick={(picked) => {
                 setStart(span === 7 ? mondayOf(picked) : picked)
                 close()
@@ -463,7 +464,9 @@ export default function WeekPage() {
         <div className="min-h-0 flex-1">
           {week.isLoading && <p className="p-4 text-sm text-ink-faint">Loading week…</p>}
           {week.isError && <p className="p-4 text-sm text-ink-faint">Couldn't load this week.</p>}
-          {week.isSuccess && (
+          {/* Drawn from the previous range's data while a new one loads, so the grid
+              (and its scroll position) survives stepping into an uncached week. */}
+          {!week.isError && week.data && (
             <WeekGrid
               weekStart={start}
               dayCount={span}
@@ -491,7 +494,7 @@ export default function WeekPage() {
           )}
         </div>
       </div>
-      {isNarrow && !slot && !popoverItem && (
+      {isNarrow && !slot && !popoverItem && !drawerOpen && (
         <CreateFab
           onClick={() => {
             const at = defaultCreateSlot(days, new Date())

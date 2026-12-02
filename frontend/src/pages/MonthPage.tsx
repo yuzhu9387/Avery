@@ -261,6 +261,7 @@ export default function MonthPage() {
             picker={(close) => (
               <MiniMonth
                 selectedWeekStart={mondayOf(viewMonth)}
+                initialMonth={viewMonth}
                 onPick={(day) => {
                   setViewMonth(startOfMonth(day))
                   close()
