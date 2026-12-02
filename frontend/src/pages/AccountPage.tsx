@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import type { Me, OAuthProvider } from '../api/auth'
 import type { ProviderIntegration } from '../api/integrations'
+import { AgentsCard } from '../components/AgentsCard'
 import { IconGoogle, IconLark } from '../components/icons'
 import { InlineText } from '../components/InlineText'
 import {
@@ -34,6 +35,7 @@ export default function AccountPage() {
       <ProfileCard user={me.data} />
       <SignInMethodsCard />
       <CalendarCard />
+      <AgentsCard />
     </div>
   )
 }
