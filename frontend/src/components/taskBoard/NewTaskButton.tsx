@@ -1,12 +1,9 @@
 import { useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage } from '../../api/client'
-import { invalidateCalendar } from '../../api/invalidate'
-import { qk } from '../../api/keys'
-import { createTag } from '../../api/tags'
+import { useCreateCategory } from '../../hooks/useCreateCategory'
 import { useCreateTask } from '../../hooks/useTasks'
-import { CategoryEditor, type CategoryDraft } from '../CategoryEditor'
+import { CategoryEditor } from '../CategoryEditor'
 import { Modal } from '../Modal'
 import { TaskForm } from '../TaskForm'
 import { MENU_ROW } from './menuItem'
@@ -17,7 +14,6 @@ const EDITOR_WIDTH = 288
 /** Blue-outlined split button: the main part opens the New Task modal, the arrow
  *  opens a menu holding "New Group" (a category). */
 export function NewTaskButton() {
-  const queryClient = useQueryClient()
   const wrapRef = useRef<HTMLDivElement>(null)
   const [taskOpen, setTaskOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -25,15 +21,7 @@ export function NewTaskButton() {
   const [groupOpen, setGroupOpen] = useState(false)
   const createTask = useCreateTask()
 
-  const saveGroup = useMutation({
-    mutationFn: (draft: CategoryDraft) =>
-      createTag({ name: draft.name, color: draft.color, description: draft.description }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: qk.tags })
-      invalidateCalendar(queryClient)
-      setGroupOpen(false)
-    },
-  })
+  const saveGroup = useCreateCategory(() => setGroupOpen(false))
 
   const openGroup = () => {
     const rect = wrapRef.current?.getBoundingClientRect()

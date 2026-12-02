@@ -16,6 +16,7 @@ import { boardFields } from '../lib/taskBoard/fields'
 import { applyFilters, applyStatus } from '../lib/taskBoard/filter'
 import { sortTasks } from '../lib/taskBoard/sort'
 import { DateView } from './taskViews/DateView'
+import { ListView } from './taskViews/ListView'
 
 type Views = TaskViewSettingsDoc['views']
 
@@ -23,7 +24,7 @@ export default function TasksPage() {
   const { settings, update } = useViewSettings()
   const tasksQuery = useTasks({ include_archived: false })
   const fieldsQuery = useTaskFields()
-  // Loaded for the views that group by category (Tasks 15/17); warming the cache here.
+  // Loaded for the views that group by category (List, Kanban); warming the cache here.
   useTags()
   // A single, unparameterized fetch, grouped client-side by task_id below.
   const eventsQuery = useQuery({ queryKey: qk.events(), queryFn: () => listEvents() })
@@ -105,6 +106,8 @@ export default function TasksPage() {
         <>
           {active === 'date' ? (
             <DateView {...viewProps} />
+          ) : active === 'list' ? (
+            <ListView {...viewProps} settings={viewSettings as Views['list']} />
           ) : (
             <p className="text-sm text-ink-faint">The {active} view is coming soon.</p>
           )}
