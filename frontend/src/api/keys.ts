@@ -1,5 +1,7 @@
 export const qk = {
   tags: ['tags'] as const,
+  taskFields: ['task-fields'] as const,
+  taskViewSettings: ['task-view-settings'] as const,
   tasks: (params?: Record<string, unknown>) => ['tasks', params ?? {}] as const,
   task: (id: number) => ['task', id] as const,
   taskStats: (id: number) => ['task', id, 'stats'] as const,

@@ -121,9 +121,23 @@ The week sidebar shows live progress against the active rule.
 
 ### Tasks
 
-Grouped by due date — ascending, with a trailing "no due date" bucket — paginated, with completed
-tasks struck through in their own section. A task's due date falls back to the end of its latest
-scheduled event when not set explicitly.
+A Lark-style task board with four views — **List**, **Kanban**, **Gantt** and **Date** — over the
+same tasks. The List view groups by category by default, with a configurable grouping, and nothing
+is paginated. The Date view shows tasks by date with month and week separators and a trailing Done
+section. A task's due date falls back to the end of its latest scheduled event when not set
+explicitly.
+
+- **Toolbar** — Status, Filter, Sort, Group and Fields, plus New Task / New Group. In Gantt it also
+  carries the Timeline toggle (hides the table so the timeline fills the page) and Gantt settings.
+- **Custom fields** — six types: text, number, date, single select, multi select and checkbox.
+  Fields and select options are **hidden, never deleted**, so existing values keep their meaning.
+- **Drag to reorder and regroup** — manual order within a group, and moving a card or row between
+  groups changes the grouped value. Drag reorders only under Custom sort, date-bucket groups don't
+  accept drops, and Sort and Group aren't available in the Date view.
+- **View settings** — filters, sort, grouping, visible fields and Gantt options are saved per view
+  and persist per account across reloads.
+- **Detail page** — a Fields section edits a task's custom field values alongside its other
+  properties.
 
 ### Accounts
 
@@ -212,7 +226,7 @@ Set `AVERY_BASE_URL` to `http://127.0.0.1:8001` for a local backend, or to your 
 |---|---|
 | `avery_today(date?)` | — one call for the day's schedule, open to-dos and anything overdue |
 | `avery_events` | list, get, create, update, delete, move, complete, uncomplete, roll_over |
-| `avery_tasks` | list, get, create, update, archive, stats |
+| `avery_tasks` | list, get, create, update, archive, stats, fields |
 | `avery_tags` | list, get, create, update, delete, archive |
 | `avery_routines` | list, get, active, create, update, delete, preview, materialize |
 | `avery_routine_blocks` | create, update, delete |
@@ -221,6 +235,11 @@ Set `AVERY_BASE_URL` to `http://127.0.0.1:8001` for a local backend, or to your 
 | `avery_reports` | list, run, get, delete |
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
+
+`avery_tasks` `fields` is read-only: it lists your non-hidden custom field definitions (id, name,
+type, and for selects the non-hidden options with their ids). `create` and `update` take a
+`custom_fields` object keyed by field id as a string, e.g. `{"3": "o_ab"}`; select values are
+option ids, and a `null` value clears that field.
 
 All datetimes are naive local (`2026-08-12T15:00:00`); timezone suffixes are
 rejected rather than guessed at. The server fails loudly at startup if

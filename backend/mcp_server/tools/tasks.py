@@ -8,7 +8,7 @@ from pydantic import Field
 
 from mcp_server.shared import _check_action, _get_client, _omit_none, mcp
 
-_ACTIONS = ("list", "get", "create", "update", "archive", "stats")
+_ACTIONS = ("list", "get", "create", "update", "archive", "stats", "fields")
 
 
 def _require(value: Any, name: str, action: str) -> Any:
@@ -30,6 +30,7 @@ async def avery_tasks(
     est_minutes: Annotated[int | None, Field(description="Rough size in minutes.")] = None,
     is_floating: Annotated[bool | None, Field(description="Whether this to-do floats free of any particular day.")] = None,
     include_archived: Annotated[bool | None, Field(description='action="list": include archived to-dos. Defaults to false.')] = None,
+    custom_fields: Annotated[dict[str, Any] | None, Field(description='create/update: custom field values keyed by field id as a string, e.g. {"3": "o_ab"}. Ids come from action="fields". Select values are option ids, not names. null clears a value.')] = None,
 ) -> object:
     """Create, read, change and archive to-dos.
 
@@ -49,8 +50,14 @@ async def avery_tasks(
     status="done" to complete a to-do; archive is for ones that turned out not
     to matter.
 
+    Custom fields: action="fields" lists the visible custom field definitions
+    (id, name, type, and for selects the options with their ids and names).
+    To set values on create or update, pass custom_fields keyed by field id as
+    a string, e.g. {"3": "o_ab"}. Select values are option ids, not names.
+    Setting a key to null clears that value; keys you leave out are unchanged.
+
     Args:
-        action: One of list, get, create, update, archive, stats.
+        action: One of list, get, create, update, archive, stats, fields.
         task_id: Which to-do, for the single-task actions.
         name: What the to-do is.
         due_date: Due day as "YYYY-MM-DD".
@@ -61,6 +68,8 @@ async def avery_tasks(
         est_minutes: Rough size in minutes.
         is_floating: Whether the to-do floats free of any particular day.
         include_archived: Whether list includes archived to-dos.
+        custom_fields: Custom field values keyed by field id (string); select
+            values are option ids; null clears a value.
     """
     _check_action(action, _ACTIONS, "avery_tasks")
     client = _get_client()
@@ -68,6 +77,19 @@ async def avery_tasks(
     if action == "list":
         params = _omit_none({"include_archived": include_archived})
         return await client.get("/api/tasks", params=params or None)
+
+    if action == "fields":
+        defs = await client.get("/api/task-fields")
+        return [
+            {
+                "id": d["id"], "name": d["name"], "type": d["type"],
+                "options": [
+                    {"id": o["id"], "name": o["name"]}
+                    for o in d.get("options") or [] if not o.get("hidden")
+                ],
+            }
+            for d in defs if not d.get("hidden")
+        ]
 
     if action == "get":
         _require(task_id, "task_id", action)
@@ -83,6 +105,7 @@ async def avery_tasks(
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
             "est_minutes": est_minutes, "is_floating": is_floating,
+            "custom_fields": custom_fields,
         })
         return await client.post("/api/tasks", json=body)
 
@@ -92,6 +115,7 @@ async def avery_tasks(
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
             "est_minutes": est_minutes, "is_floating": is_floating,
+            "custom_fields": custom_fields,
         })
         return await client.patch(f"/api/tasks/{task_id}", json=body)
 

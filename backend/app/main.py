@@ -21,6 +21,8 @@ from app.routers import rules as rules_router
 from app.routers import seed as seed_router
 from app.routers import tags as tags_router
 from app.routers import tasks as tasks_router
+from app.routers import task_fields as task_fields_router
+from app.routers import task_view_settings as task_view_settings_router
 from app.routers import routines as routines_router
 from app.scheduler.jobs import shutdown_scheduler, start_scheduler
 
@@ -50,6 +52,8 @@ app.include_router(agent_tokens_router.router)
 app.include_router(seed_router.router)
 app.include_router(tags_router.router)
 app.include_router(tasks_router.router)
+app.include_router(task_fields_router.router)
+app.include_router(task_view_settings_router.router)
 app.include_router(reminders_router.router)
 app.include_router(events_router.router)
 app.include_router(jobs_router.router)
