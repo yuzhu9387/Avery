@@ -109,7 +109,11 @@ export default function TasksPage() {
       {!anyLoading && !anyError && (
         <>
           {active === 'date' ? (
-            <DateView {...viewProps} />
+            <DateView
+              {...viewProps}
+              status={settings.status}
+              onStatus={(status) => update((d) => ({ ...d, status }))}
+            />
           ) : active === 'list' ? (
             <ListView {...viewProps} settings={viewSettings as Views['list']} />
           ) : active === 'kanban' ? (
