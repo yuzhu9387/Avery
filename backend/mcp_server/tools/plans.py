@@ -2,8 +2,8 @@
 
 A plan holds leveled goals, success criteria, optional phases and day notes. Its
 sessions are ordinary to-dos (tasks) from the moment they are added; putting the
-plan on the calendar gives each one a calendar card. What happened lives on
-those tasks and cards, and the plan reads it back.
+plan on the calendar gives each one a planned date (and time). What happened
+lives on those tasks, and the plan reads it back.
 
 Routes (see app/routers/plans.py): `/api/plans` for the plan and its actions,
 `/api/plans/{id}/tasks` and `/api/plans/{id}/checkins` to add to a plan, and
@@ -101,7 +101,7 @@ async def avery_plans(
     goals: Annotated[list[str | dict] | None, Field(description='[{"text", "level": 1|2|3}] in display order; a bare string is a level-1 goal. Send an existing goal\'s "id" to keep it. Level is a tag, not nesting.')] = None,
     start_date: Annotated[str | None, Field(description='First day, "YYYY-MM-DD".')] = None,
     end_date: Annotated[str | None, Field(description='Target day, "YYYY-MM-DD".')] = None,
-    tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags. Every session that is not done carries them; changing them retags those sessions and their open cards.")] = None,
+    tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags. Every session that is not done carries them; changing them retags those sessions.")] = None,
     default_start_time: Annotated[str | None, Field(description='schedule: "HH:MM" for sessions that have no time of their own.')] = None,
     default_minutes: Annotated[int | None, Field(description="schedule: length in minutes for sessions that have none of their own.")] = None,
     criteria: Annotated[list[str | dict] | None, Field(description='create/update: success criteria, each a sentence (or {"id", "text"} to keep an existing one). finish: grades, [{"id", "result": "met"|"missed", "actual"}].')] = None,
@@ -128,14 +128,15 @@ async def avery_plans(
     Each session in `tasks` becomes a to-do straight away, carrying the plan's
     category, but NOTHING goes on the calendar until action="schedule". Call it
     only when the user asks to put the plan (or some sessions) on the calendar;
-    each placed session needs a time (its own, or default_start_time). Sessions
-    dated before today are left off unless named in task_ids — a card in the
-    past counts as time spent.
+    it gives each session a planned date and time — its own time, else
+    default_start_time; with neither it sits at the top of its day. Sessions
+    dated before today are left off unless named in task_ids — they would land
+    as overdue.
 
     Progress comes back on every read: per session a state (planned, scheduled,
     done, missed, skipped) and per plan the counts, adherence and health.
-    Completing a session is done on its calendar card (avery_events complete)
-    or its to-do (avery_tasks update status="done"), not here.
+    Completing a session is done on its to-do (avery_tasks update
+    status="done"), not here.
 
     finish grades every criterion (unless outcome is "dropped"), freezes the
     numbers and releases the sessions that did not happen; the plan then
@@ -270,7 +271,7 @@ async def avery_plan_tasks(
     time: Annotated[str | None, Field(description='"HH:MM", used when it is put on the calendar.')] = None,
     minutes: Annotated[int | None, Field(description="Length in minutes.")] = None,
     result: Annotated[str | None, Field(description='update: what actually happened, e.g. "21:40 · avg HR 152".')] = None,
-    skipped: Annotated[bool | None, Field(description="update: true skips the session (its calendar card is removed and the to-do archived); false brings it back.")] = None,
+    skipped: Annotated[bool | None, Field(description="update: true skips the session (the to-do is archived, which also takes it off the calendar); false brings it back.")] = None,
     clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: time, minutes.")] = None,
 ) -> object:
     """Add, change and remove the sessions inside a plan. Each one is a to-do.
@@ -278,8 +279,8 @@ async def avery_plan_tasks(
     There is no list action: a plan's sessions come back in avery_plans get,
     each with its state and where it actually sits on the calendar.
 
-    Editing a session that is already on the calendar moves or renames its
-    calendar card too. A finished session's day and time are fixed, but its
+    Editing a session that is already on the calendar moves it there too. A
+    finished session's day and time are fixed, but its
     result can always be recorded. delete takes the session out of the plan; a
     finished one stays on the user's to-do list as completed.
 

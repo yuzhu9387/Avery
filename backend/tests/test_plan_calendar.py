@@ -1,8 +1,9 @@
-"""Plan sessions on the calendar: Put on calendar, and keeping cards in step
-when a session is edited, skipped, removed or recategorized.
+"""Plan sessions on the calendar: Put on calendar, and editing, skipping,
+removing and recategorizing sessions afterwards.
 
-Dates are relative to the real today, because "this week or later" decides
-whether the routine is materialized and "before today" decides missed.
+A session is a task; it is on the calendar when it has a planned date. Dates are
+relative to the real today, because "before today" decides missed and what Put
+on calendar places by default.
 """
 
 from datetime import date, timedelta
@@ -36,26 +37,8 @@ async def _schedule(client, plan_id: int, **body):
     return await client.post(f"/api/plans/{plan_id}/schedule", json=body)
 
 
-async def _events_on(client, day: str) -> list[dict]:
-    next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
-    response = await client.get(
-        "/api/events", params={"start": f"{day}T00:00:00", "end": f"{next_day}T00:00:00"}
-    )
-    return [e for e in response.json() if e["start_at"].startswith(day)]
-
-
-async def _event(client, event_id: int) -> dict:
-    return (await client.get(f"/api/events/{event_id}")).json()
-
-
-async def _active_routine(client, start="06:00:00", end="07:00:00", name="Morning"):
-    routine_id = (await client.post("/api/routines", json={"name": "Default"})).json()["id"]
-    block = await client.post(
-        f"/api/routines/{routine_id}/blocks",
-        json={"days": [1, 2, 3, 4, 5, 6, 7], "start_time": start, "end_time": end, "task_name": name},
-    )
-    assert block.status_code == 201, block.text
-    return routine_id
+async def _task(client, task_id: int) -> dict:
+    return (await client.get(f"/api/tasks/{task_id}")).json()
 
 
 def _run(day: str, title="Easy run 8 km", **over) -> dict:
@@ -73,52 +56,63 @@ async def _placed(client, *tasks, **plan_over) -> tuple[dict, list[dict]]:
     return plan, response.json()["tasks"]
 
 
+# ------------------------------------------------------------- a draft session
+
+
+async def test_a_draft_session_is_a_todo_but_not_on_the_calendar(client):
+    plan = await _plan(client, tasks=[_run(d(3))])
+    session = (await _detail(client, plan["id"]))["tasks"][0]
+    assert (session["day"], session["time"], session["minutes"]) == (d(3), "08:15:00", 60)
+    assert session["on_calendar"] is False
+    assert session["state"] == "planned"
+    task = await _task(client, session["id"])
+    assert task["due_date"] == d(3)
+    assert task["planned_date"] is None
+    assert task["planned_time"] is None
+
+
 # ------------------------------------------------------------------ schedule
 
 
-async def test_schedule_creates_a_card_for_the_task(client):
-    tag_id = await _tag(client)
-    plan = await _plan(client, tag_ids=[tag_id], tasks=[_run(d(14), notes="Conversational")])
+async def test_schedule_gives_the_task_its_planned_date_and_time(client):
+    plan = await _plan(client, tasks=[_run(d(14), notes="Conversational")])
     response = await _schedule(client, plan["id"])
     assert response.status_code == 200, response.text
     detail = response.json()
     assert detail["status"] == "active"
-    task = detail["tasks"][0]
-    assert task["state"] == "scheduled"
-    card = await _event(client, task["event_id"])
-    assert card["kind"] == "task"
-    assert card["task_id"] == task["id"]
-    assert card["title"] == "Easy run 8 km"
-    assert card["start_at"] == f"{d(14)}T08:15:00"
-    assert card["end_at"] == f"{d(14)}T09:15:00"
-    assert card["tag_ids"] == [tag_id]
-    assert card["source"] == "manual"
+    session = detail["tasks"][0]
+    assert session["state"] == "scheduled"
+    assert session["on_calendar"] is True
+    assert (session["effective_start"], session["effective_end"]) == (
+        f"{d(14)}T08:15:00",
+        f"{d(14)}T09:15:00",
+    )
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["planned_time"], task["est_minutes"]) == (d(14), "08:15:00", 60)
 
 
 async def test_schedule_is_idempotent(client):
     plan = await _plan(client, tasks=[_run(d(3))])
     await _schedule(client, plan["id"])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    await client.patch(f"/api/tasks/{task_id}", json={"planned_time": "10:00"})
     await _schedule(client, plan["id"])
-    assert len(await _events_on(client, d(3))) == 1
+    assert (await _task(client, task_id))["planned_time"] == "10:00:00"
 
 
 async def test_without_a_list_past_sessions_stay_off(client):
     plan = await _plan(client, tasks=[_run(d(-2)), _run(d(2), title="Tempo")])
     detail = (await _schedule(client, plan["id"])).json()
-    states = {t["title"]: t["state"] for t in detail["tasks"]}
-    assert states == {"Easy run 8 km": "missed", "Tempo": "scheduled"}
-    assert await _events_on(client, d(-2)) == []
+    states = {t["title"]: (t["state"], t["on_calendar"]) for t in detail["tasks"]}
+    assert states == {"Easy run 8 km": ("missed", False), "Tempo": ("scheduled", True)}
 
 
 async def test_with_a_list_exactly_those_are_placed_past_ones_too(client):
     plan = await _plan(client, tasks=[_run(d(-2)), _run(d(2), title="Tempo"), _run(d(4), title="Long")])
-    tasks = (await _detail(client, plan["id"]))["tasks"]
-    past, tempo, long = (t["id"] for t in tasks)
+    past, tempo, long = (t["id"] for t in (await _detail(client, plan["id"]))["tasks"])
     detail = (await _schedule(client, plan["id"], task_ids=[past, long])).json()
-    states = {t["id"]: t["state"] for t in detail["tasks"]}
-    assert states[tempo] == "planned"
-    assert states[long] == "scheduled"
-    assert len(await _events_on(client, d(-2))) == 1
+    placed = {t["id"]: t["on_calendar"] for t in detail["tasks"]}
+    assert placed == {past: True, tempo: False, long: True}
 
 
 async def test_a_task_in_another_plan_is_refused(client):
@@ -128,44 +122,37 @@ async def test_a_task_in_another_plan_is_refused(client):
     assert (await _schedule(client, plan["id"], task_ids=[foreign])).status_code == 422
 
 
-async def test_untimed_sessions_need_a_default_and_nothing_is_written_first(client):
-    plan = await _plan(client, tasks=[_run(d(2), time=None), _run(d(3), title="Tempo")])
-    response = await _schedule(client, plan["id"], default_minutes=30)
-    assert response.status_code == 422
-    assert "default time" in response.json()["detail"]
-    detail = await _detail(client, plan["id"])
-    assert detail["default_minutes"] is None
-    assert all(t["event_id"] is None for t in detail["tasks"])
-
-    ok = await _schedule(client, plan["id"], default_start_time="06:30", default_minutes=30)
-    assert ok.status_code == 200
-    cards = await _events_on(client, d(2))
-    assert cards[0]["start_at"] == f"{d(2)}T06:30:00"
-    assert cards[0]["end_at"] == f"{d(2)}T07:30:00"  # its own 60 minutes win
-    assert ok.json()["default_start_time"] == "06:30:00"
+async def test_an_untimed_session_goes_to_the_top_of_its_day(client):
+    plan = await _plan(client, tasks=[_run(d(2), time=None)])
+    detail = (await _schedule(client, plan["id"])).json()
+    session = detail["tasks"][0]
+    assert session["on_calendar"] is True
+    assert session["time"] is None
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["planned_time"]) == (d(2), None)
 
 
-async def test_skipped_done_and_carded_sessions_are_not_placed(client):
+async def test_defaults_fill_what_a_session_lacks_and_are_saved(client):
+    plan = await _plan(client, tasks=[_run(d(2), time=None, minutes=None), _run(d(3), title="Tempo")])
+    detail = (await _schedule(client, plan["id"], default_start_time="06:30", default_minutes=45)).json()
+    assert (detail["default_start_time"], detail["default_minutes"]) == ("06:30:00", 45)
+    by_title = {t["title"]: t for t in detail["tasks"]}
+    untimed = await _task(client, by_title["Easy run 8 km"]["id"])
+    assert (untimed["planned_time"], untimed["est_minutes"]) == ("06:30:00", 45)
+    own = await _task(client, by_title["Tempo"]["id"])
+    assert (own["planned_time"], own["est_minutes"]) == ("08:15:00", 60)
+
+
+async def test_skipped_done_and_placed_sessions_are_left_alone(client):
     plan = await _plan(client, tasks=[_run(d(2)), _run(d(3), title="Tempo"), _run(d(4), title="Long")])
     a, b, c = (await _detail(client, plan["id"]))["tasks"]
     await client.patch(f"/api/plan-tasks/{a['id']}", json={"skipped": True})
     await client.patch(f"/api/tasks/{b['id']}", json={"status": "done"})
-    created = (await _schedule(client, plan["id"])).json()["tasks"]
-    states = {t["id"]: t["state"] for t in created}
+    detail = (await _schedule(client, plan["id"])).json()
+    states = {t["id"]: t["state"] for t in detail["tasks"]}
     assert states == {a["id"]: "skipped", b["id"]: "done", c["id"]: "scheduled"}
-    assert await _events_on(client, d(2)) == []
-    assert await _events_on(client, d(3)) == []
-
-
-async def test_agent_tokens_make_agent_cards(client):
-    token = (await client.post("/api/agent-tokens", json={"name": "claude"})).json()["token"]
-    plan = await _plan(client, tasks=[_run(d(5))])
-    response = await client.post(
-        f"/api/plans/{plan['id']}/schedule", json={}, headers={"Authorization": f"Bearer {token}"}
-    )
-    assert response.status_code == 200, response.text
-    card = await _event(client, response.json()["tasks"][0]["event_id"])
-    assert card["source"] == "agent"
+    assert (await _task(client, a["id"]))["planned_date"] is None
+    assert (await _task(client, b["id"]))["planned_date"] is None
 
 
 async def test_schedule_on_a_finished_plan_is_409(client):
@@ -173,126 +160,120 @@ async def test_schedule_on_a_finished_plan_is_409(client):
     assert (await _schedule(client, plan["id"])).status_code == 409
 
 
-async def test_routine_is_materialized_before_the_card(client):
-    await _active_routine(client)
-    plan = await _plan(client, tasks=[_run(d(21))])
-    await _schedule(client, plan["id"])
-    titles = sorted(e["title"] for e in await _events_on(client, d(21)))
-    assert titles == ["Easy run 8 km", "Morning"]
-
-
-async def test_no_active_routine_is_not_an_error(client):
-    plan = await _plan(client, tasks=[_run(d(21))])
-    assert (await _schedule(client, plan["id"])).status_code == 200
-    assert [e["title"] for e in await _events_on(client, d(21))] == ["Easy run 8 km"]
-
-
-async def test_a_past_week_is_not_materialized(client):
-    await _active_routine(client)
-    await _placed(client, _run(d(-14)))
-    assert [e["title"] for e in await _events_on(client, d(-14))] == ["Easy run 8 km"]
-
-
 # --------------------------------------------------------------- editing
 
 
-async def test_a_new_day_moves_the_card_and_keeps_its_time(client):
-    _, (task,) = await _placed(client, _run(d(3)))
-    response = await client.patch(f"/api/plan-tasks/{task['id']}", json={"day": d(5)})
+async def test_a_new_day_moves_a_placed_session_and_keeps_its_time(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    response = await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(5)})
     assert response.status_code == 200, response.text
-    card = await _event(client, task["event_id"])
-    assert card["start_at"] == f"{d(5)}T08:15:00"
-    assert card["end_at"] == f"{d(5)}T09:15:00"
-    assert (await client.get(f"/api/tasks/{task['id']}")).json()["due_date"] == d(5)
+    assert response.json()["effective_start"] == f"{d(5)}T08:15:00"
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["due_date"], task["planned_time"]) == (d(5), d(5), "08:15:00")
 
 
-async def test_a_new_time_keeps_a_dragged_cards_day(client):
-    _, (task,) = await _placed(client, _run(d(3)))
-    await client.patch(
-        f"/api/events/{task['event_id']}",
-        json={"start_at": f"{d(4)}T08:15:00", "end_at": f"{d(4)}T09:15:00"},
-    )
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"time": "06:30"})
-    card = await _event(client, task["event_id"])
-    assert card["start_at"] == f"{d(4)}T06:30:00"
-    assert card["end_at"] == f"{d(4)}T07:30:00"
-    # The due date follows the card the plan shows.
-    assert (await client.get(f"/api/tasks/{task['id']}")).json()["due_date"] == d(4)
+async def test_a_new_day_on_a_draft_session_keeps_it_off_the_calendar(client):
+    plan = await _plan(client, tasks=[_run(d(3))])
+    session = (await _detail(client, plan["id"]))["tasks"][0]
+    body = (await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(6)})).json()
+    assert (body["day"], body["on_calendar"]) == (d(6), False)
+    task = await _task(client, session["id"])
+    assert (task["due_date"], task["planned_date"]) == (d(6), None)
 
 
-async def test_new_minutes_keep_the_start(client):
-    _, (task,) = await _placed(client, _run(d(3)))
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"minutes": 90})
-    card = await _event(client, task["event_id"])
-    assert card["start_at"] == f"{d(3)}T08:15:00"
-    assert card["end_at"] == f"{d(3)}T09:45:00"
+async def test_a_draft_sessions_time_waits_on_the_plan(client):
+    plan = await _plan(client, tasks=[_run(d(3))])
+    session = (await _detail(client, plan["id"]))["tasks"][0]
+    body = (await client.patch(f"/api/plan-tasks/{session['id']}", json={"time": "07:30"})).json()
+    assert body["time"] == "07:30:00"
+    assert (await _task(client, session["id"]))["planned_time"] is None
+    await _schedule(client, plan["id"])
+    assert (await _task(client, session["id"]))["planned_time"] == "07:30:00"
 
 
-async def test_a_new_title_shows_on_the_card(client):
-    _, (task,) = await _placed(client, _run(d(3)))
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"title": "Recovery run"})
-    assert (await _event(client, task["event_id"]))["title"] == "Recovery run"
+async def test_a_session_moved_on_the_calendar_reads_where_it_is(client):
+    _, (session,) = await _placed(client, _run(d(5)))
+    await client.patch(f"/api/tasks/{session['id']}", json={"planned_date": d(3), "planned_time": "10:00"})
+    seen = (await _detail(client, session["plan_id"]))["tasks"][0]
+    assert (seen["day"], seen["time"]) == (d(3), "10:00:00")
+    # A time edit keeps the day it was moved to; the day can be set back.
+    await client.patch(f"/api/plan-tasks/{session['id']}", json={"time": "08:15"})
+    assert (await _task(client, session["id"]))["planned_date"] == d(3)
+    await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(5)})
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["planned_time"]) == (d(5), "08:15:00")
+
+
+async def test_new_minutes_change_the_slot_length(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    body = (await client.patch(f"/api/plan-tasks/{session['id']}", json={"minutes": 90})).json()
+    assert body["effective_end"] == f"{d(3)}T09:45:00"
+    assert (await _task(client, session["id"]))["est_minutes"] == 90
+
+
+async def test_clearing_a_placed_time_moves_it_to_the_top_of_its_day(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    body = (await client.patch(f"/api/plan-tasks/{session['id']}", json={"time": None})).json()
+    assert (body["time"], body["on_calendar"]) == (None, True)
+    task = await _task(client, session["id"])
+    assert (task["planned_date"], task["planned_time"]) == (d(3), None)
+
+
+async def test_a_new_title_is_the_tasks(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    await client.patch(f"/api/plan-tasks/{session['id']}", json={"title": "Recovery run"})
+    assert (await _task(client, session["id"]))["name"] == "Recovery run"
 
 
 async def test_a_done_session_keeps_its_time_and_cannot_be_skipped(client):
-    _, (task,) = await _placed(client, _run(d(-1)))
-    await client.post(f"/api/events/{task['event_id']}/complete")
-    assert (await client.patch(f"/api/plan-tasks/{task['id']}", json={"day": d(2)})).status_code == 422
-    assert (await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": True})).status_code == 422
-    result = await client.patch(f"/api/plan-tasks/{task['id']}", json={"result": "52:10"})
+    _, (session,) = await _placed(client, _run(d(-1)))
+    await client.patch(f"/api/tasks/{session['id']}", json={"status": "done"})
+    assert (await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(2)})).status_code == 422
+    assert (await client.patch(f"/api/plan-tasks/{session['id']}", json={"skipped": True})).status_code == 422
+    result = await client.patch(f"/api/plan-tasks/{session['id']}", json={"result": "52:10"})
     assert result.status_code == 200
     assert result.json()["result"] == "52:10"
-
-
-async def test_moving_into_an_untouched_week_keeps_its_routine(client):
-    await _active_routine(client)
-    _, (task,) = await _placed(client, _run(d(1)))
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"day": d(28)})
-    titles = sorted(e["title"] for e in await _events_on(client, d(28)))
-    assert titles == ["Easy run 8 km", "Morning"]
 
 
 # ----------------------------------------------------------------- skipping
 
 
-async def test_skip_takes_it_off_the_calendar_and_unskip_brings_the_todo_back(client):
-    plan, (task,) = await _placed(client, _run(d(3)))
-    skipped = await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": True})
+async def test_skip_takes_it_off_the_calendar_and_unskip_puts_it_back(client):
+    _, (session,) = await _placed(client, _run(d(3)))
+    skipped = await client.patch(f"/api/plan-tasks/{session['id']}", json={"skipped": True})
     assert skipped.status_code == 200, skipped.text
-    assert skipped.json()["state"] == "skipped"
-    assert skipped.json()["event_id"] is None
-    assert await _events_on(client, d(3)) == []
-    assert (await client.get(f"/api/tasks/{task['id']}")).json()["status"] == "archived"
+    assert (skipped.json()["state"], skipped.json()["on_calendar"]) == ("skipped", False)
+    assert (await _task(client, session["id"]))["status"] == "archived"
 
-    back = await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": False})
-    assert back.json()["state"] == "planned"
-    assert (await client.get(f"/api/tasks/{task['id']}")).json()["status"] == "todo"
-    # Put on calendar places it again.
-    again = (await _schedule(client, plan["id"])).json()["tasks"][0]
-    assert again["state"] == "scheduled"
+    back = (await client.patch(f"/api/plan-tasks/{session['id']}", json={"skipped": False})).json()
+    assert (back["state"], back["on_calendar"], back["day"]) == ("scheduled", True, d(3))
+    assert (await _task(client, session["id"]))["status"] == "todo"
+
+
+async def test_archiving_on_the_tasks_page_is_skipping(client):
+    plan, (session,) = await _placed(client, _run(d(3)))
+    await client.delete(f"/api/tasks/{session['id']}")
+    seen = (await _detail(client, plan["id"]))["tasks"][0]
+    assert (seen["state"], seen["on_calendar"]) == ("skipped", False)
 
 
 # ----------------------------------------------------------------- removing
 
 
 async def test_removing_an_open_session_archives_and_detaches_it(client):
-    plan, (task,) = await _placed(client, _run(d(3)))
-    assert (await client.delete(f"/api/plan-tasks/{task['id']}")).status_code == 204
+    plan, (session,) = await _placed(client, _run(d(3)))
+    assert (await client.delete(f"/api/plan-tasks/{session['id']}")).status_code == 204
     assert (await _detail(client, plan["id"]))["tasks"] == []
-    row = (await client.get(f"/api/tasks/{task['id']}")).json()
-    assert row["status"] == "archived"
-    assert row["plan_id"] is None
-    assert await _events_on(client, d(3)) == []
+    task = await _task(client, session["id"])
+    assert (task["status"], task["plan_id"]) == ("archived", None)
 
 
-async def test_removing_a_done_session_keeps_it_and_its_card(client):
-    plan, (task,) = await _placed(client, _run(d(-1)))
-    await client.post(f"/api/events/{task['event_id']}/complete")
-    assert (await client.delete(f"/api/plan-tasks/{task['id']}")).status_code == 204
-    row = (await client.get(f"/api/tasks/{task['id']}")).json()
-    assert row["status"] == "done"
-    assert row["plan_id"] is None
-    assert len(await _events_on(client, d(-1))) == 1
+async def test_removing_a_done_session_keeps_it_done(client):
+    plan, (session,) = await _placed(client, _run(d(-1)))
+    await client.patch(f"/api/tasks/{session['id']}", json={"status": "done"})
+    assert (await client.delete(f"/api/plan-tasks/{session['id']}")).status_code == 204
+    task = await _task(client, session["id"])
+    assert (task["status"], task["plan_id"], task["planned_date"]) == ("done", None, d(-1))
 
 
 async def test_removing_from_a_finished_plan_is_409(client):
@@ -312,19 +293,15 @@ async def test_a_new_category_reaches_open_sessions_but_not_history(client):
     old = await _tag(client, "Health", "#B9C7B2")
     new = await _tag(client, "Fitness")
     plan, (done, ahead) = await _placed(client, _run(d(-1)), _run(d(3), title="Tempo"), tag_ids=[old])
-    await client.post(f"/api/events/{done['event_id']}/complete")
+    await client.patch(f"/api/tasks/{done['id']}", json={"status": "done"})
 
     response = await client.patch(f"/api/plans/{plan['id']}", json={"tag_ids": [new]})
     assert response.status_code == 200, response.text
+    assert (await _task(client, ahead["id"]))["tag_ids"] == [new]
+    assert (await _task(client, done["id"]))["tag_ids"] == [old]
 
-    assert (await client.get(f"/api/tasks/{ahead['id']}")).json()["tag_ids"] == [new]
-    assert (await _event(client, ahead["event_id"]))["tag_ids"] == [new]
-    assert (await client.get(f"/api/tasks/{done['id']}")).json()["tag_ids"] == [old]
-    assert (await _event(client, done["event_id"]))["tag_ids"] == [old]
-
-    # Sessions added afterwards carry the new category.
     added = (await client.post(f"/api/plans/{plan['id']}/tasks", json=_run(d(5), title="Long"))).json()[0]
-    assert (await client.get(f"/api/tasks/{added['id']}")).json()["tag_ids"] == [new]
+    assert (await _task(client, added["id"]))["tag_ids"] == [new]
 
 
 async def test_a_category_set_after_adding_sessions_reaches_them(client):
@@ -332,50 +309,4 @@ async def test_a_category_set_after_adding_sessions_reaches_them(client):
     tag_id = await _tag(client)
     await client.patch(f"/api/plans/{plan['id']}", json={"tag_ids": [tag_id]})
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
-    assert (await client.get(f"/api/tasks/{task_id}")).json()["tag_ids"] == [tag_id]
-
-
-# ------------------------------------------------- a card dragged elsewhere
-
-
-async def _drag(client, event_id: int, day: str, start="08:15", end="09:15"):
-    response = await client.patch(
-        f"/api/events/{event_id}", json={"start_at": f"{day}T{start}:00", "end_at": f"{day}T{end}:00"}
-    )
-    assert response.status_code == 200, response.text
-
-
-async def test_a_dragged_card_can_be_moved_back_to_its_planned_day(client):
-    _, (task,) = await _placed(client, _run(d(5)))
-    await _drag(client, task["event_id"], d(3))
-    response = await client.patch(f"/api/plan-tasks/{task['id']}", json={"day": d(5)})
-    assert response.status_code == 200, response.text
-    card = await _event(client, task["event_id"])
-    assert card["start_at"] == f"{d(5)}T08:15:00"
-    assert response.json()["effective_day"] == d(5)
-
-
-async def test_a_dragged_cards_time_can_be_set_back(client):
-    _, (task,) = await _placed(client, _run(d(5)))
-    await _drag(client, task["event_id"], d(5), "10:00", "11:00")
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"time": "08:15"})
-    card = await _event(client, task["event_id"])
-    assert card["start_at"] == f"{d(5)}T08:15:00"
-    assert card["end_at"] == f"{d(5)}T09:15:00"
-
-
-async def test_a_resized_cards_length_can_be_set_back(client):
-    _, (task,) = await _placed(client, _run(d(5)))
-    await _drag(client, task["event_id"], d(5), "08:15", "10:15")
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"minutes": 60})
-    card = await _event(client, task["event_id"])
-    assert card["end_at"] == f"{d(5)}T09:15:00"
-
-
-async def test_skip_then_unskip_keeps_the_day_the_card_was_dragged_to(client):
-    _, (task,) = await _placed(client, _run(d(5)))
-    await _drag(client, task["event_id"], d(3))
-    await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": True})
-    back = (await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": False})).json()
-    assert back["day"] == d(3)
-    assert back["effective_day"] == d(3)
+    assert (await _task(client, task_id))["tag_ids"] == [tag_id]

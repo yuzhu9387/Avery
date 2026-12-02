@@ -24,16 +24,16 @@ FUTURE = date(2026, 12, 15)
 
 def _task(id=1, **over) -> TaskFacts:
     base = dict(
-        id=id, day=FUTURE, planned_time=None, minutes=None,
-        done=False, skipped=False, card_start=None, card_end=None,
+        id=id, day=FUTURE, time=None, minutes=None,
+        done=False, skipped=False, on_calendar=False,
     )
     base.update(over)
     return TaskFacts(**base)
 
 
 def _card(day: date, hour=8, minutes=60) -> dict:
-    start = datetime.combine(day, time(hour, 0))
-    return dict(card_start=start, card_end=start + timedelta(minutes=minutes))
+    """Placed on the calendar on `day` at `hour` for `minutes`."""
+    return dict(day=day, time=time(hour, 0), minutes=minutes, on_calendar=True)
 
 
 def _state(fact: TaskFacts, status="active", as_of=AS_OF) -> str:
@@ -44,7 +44,7 @@ def _state(fact: TaskFacts, status="active", as_of=AS_OF) -> str:
 
 
 def test_done_beats_everything():
-    assert _state(_task(day=PAST, done=True, skipped=True, **_card(PAST))) == "done"
+    assert _state(_task(done=True, skipped=True, **_card(PAST))) == "done"
 
 
 def test_done_with_no_card_is_still_done():
@@ -57,7 +57,7 @@ def test_skipped_beats_missed():
 
 def test_past_and_not_done_is_missed_in_an_active_plan():
     assert _state(_task(day=PAST)) == "missed"
-    assert _state(_task(day=PAST, **_card(PAST))) == "missed"
+    assert _state(_task(**_card(PAST))) == "missed"
 
 
 def test_a_finished_plan_still_reads_missed():
@@ -84,22 +84,26 @@ def test_today_is_not_missed():
     assert _state(_task(day=AS_OF)) == "planned"
 
 
-def test_a_card_dragged_into_the_past_is_missed_even_if_planned_later():
-    assert _state(_task(day=FUTURE, **_card(PAST))) == "missed"
+def test_a_placed_session_moved_into_the_past_is_missed():
+    assert _state(_task(**_card(PAST))) == "missed"
+
+
+def test_placed_without_a_time_is_still_scheduled():
+    assert _state(_task(day=FUTURE, on_calendar=True)) == "scheduled"
 
 
 # ---------------------------------------------------------- effective slot
 
 
-def test_effective_slot_prefers_the_card():
-    day, start, end = effective_slot(_task(day=FUTURE, **_card(PAST, hour=7)))
+def test_effective_slot_of_a_placed_session():
+    day, start, end = effective_slot(_task(**_card(PAST, hour=7)))
     assert day == PAST
     assert start == datetime(2026, 12, 3, 7, 0)
     assert end == datetime(2026, 12, 3, 8, 0)
 
 
-def test_effective_slot_uses_planned_time_then_default():
-    fact = _task(day=FUTURE, planned_time=time(6, 30), minutes=45)
+def test_effective_slot_uses_its_time_then_the_default():
+    fact = _task(day=FUTURE, time=time(6, 30), minutes=45)
     assert effective_slot(fact)[1:] == (datetime(2026, 12, 15, 6, 30), datetime(2026, 12, 15, 7, 15))
     untimed = _task(day=FUTURE)
     assert effective_slot(untimed, time(8, 0), 30)[1:] == (
@@ -107,6 +111,8 @@ def test_effective_slot_uses_planned_time_then_default():
         datetime(2026, 12, 15, 8, 30),
     )
     assert effective_slot(untimed) == (FUTURE, None, None)
+    # A time with no length runs the calendar's default task length.
+    assert effective_slot(_task(day=FUTURE, time=time(6, 0)))[2] == datetime(2026, 12, 15, 6, 30)
 
 
 def test_effective_slot_of_an_undated_task():
@@ -127,7 +133,7 @@ def test_progress_counts():
         _task(1, day=PAST, done=True),
         _task(2, day=PAST),  # missed
         _task(3, day=PAST, skipped=True),
-        _task(4, day=FUTURE, **_card(FUTURE)),
+        _task(4, **_card(FUTURE)),
         _task(5, day=None),
     ]
     prog = progress(facts, "active", AS_OF, PHASES)
@@ -150,8 +156,8 @@ def test_progress_of_a_draft_has_nothing_due():
     assert prog["adherence"] == 1.0
 
 
-def test_phase_counts_follow_the_card():
-    prog = progress([_task(1, day=date(2026, 12, 2), **_card(date(2026, 12, 8)))], "active", AS_OF, PHASES)
+def test_phase_counts_follow_the_day_it_sits_on():
+    prog = progress([_task(1, **_card(date(2026, 12, 8)))], "active", AS_OF, PHASES)
     assert {p["id"]: p["total"] for p in prog["phases"]} == {"p1": 0, "p2": 1}
 
 

@@ -1,6 +1,6 @@
 """What a plan's tasks mean as of a given day.
 
-Pure: no ORM, no clock. Callers gather the facts about each task and its card
+Pure: no ORM, no clock. Callers gather the facts about each task
 (`plans.load_facts`) and pass the day they are asking about, so every rule here
 is testable on its own and a finished plan can be read "as of" the day it closed
 instead of today.
@@ -9,7 +9,9 @@ instead of today.
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-DEFAULT_MINUTES = 60
+# The calendar's own default length for a timed task with none
+# (tasks.DEFAULT_TASK_MINUTES), so the plan shows the slot the calendar does.
+DEFAULT_MINUTES = 30
 
 ON_TRACK_AT = 0.8
 AT_RISK_AT = 0.5
@@ -21,32 +23,31 @@ CHECK_IN_EVERY_DAYS = 7
 @dataclass(frozen=True)
 class TaskFacts:
     id: int
-    # The planned day (the task's due date); None if it was cleared elsewhere.
+    # The day the session sits on: its planned date once it is on the calendar,
+    # its due date before that; None if both were cleared elsewhere.
     day: date | None
-    planned_time: time | None
+    # Its time, on the task once it is placed, held by the plan before that.
+    time: time | None
     minutes: int | None
     done: bool
     # Decided by the caller, which knows whether the plan is open or finished.
     skipped: bool
-    # The earliest kind="task" card, if any.
-    card_start: datetime | None
-    card_end: datetime | None
+    # Has a planned date: shown on the calendar (archived tasks are not).
+    on_calendar: bool
 
 
 def effective_slot(
     fact: TaskFacts, default_start: time | None = None, default_minutes: int | None = None
 ) -> tuple[date | None, datetime | None, datetime | None]:
-    """Where the task actually sits: on its card if it has one (a card dragged on
-    the calendar drags the session with it), otherwise on its planned day at its
-    own time or the plan's default."""
-    if fact.card_start is not None and fact.card_end is not None:
-        return fact.card_start.date(), fact.card_start, fact.card_end
+    """The day the session sits on and, when it has a time, its slot. Before it is
+    on the calendar a session without a time of its own shows the plan's
+    default time, which Put on calendar would give it."""
     if fact.day is None:
         return None, None, None
-    start_time = fact.planned_time or default_start
+    start_time = fact.time or (None if fact.on_calendar else default_start)
     if start_time is None:
         return fact.day, None, None
-    minutes = fact.minutes or default_minutes or DEFAULT_MINUTES
+    minutes = fact.minutes or (None if fact.on_calendar else default_minutes) or DEFAULT_MINUTES
     start = datetime.combine(fact.day, start_time)
     return fact.day, start, start + timedelta(minutes=minutes)
 
@@ -57,10 +58,9 @@ def task_state(fact: TaskFacts, plan_status: str, as_of: date) -> str:
         return "done"
     if fact.skipped:
         return "skipped"
-    day, _, _ = effective_slot(fact)
-    if plan_status in ("active", "done") and day is not None and day < as_of:
+    if plan_status in ("active", "done") and fact.day is not None and fact.day < as_of:
         return "missed"
-    if fact.card_start is not None:
+    if fact.on_calendar:
         return "scheduled"
     return "planned"
 
@@ -86,7 +86,7 @@ def progress(facts: list[TaskFacts], plan_status: str, as_of: date, phases: list
             skipped += 1
             continue
         total += 1
-        day, _, _ = effective_slot(fact)
+        day = fact.day
         is_done = state == "done"
         # Due is what the state already decided: done, or past its day in a plan
         # that is on the calendar. A draft's past tasks are not due.

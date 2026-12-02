@@ -64,7 +64,7 @@ async def test_create_a_whole_plan_in_one_call(client):
     assert first["time"] == "06:30:00"
     assert first["minutes"] == 56
     assert first["state"] == "planned"
-    assert first["event_id"] is None
+    assert first["on_calendar"] is False
 
 
 async def test_sessions_are_real_tasks_with_the_plan_category(client):

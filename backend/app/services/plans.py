@@ -2,18 +2,21 @@
 and how its tasks read back.
 
 A plan's sessions are ordinary tasks (`Task.plan_id`). Creating one belongs
-here; everything that moves or removes tasks and cards is `plan_calendar`.
-`plan_progress` works out what the facts mean on a given day.
+here; placing, moving and releasing them is `plan_calendar`. `plan_progress`
+works out what the facts mean on a given day.
+
+Where a session's values live (see 2026-12-02-plans-on-peers.md): its day is the
+task's due date until it is on the calendar and its planned date after; its time
+is held in `plan.unplaced_times` until then and is the task's planned time after.
 """
 
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Plan, PlanCheckin, Task
-from app.models.event import EventKind
+from app.models import Plan, PlanCheckin, Task
 from app.models.plan import PlanStatus
 from app.models.task import TaskStatus
 from app.schemas.plan import CheckinIn, CheckinUpdate, PlanCreate, PlanTaskIn, PlanUpdate
@@ -118,8 +121,9 @@ def require_open(plan: Plan) -> None:
 
 
 async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) -> list[Task]:
-    """Each session becomes a task at once, carrying the plan's category. No card:
-    that waits for Put on calendar."""
+    """Each session becomes a task at once, carrying the plan's category, with its
+    day as the due date. It is not on the calendar until Put on calendar gives it
+    a planned date; its time waits on the plan until then."""
     require_open(plan)
     created: list[Task] = []
     for item in items:
@@ -134,10 +138,15 @@ async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) 
             ),
             plan.user_id,
         )
-        # Plan-owned columns, which the task API neither shows nor takes.
+        # A plan-owned column, which the task API neither shows nor takes.
         task.plan_id = plan.id
-        task.planned_time = item.time
         created.append(task)
+    await session.flush()
+    times = dict(plan.unplaced_times or {})
+    for task, item in zip(created, items):
+        if item.time is not None:
+            times[str(task.id)] = item.time.isoformat()
+    plan.unplaced_times = times
     plan.updated_at = datetime.now()
     await session.commit()
     for task in created:
@@ -221,7 +230,7 @@ async def list_plan_tasks(session: AsyncSession, plan: Plan) -> list[Task]:
     stmt = (
         select(Task)
         .where(Task.plan_id == plan.id, Task.user_id == plan.user_id)
-        .order_by(Task.due_date, Task.planned_time, Task.id)
+        .order_by(Task.id)
     )
     return list((await session.scalars(stmt)).all())
 
@@ -253,48 +262,43 @@ def is_skipped(task: Task, plan: Plan) -> bool:
     return True
 
 
-async def first_cards(session: AsyncSession, plan: Plan, task_ids: set[int]) -> dict[int, Event]:
-    """Each task's earliest kind="task" card, in one query."""
-    if not task_ids:
-        return {}
-    rows = await session.scalars(
-        select(Event)
-        .where(
-            Event.task_id.in_(task_ids),
-            Event.user_id == plan.user_id,
-            Event.kind == EventKind.TASK,
-        )
-        .order_by(Event.start_at, Event.id)
-    )
-    cards: dict[int, Event] = {}
-    for card in rows.all():
-        cards.setdefault(card.task_id, card)
-    return cards
+def is_placed(task: Task) -> bool:
+    """Given a place on the calendar: it has a planned date. (Archived, it is
+    kept off the calendar but keeps that place for Unskip or Reopen.)"""
+    return task.planned_date is not None
 
 
-def facts_for(task: Task, plan: Plan, card: Event | None) -> plan_progress.TaskFacts:
+def session_day(task: Task) -> date | None:
+    return task.planned_date if is_placed(task) else task.due_date
+
+
+def session_time(task: Task, plan: Plan) -> time | None:
+    if is_placed(task):
+        return task.planned_time
+    held = (plan.unplaced_times or {}).get(str(task.id))
+    return time.fromisoformat(held) if held else None
+
+
+def facts_for(task: Task, plan: Plan) -> plan_progress.TaskFacts:
     return plan_progress.TaskFacts(
         id=task.id,
-        day=task.due_date,
-        planned_time=task.planned_time,
+        day=session_day(task),
+        time=session_time(task, plan),
         minutes=task.est_minutes,
         done=task.completed_at is not None,
         skipped=is_skipped(task, plan),
-        card_start=card.start_at if card else None,
-        card_end=card.end_at if card else None,
+        # What the calendar shows: placed, and not archived.
+        on_calendar=is_placed(task) and task.status != TaskStatus.ARCHIVED,
     )
 
 
 async def load_facts(
     session: AsyncSession, plan: Plan, tasks: list[Task] | None = None
-) -> tuple[list[Task], dict[int, Event], dict[int, plan_progress.TaskFacts]]:
-    """The plan's tasks, their first cards, and the facts `plan_progress` reads:
-    two queries for the whole plan, whatever its size."""
+) -> tuple[list[Task], dict[int, plan_progress.TaskFacts]]:
+    """The plan's tasks and the facts `plan_progress` reads: one query."""
     if tasks is None:
         tasks = await list_plan_tasks(session, plan)
-    cards = await first_cards(session, plan, {task.id for task in tasks})
-    facts = {task.id: facts_for(task, plan, cards.get(task.id)) for task in tasks}
-    return tasks, cards, facts
+    return tasks, {task.id: facts_for(task, plan) for task in tasks}
 
 
 def as_of_for(plan: Plan, today: date | None) -> date:
@@ -333,7 +337,7 @@ def compute_progress(
 
 
 def task_payload(
-    task: Task, plan: Plan, card: Event | None, fact: plan_progress.TaskFacts, today: date | None
+    task: Task, plan: Plan, fact: plan_progress.TaskFacts, today: date | None
 ) -> dict:
     day, start, end = plan_progress.effective_slot(
         fact, plan.default_start_time, plan.default_minutes
@@ -343,11 +347,11 @@ def task_payload(
         "plan_id": plan.id,
         "title": task.name,
         "notes": task.notes,
-        "day": task.due_date,
-        "time": task.planned_time,
+        "day": fact.day,
+        "time": fact.time,
         "minutes": task.est_minutes,
         "result": task.result,
-        "event_id": card.id if card else None,
+        "on_calendar": fact.on_calendar,
         "state": plan_progress.task_state(fact, plan.status, as_of_for(plan, today)),
         "effective_day": day,
         "effective_start": start,
@@ -359,8 +363,8 @@ def task_payload(
 async def tasks_payload(
     session: AsyncSession, plan: Plan, tasks: list[Task], today: date | None = None
 ) -> list[dict]:
-    _, cards, facts = await load_facts(session, plan, tasks)
-    return [task_payload(t, plan, cards.get(t.id), facts[t.id], today) for t in tasks]
+    _, facts = await load_facts(session, plan, tasks)
+    return [task_payload(t, plan, facts[t.id], today) for t in tasks]
 
 
 def _plan_fields(plan: Plan, task_count: int) -> dict:
@@ -392,15 +396,13 @@ async def plan_payload(
     session: AsyncSession, plan: Plan, today: date | None = None, *, detail: bool = False
 ) -> dict:
     """The plan as the API returns it, with its progress as of `today`."""
-    tasks, cards, facts = await load_facts(session, plan)
+    tasks, facts = await load_facts(session, plan)
     payload = {
         **_plan_fields(plan, len(tasks)),
         "progress": compute_progress(plan, facts, today),
     }
     if detail:
-        payload["tasks"] = [
-            task_payload(t, plan, cards.get(t.id), facts[t.id], today) for t in tasks
-        ]
+        payload["tasks"] = [task_payload(t, plan, facts[t.id], today) for t in tasks]
         payload["checkins"] = list(plan.checkins)
     return payload
 
@@ -410,7 +412,7 @@ async def plan_payload(
 
 async def add_checkin(session: AsyncSession, plan: Plan, data: CheckinIn) -> PlanCheckin:
     require_open(plan)
-    _, _, facts = await load_facts(session, plan)
+    _, facts = await load_facts(session, plan)
     frozen = plan_progress.snapshot(compute_progress(plan, facts, None))
     checkin = PlanCheckin(
         plan_id=plan.id,

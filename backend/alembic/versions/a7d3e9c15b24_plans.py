@@ -43,6 +43,7 @@ def _create_tables() -> None:
         sa.Column("criteria", sa.JSON(), nullable=False),
         sa.Column("phases", sa.JSON(), nullable=False),
         sa.Column("day_notes", sa.JSON(), nullable=False),
+        sa.Column("unplaced_times", sa.JSON(), nullable=False),
         sa.Column("retro", sa.Text(), nullable=False, server_default=""),
         sa.Column("final", sa.JSON(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),

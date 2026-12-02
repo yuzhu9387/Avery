@@ -65,10 +65,10 @@ async def test_list_get_update_delete_hit_the_plan_routes():
     assert calls[-1][:2] == ("PATCH", "/api/plans/3")
     assert calls[-1][3] == {"retro": "下次早点开始。", "goals": [{"text": "跑进 4:30", "level": 1}]}
 
-    calls = _install(_ok({"cards_removed": 2, "tasks_archived": 2}))
+    calls = _install(_ok({"off_calendar": 2, "tasks_archived": 2}))
     result = await avery_plans(action="delete", plan_id=3)
     assert calls[-1][:2] == ("DELETE", "/api/plans/3")
-    assert result == {"cards_removed": 2, "tasks_archived": 2}
+    assert result == {"off_calendar": 2, "tasks_archived": 2}
 
 
 async def test_single_plan_actions_require_plan_id():

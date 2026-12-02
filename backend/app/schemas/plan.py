@@ -199,13 +199,15 @@ class PlanTaskOut(BaseModel):
     plan_id: int
     title: str
     notes: str
-    # The planned day (the task's due date); None if it was cleared elsewhere.
+    # The day it sits on: its planned date once on the calendar, its due date
+    # before; None if both were cleared elsewhere.
     day: date | None
+    # Its planned time once on the calendar, the time the plan holds for it before.
     time: TimeOfDay | None
     minutes: int | None
     result: str
-    # The task's first calendar card, if any.
-    event_id: int | None
+    # Has a planned date, so it shows on the calendar.
+    on_calendar: bool
     state: Literal["done", "skipped", "missed", "scheduled", "planned"]
     effective_day: date | None
     effective_start: datetime | None
@@ -292,5 +294,6 @@ class FinishIn(BaseModel):
 
 
 class DeleteOut(BaseModel):
-    cards_removed: int
+    # Sessions that were on the calendar and came off it (archived tasks are not shown).
+    off_calendar: int
     tasks_archived: int
