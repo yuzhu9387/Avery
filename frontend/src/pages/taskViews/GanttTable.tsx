@@ -6,10 +6,16 @@ import { useToggleDone } from '../../hooks/useToggleDone'
 import type { Task } from '../../api/types'
 import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
-import { HEADER_ROW_HEIGHT, ROW_HEIGHT, type GanttRow } from '../../lib/taskBoard/ganttLayout'
+import {
+  HEADER_ROW_HEIGHT,
+  ROW_HEIGHT,
+  TABLE_COLUMN_WIDTH,
+  TABLE_TITLE_WIDTH,
+  tableNaturalWidth,
+  type GanttRow,
+} from '../../lib/taskBoard/ganttLayout'
 
-const TABLE_TITLE_WIDTH = 260
-const TABLE_COLUMN_WIDTH = 120
+const templateFor = (n: number) => `${TABLE_TITLE_WIDTH}px repeat(${n}, ${TABLE_COLUMN_WIDTH}px)`
 
 function TaskRow({ task, columns, ctx, template }: { task: Task; columns: BoardField[]; ctx: BoardContext; template: string }) {
   const navigate = useNavigate()
@@ -21,10 +27,10 @@ function TaskRow({ task, columns, ctx, template }: { task: Task; columns: BoardF
       onClick={(e) => {
         if (!(e.target as HTMLElement).closest('a,button')) navigate(`/tasks/${task.id}`)
       }}
-      className="grid cursor-pointer items-center border-b border-line hover:bg-[var(--pale)]/30"
-      style={{ gridTemplateColumns: template, height: ROW_HEIGHT }}
+      className="grid cursor-pointer items-center border-b border-line"
+      style={{ gridTemplateColumns: template, height: ROW_HEIGHT, width: tableNaturalWidth(columns.length) }}
     >
-      <div className="flex min-w-0 items-center gap-2 px-2">
+      <div className="sticky left-0 z-[1] flex min-w-0 items-center gap-2 bg-surface px-2">
         <CompletionCircle name={task.name} done={done} pending={toggle.pending} onToggle={toggle.toggle} />
         <Link
           to={`/tasks/${task.id}`}
@@ -44,46 +50,50 @@ function TaskRow({ task, columns, ctx, template }: { task: Task; columns: BoardF
   )
 }
 
-/** The Gantt table: sticky header, then one fixed-height row per group header or task. */
-export function GanttTable({
+/** The table's header row. Clipped by its parent, whose scrollLeft follows the body's. */
+export function GanttTableHeader({ columns, onCollapse }: { columns: BoardField[]; onCollapse: () => void }) {
+  return (
+    <div
+      role="row"
+      className="grid items-end border-b border-line bg-surface text-xs font-medium uppercase tracking-wide text-ink-faint"
+      style={{ gridTemplateColumns: templateFor(columns.length), height: HEADER_ROW_HEIGHT * 2, width: tableNaturalWidth(columns.length) }}
+    >
+      <div className="sticky left-0 z-[1] flex items-center justify-between bg-surface px-2 py-1.5">
+        Task title
+        <button
+          type="button"
+          aria-label="Collapse table"
+          title="Collapse table"
+          onClick={onCollapse}
+          className="rounded px-1.5 text-sm normal-case text-ink-muted hover:bg-[var(--pale)]/50 hover:text-ink"
+        >
+          «
+        </button>
+      </div>
+      {columns.map((f) => (
+        <div key={f.key} className="truncate px-2 py-1.5">
+          {f.label}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** The table body: one fixed-height row per group header or task. */
+export function GanttTableBody({
   rows,
   columns,
   ctx,
   onToggleGroup,
-  onCollapse,
 }: {
   rows: GanttRow[]
   columns: BoardField[]
   ctx: BoardContext
   onToggleGroup: (key: string) => void
-  onCollapse: () => void
 }) {
-  const template = `${TABLE_TITLE_WIDTH}px repeat(${columns.length}, ${TABLE_COLUMN_WIDTH}px)`
+  const template = templateFor(columns.length)
   return (
-    <div role="table" aria-label="Tasks" className="shrink-0 border-r border-line-strong bg-surface">
-      <div
-        role="row"
-        className="sticky top-0 z-10 grid items-end border-b border-line bg-surface text-xs font-medium uppercase tracking-wide text-ink-faint"
-        style={{ gridTemplateColumns: template, height: HEADER_ROW_HEIGHT * 2 }}
-      >
-        <div className="flex items-center justify-between px-2 py-1.5">
-          Task title
-          <button
-            type="button"
-            aria-label="Collapse table"
-            title="Collapse table"
-            onClick={onCollapse}
-            className="rounded px-1.5 text-sm normal-case text-ink-muted hover:bg-[var(--pale)]/50 hover:text-ink"
-          >
-            «
-          </button>
-        </div>
-        {columns.map((f) => (
-          <div key={f.key} className="truncate px-2 py-1.5">
-            {f.label}
-          </div>
-        ))}
-      </div>
+    <div role="table" aria-label="Tasks" style={{ width: tableNaturalWidth(columns.length) }}>
       {rows.map((row) =>
         row.kind === 'group' ? (
           <section key={`g:${row.group.key}`} aria-label={row.group.label} className={row.group.muted ? 'opacity-60' : undefined}>
@@ -92,7 +102,7 @@ export function GanttTable({
                 type="button"
                 aria-expanded={!row.collapsed}
                 onClick={() => onToggleGroup(row.group.key)}
-                className="flex items-center gap-2 px-2 text-left text-sm font-medium text-ink"
+                className="sticky left-0 flex items-center gap-2 bg-[var(--bg)] px-2 text-left text-sm font-medium text-ink"
               >
                 <span className="w-3 text-xs text-ink-faint" aria-hidden>
                   {row.collapsed ? '▸' : '▾'}

@@ -48,19 +48,28 @@ export function initialScrollLeft(x: number, visibleWidth: number): number {
 const CHAR_PX = 6.5
 const BAR_PAD = 16
 
-/** What a bar says inside itself and whether the title goes beside it. In timeline mode
- *  the title joins the duration inside the bar when it fits. */
+function fits(text: string, barWidth: number): boolean {
+  return text.length * CHAR_PX + BAR_PAD <= barWidth
+}
+
+/** What a bar says inside itself and what goes beside it (to the right). The duration
+ *  stays inside while it fits; on a bar too short for it, it moves outside with the
+ *  title ("1 day · Title", or "Title · 1 day" in timeline mode). In timeline mode the
+ *  title joins the duration inside when both fit. An empty string means nothing there. */
 export function barLabels(
   title: string,
   duration: string,
   barWidth: number,
   timelineMode: boolean,
-): { inside: string; titleOutside: boolean } {
+): { inside: string; outside: string } {
   if (timelineMode) {
     const joined = `${title} · ${duration}`
-    if (joined.length * CHAR_PX + BAR_PAD <= barWidth) return { inside: joined, titleOutside: false }
+    if (fits(joined, barWidth)) return { inside: joined, outside: '' }
+    if (fits(duration, barWidth)) return { inside: duration, outside: title }
+    return { inside: '', outside: joined }
   }
-  return { inside: duration, titleOutside: true }
+  if (fits(duration, barWidth)) return { inside: duration, outside: title }
+  return { inside: '', outside: `${duration} · ${title}` }
 }
 
 /** An outside title goes right of the bar unless too little timeline remains there. */
@@ -85,3 +94,11 @@ export function flattenRows(groups: TaskGroup[], collapsed: ReadonlySet<string>)
 /** Fixed heights (px) so table rows, timeline rows and group headers line up exactly. */
 export const ROW_HEIGHT = 36
 export const HEADER_ROW_HEIGHT = 28
+
+export const TABLE_TITLE_WIDTH = 260
+export const TABLE_COLUMN_WIDTH = 120
+
+/** The table's natural width: the title column plus one column per visible field. */
+export function tableNaturalWidth(columnCount: number): number {
+  return TABLE_TITLE_WIDTH + columnCount * TABLE_COLUMN_WIDTH
+}

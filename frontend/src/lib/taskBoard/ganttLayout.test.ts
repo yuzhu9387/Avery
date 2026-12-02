@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { timelineColumns } from './gantt'
-import { barRect, barLabels, dayCenter, daySpan, flattenRows, initialScrollLeft, titleSide, COLUMN_WIDTH } from './ganttLayout'
+import { barRect, barLabels, dayCenter, daySpan, flattenRows, initialScrollLeft, tableNaturalWidth, titleSide, COLUMN_WIDTH, TABLE_COLUMN_WIDTH, TABLE_TITLE_WIDTH } from './ganttLayout'
 import type { TaskGroup } from './group'
 import { mkTask } from './helpers.testutil'
 
@@ -46,18 +46,36 @@ describe('initialScrollLeft', () => {
 })
 
 describe('barLabels / titleSide', () => {
-  it('outside timeline mode the bar shows the duration and the title is outside', () => {
-    expect(barLabels('Write', '3 days', 500, false)).toEqual({ inside: '3 days', titleOutside: true })
+  it('keeps the duration inside and the title outside when the duration fits', () => {
+    expect(barLabels('Write', '3 days', 500, false)).toEqual({ inside: '3 days', outside: 'Write' })
   })
-  it('timeline mode joins title and duration when they fit', () => {
-    expect(barLabels('Write', '3 days', 500, true)).toEqual({ inside: 'Write · 3 days', titleOutside: false })
+  it('moves the duration outside, ahead of the title, on a bar too short for it', () => {
+    expect(barLabels('Write', '1 day', 36, false)).toEqual({ inside: '', outside: '1 day · Write' })
+    expect(barLabels('Write', '1 day', 20, false)).toEqual({ inside: '', outside: '1 day · Write' })
   })
-  it('timeline mode puts the title outside on a narrow bar', () => {
-    expect(barLabels('Write the quarterly report', '1 day', 36, true)).toEqual({ inside: '1 day', titleOutside: true })
+  it('fit boundary: 5 chars need 5 * 6.5 + 16 = 48.5px', () => {
+    expect(barLabels('T', '1 day', 48.5, false).inside).toBe('1 day')
+    expect(barLabels('T', '1 day', 48, false).inside).toBe('')
   })
-  it('flips the title to the left when there is no room on the right', () => {
+  it('timeline mode joins title and duration inside when they fit', () => {
+    expect(barLabels('Write', '3 days', 500, true)).toEqual({ inside: 'Write · 3 days', outside: '' })
+  })
+  it('timeline mode falls back to duration inside, title outside', () => {
+    expect(barLabels('Write the quarterly report', '3 days', 80, true)).toEqual({ inside: '3 days', outside: 'Write the quarterly report' })
+  })
+  it('timeline mode on a very short bar puts "Title · duration" outside', () => {
+    expect(barLabels('Write', '1 day', 36, true)).toEqual({ inside: '', outside: 'Write · 1 day' })
+  })
+  it('flips the outside text to the left when there is no room on the right', () => {
     expect(titleSide(100, 1000, 'Write')).toBe('right')
     expect(titleSide(980, 1000, 'Write')).toBe('left')
+  })
+})
+
+describe('tableNaturalWidth', () => {
+  it('is the title column plus one per field', () => {
+    expect(tableNaturalWidth(0)).toBe(TABLE_TITLE_WIDTH)
+    expect(tableNaturalWidth(3)).toBe(TABLE_TITLE_WIDTH + 3 * TABLE_COLUMN_WIDTH)
   })
 })
 
