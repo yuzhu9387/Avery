@@ -153,11 +153,37 @@ be short-lived.
     registered with, so a client built from a CIMD document must carry
     `scope="avery"`.
   - The SDK's DCR handler defaults a missing `token_endpoint_auth_method` to
-    `client_secret_post` and issues a secret; its client authenticator
+    `client_secret_post` and issues a secret, and returns to the client the
+    same object it passed to `register_client`. Its client authenticator
     compares plaintext and skips the check when the stored client has no
     secret.
-- Cloud Run may run several instances and restarts freely: all OAuth state
-  lives in the database (Postgres in prod, SQLite locally and in tests).
+  - The SDK's revocation handler requires a `client_secret` field
+    (`handlers/revoke.py:25`), so it rejects every public client with 400.
+  - In stateless mode a `GET` that accepts `text/event-stream` opens an SSE
+    stream rather than answering 405.
+  - The session manager takes the low-level server (`FastMCP._mcp_server`),
+    and `shared.mcp` has no tools until `mcp_server.tools` is imported.
+  - `pyproject.toml` allows `mcp>=1.6,<2` with no lock file, so a build gets
+    whatever 1.x is newest. This design relies on 1.29 details, so the pin
+    moves to the minor version the tests ran against (`mcp>=1.29,<1.30`).
+- The test suite never runs the app's lifespan (httpx `ASGITransport`), the
+  real lifespan would touch the dev database and start the scheduler, the
+  tests import one module-level app, and the SPA mount only exists when
+  `frontend/dist` exists. The design below accounts for each.
+- Cloud Run may run several instances and restarts freely, with
+  `min-instances=0`: all new OAuth state, including the client details
+  fetched from claude.ai, lives in the database (Postgres in prod, SQLite
+  locally and in tests).
+- Production, as checked from outside on 2026-12-02:
+  - `OAUTH_REDIRECT_BASE` is `https://avery.dodofamily.com` (it appears in
+    the Google sign-in start URL).
+  - Cloudflare fronts the site and already forwards `/.well-known/*` to the
+    app, which today answers with the SPA's `index.html`.
+  - Whether Cloudflare rewrites the `Host` header on its way to Cloud Run
+    could not be seen from outside, hence the `MCP_ALLOWED_HOSTS` setting.
+  - claude.ai serves its client metadata documents as JSON to a plain
+    server-side fetch (`cache-control: max-age=300`). Checked from this Mac,
+    not from Google Cloud.
 - `app/main.py` mounts the built SPA at `/` as a catch-all that serves
   `index.html` for unknown paths. New routes must sit before it, and the
   fallback must not answer `/mcp`, `/oauth/*` or `/.well-known/*` with HTML.
@@ -203,7 +229,8 @@ be short-lived.
 1. **CIMD, with DCR as fallback — chosen.** Claude picks CIMD when we
    advertise it: the `client_id` is an HTTPS URL on claude.ai whose document
    we fetch, so the client's identity and name come from claude.ai itself,
-   and there is no client table to fill. DCR stays available, restricted to
+   and reconnecting reuses one client instead of registering a new one each
+   time. DCR stays available, restricted to
    Claude's callback, so that if CIMD misbehaves the user can pick "Register
    automatically" in the connector dialog without a redeploy.
 2. DCR only (the first draft). Works today, but deprecated in the latest
@@ -229,14 +256,14 @@ no trailing slash). The resource is `B/mcp`; the issuer is `B`.
 
 | Path | What |
 |---|---|
-| `POST B/mcp` | MCP Streamable HTTP endpoint, bearer-protected. Stateless, JSON responses; `GET`/`DELETE` answer 405. |
+| `POST B/mcp` | MCP Streamable HTTP endpoint, bearer-protected. Stateless, JSON responses. Our route answers `GET` and `DELETE` with 405 itself. |
 | `GET B/.well-known/oauth-protected-resource/mcp` | Resource metadata (RFC 9728). |
 | `GET B/.well-known/oauth-protected-resource` | Same document (root fallback). |
 | `GET B/.well-known/oauth-authorization-server` | AS metadata (RFC 8414). |
 | `GET/POST B/oauth/authorize` | SDK `AuthorizationHandler`. |
 | `POST B/oauth/token` | SDK `TokenHandler`. |
 | `POST B/oauth/register` | SDK `RegistrationHandler` (DCR fallback). |
-| `POST B/oauth/revoke` | SDK `RevocationHandler`. |
+| `POST B/oauth/revoke` | Our own small handler (RFC 7009), because the SDK's rejects public clients. Always 200, even for an unknown token. |
 | `GET B/api/oauth/requests/{id}` | Consent page data. Cookie only. |
 | `POST B/api/oauth/requests/{id}/approve` and `/deny` | Consent decision. Cookie only. |
 | SPA `/connect?request={id}` | Consent page. |
@@ -244,9 +271,12 @@ no trailing slash). The resource is `B/mcp`; the issuer is `B`.
 The OAuth endpoints live under `/oauth/` rather than the SDK's root paths so
 they cannot collide with SPA routes; our own AS metadata points at them.
 
-All of this exists only when `PUBLIC_BASE_URL` is set. Unset (the default
-for local dev and for most tests), none of these routes are registered and
-the SPA fallback answers them 404, never `index.html`.
+All of this works only when `PUBLIC_BASE_URL` is set. *My call:* the routes
+are always registered and each one reads the setting at request time,
+answering 404 when it is empty (the default for local dev and for most
+tests). That lets one test module switch the feature on and off with
+`monkeypatch`. The SPA fallback never answers these paths with
+`index.html`.
 
 ### Discovery documents (served by our own handlers, plain strings)
 
@@ -310,19 +340,33 @@ Two allowlists, both settings:
 - Build an `OAuthClientInformationFull` with `scope="avery"`,
   `token_endpoint_auth_method="none"`, both grant types, and the document's
   `client_name`.
-- Cache successes in process for 10 minutes. Do not cache failures.
+- **Store it** in `oauth_clients` (kind `cimd`, with `fetched_at`). *My
+  call, from the builder check:* the SDK looks the client up on every
+  `/oauth/token` call, refreshes included, and a fresh Cloud Run instance
+  has no memory of earlier fetches. If every lookup fetched from claude.ai, a
+  slow or challenged fetch during a refresh would fail it with
+  `unauthorized_client` and could force a reconnect. So:
+  - a stored copy fetched within the last 24 hours is used as is;
+  - an older copy is re-fetched; if that fails, the stored copy is still
+    used;
+  - a client never seen before must be fetched. That only happens at
+    `/oauth/authorize`, while the user is watching and can retry.
 
 The host allowlist is also the SSRF guard: we only ever fetch from claude.ai
 or claude.com.
 
 **DCR.** `register_client` accepts a registration only if every redirect URI
 is in `MCP_ALLOWED_REDIRECT_URIS`; otherwise the SDK's
-`invalid_redirect_uri`. Clients are stored in `oauth_clients`. *My call:*
-**every DCR client is stored as a public client** — any secret the SDK
-issued is dropped before storage, so it is never stored or checked. What
-protects the flow is PKCE plus the fixed claude.ai redirect, not the secret;
-this avoids keeping plaintext secrets in the database. A missing `scope`
-defaults to `avery`.
+`invalid_redirect_uri`. Clients are stored in `oauth_clients` (kind `dcr`).
+*My call:* **the secret is never stored or checked.** `register_client`
+stores a copy of the client without its secret, and Claude receives the
+registration it asked for, secret included, so it behaves exactly as it
+expects; the SDK then skips the secret check because the stored client has
+none. What protects the flow is PKCE plus the fixed claude.ai redirect, not
+the secret, and this keeps plaintext secrets out of the database. (The
+alternative, clearing the secret on the returned object, would tell Claude
+to authenticate with `client_secret_post` and no secret, which is untested
+territory.) A missing `scope` defaults to `avery`.
 
 The consent page shows the client name and the redirect host for both kinds.
 For a CIMD client the name comes from claude.ai's own document, so the page
@@ -430,20 +474,27 @@ still refuse it.
 
 ### Transport wiring
 
-- One `StreamableHTTPSessionManager` per app lifespan, built from the
-  existing `mcp_server.shared.mcp` server, with `stateless=True`,
-  `json_response=True` and `TransportSecuritySettings` allowing the
-  `PUBLIC_BASE_URL` host (plus `localhost:*` / `127.0.0.1:*` when the base
-  URL is local). Origins: `B`, plus `http://localhost:*` in dev. A request
-  without an `Origin` (Claude's servers) passes; a wrong `Origin` gets 403,
-  a wrong `Host` 421.
-- The FastAPI lifespan enters `manager.run()` after `create_all` and the
-  scheduler start.
-- `/mcp` is a single route whose ASGI app is the SDK's
-  `AuthenticationMiddleware(BearerAuthBackend)` → `AuthContextMiddleware` →
-  `RequireAuthMiddleware(["avery"], resource_metadata_url)` → the session
-  manager's handler. The route looks the manager up at request time, since
-  it is per lifespan.
+- One `StreamableHTTPSessionManager` per start, built from the low-level
+  server of `mcp_server.shared.mcp` (after importing `mcp_server.tools`, so
+  every tool is registered), with `stateless=True` and `json_response=True`.
+- One async context manager starts it (`manager.run()`) and publishes it
+  where the `/mcp` route finds it at request time. The FastAPI lifespan uses
+  it after `create_all` and the scheduler start; tests use the same helper in
+  a fixture, since they never run the lifespan.
+- `/mcp` is a single route. In order, its ASGI app:
+  1. answers 404 when `PUBLIC_BASE_URL` is empty, and 405 for anything but
+     `POST`;
+  2. checks `Host` against `MCP_ALLOWED_HOSTS` (default: the host of
+     `PUBLIC_BASE_URL`; `localhost:*` and `127.0.0.1:*` added when the base
+     URL is local) → 421, and a present `Origin` against `B` (plus
+     `http://localhost:*` when local) → 403. Requests without `Origin`, like
+     Claude's server-side calls, pass. Doing this before auth means an
+     unauthenticated smoke test already shows a 421 if Cloudflare rewrites
+     the host;
+  3. runs the SDK's `AuthenticationMiddleware(BearerAuthBackend)` →
+     `AuthContextMiddleware` → `RequireAuthMiddleware(["avery"],
+     resource_metadata_url)` → the session manager's handler (its own
+     transport security switched off, since step 2 did it).
 - The SPA fallback in `_SPAStaticFiles` also excludes `mcp`, `oauth/` and
   `.well-known/`, so a disabled or mistyped endpoint is a 404, not HTML.
 
@@ -481,8 +532,9 @@ pops it and navigates there. Without `next`, nothing changes.
 
 ### Data (one Alembic revision on `22d8b03f48f1`)
 
-- `oauth_clients` (DCR only): `client_id` (pk), `client_info` (JSON of the
-  SDK's client model, secret removed), `created_at`.
+- `oauth_clients`: `client_id` (pk; a URL for CIMD), `kind` (`cimd` or
+  `dcr`), `client_info` (JSON of the SDK's client model, never a secret),
+  `fetched_at` (CIMD), `created_at`.
 - `oauth_authorization_requests`: `id` (pk, random), `client_id`,
   `client_name`, `redirect_uri`, `redirect_uri_provided_explicitly`,
   `state`, `code_challenge`, `scopes`, `resource`, `created_at`,
@@ -500,6 +552,7 @@ pops it and navigates there. Without `next`, nothing changes.
 | `PUBLIC_BASE_URL` | empty = remote MCP and OAuth off | `https://avery.dodofamily.com` |
 | `MCP_ALLOWED_REDIRECT_URIS` | Claude's two callbacks | default |
 | `MCP_CLIENT_METADATA_HOSTS` | `claude.ai`, `claude.com` | default |
+| `MCP_ALLOWED_HOSTS` | the host of `PUBLIC_BASE_URL` | default, unless Cloudflare rewrites `Host` |
 | `MCP_ACCESS_TOKEN_TTL_SECONDS` | 3600 | default |
 | `OAUTH_REDIRECT_BASE` (existing) | `http://localhost:5173` | already the prod origin |
 
@@ -512,8 +565,14 @@ pops it and navigates there. Without `next`, nothing changes.
   `160.79.104.0/21` on `/mcp`, `/oauth/*` and `/.well-known/*` (or skip those
   paths), and that nothing redirects them to another host. Checked at deploy
   time; there is no Cloudflare access from here.
-- Smoke test with curl: both metadata documents, and a 401 with
-  `WWW-Authenticate` from `POST /mcp`.
+- Smoke test with curl: both metadata documents return JSON (not HTML), and
+  `POST /mcp` returns 401 with `WWW-Authenticate`. A 421 there means
+  Cloudflare rewrites `Host`: set `MCP_ALLOWED_HOSTS` to what arrives.
+- `min-instances` stays 0. A cold start runs the migrations first, so the
+  very first discovery request of a connection can approach Claude's 10 s
+  budget; if Connect fails once, trying again hits a warm instance. Refresh
+  (30 s budget) never needs an outbound fetch, since client details are
+  stored.
 - Then connect from claude.ai (next section). Pushing `main` and deploying
   stay the user's call.
 
@@ -544,7 +603,11 @@ pops it and navigates there. Without `next`, nothing changes.
 ## Testing (what must be proven)
 
 All through the ASGI app, with no network (the CIMD fetch is injectable and
-mocked):
+mocked). The session manager is started by the shared helper in a fixture.
+The concurrent tests cannot use the suite's usual single shared
+`AsyncSession` (nested in-process calls would use it concurrently), so these
+tests give every request its own session on a temporary SQLite file. The SPA
+fallback test mounts `_SPAStaticFiles` on a temporary directory.
 
 - Discovery: exact metadata values (issuer without trailing slash, CIMD flag,
   `none`, `S256`, resource `B/mcp`); 401 with `WWW-Authenticate` from `/mcp`.
@@ -595,6 +658,15 @@ other Avery users can exist.
   a 10-minute window; the consent page refuses outside it. A link someone
   else sends you is then useless. Cost: one more step each time you connect,
   and a small piece of account UI.
+
+## Found along the way, not fixed here
+
+- Google and Lark sign-in keep their `state` and link tokens in process
+  memory (`app/services/oauth.py`). With `--max-instances=2`, a callback that
+  lands on the other instance fails with "invalid or expired state". This
+  already affects normal sign-in; for connecting Claude it only matters if
+  the user is signed out and signs in with Google or Lark (password sign-in
+  is unaffected). A separate fix.
 
 ## Left to the builder
 
