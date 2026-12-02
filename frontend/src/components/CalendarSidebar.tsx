@@ -9,6 +9,7 @@ import { formatDate } from '../lib/datetime'
 import { CategoryRail } from './CategoryRail'
 import { IconRoutine, IconRules, IconTasks } from './icons'
 import { MiniMonth } from './MiniMonth'
+import { NotificationBell } from './NotificationBell'
 import { RatioBars } from './RatioBars'
 
 const FOOTER_LINK =
@@ -210,12 +211,12 @@ export function CalendarSidebar({
          *  Account keeps the calendar behind the panel on the week/month the user
          *  was looking at instead of snapping back to today. */}
         {user && (
-          <div className="mt-2 border-t border-line pt-2">
+          <div className="relative mt-2 flex items-center gap-1 border-t border-line pt-2">
             <NavLink
               to={linkTo('/account')}
               className={({ isActive }) =>
                 [
-                  'flex items-center gap-2 rounded-full px-2 py-1.5 transition-colors',
+                  'flex min-w-0 flex-1 items-center gap-2 rounded-full px-2 py-1.5 transition-colors',
                   isActive ? 'bg-[var(--pale)]' : 'hover:bg-[var(--pale)]/50',
                 ].join(' ')
               }
@@ -232,6 +233,8 @@ export function CalendarSidebar({
                 <span className="truncate text-[11px] text-ink-faint">{user.email}</span>
               </span>
             </NavLink>
+            {/* Delivered reminders, beside the avatar. */}
+            <NotificationBell linkTo={(to) => linkTo(to)} />
           </div>
         )}
       </div>

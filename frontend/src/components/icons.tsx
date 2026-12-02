@@ -74,6 +74,16 @@ export function IconAccount(props: IconProps) {
   )
 }
 
+/** A bell for the notification dropdown beside the avatar. */
+export function IconBell(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.25H2.75L4 11.25z" />
+      <path d="M6.5 14.25a1.6 1.6 0 0 0 3 0" />
+    </svg>
+  )
+}
+
 /** A "G" monogram for the Google sign-in/connection rows. Drawn as a stroked arc
  *  with the crossbar into the counter — a brand-neutral mark in `currentColor`,
  *  per the repo rule of not importing third-party logo assets. */
