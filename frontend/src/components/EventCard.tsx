@@ -128,6 +128,7 @@ export function EventCard({
 
   return (
     <div
+      data-event-id={event.id}
       className="absolute overflow-hidden text-left select-none"
       style={{
         top: segment.topPx,

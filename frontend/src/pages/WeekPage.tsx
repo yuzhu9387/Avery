@@ -57,6 +57,9 @@ export default function WeekPage() {
   // whatever week this page happened to be showing.
   const [params, setParams] = useSearchParams()
   const weekParam = params.get('week')
+  // `?focus=<eventId>` (from a task's Upcoming list): scroll to that event and
+  // flash it once, instead of opening on 7am.
+  const focusParam = params.get('focus')
   const monday = useMemo(() => weekOf(weekParam), [weekParam])
 
   // `replace`, not `push`: stepping through weeks with the arrows should not fill the
@@ -147,13 +150,45 @@ export default function WeekPage() {
 
   // Open on waking hours. Without this the full-day grid opens on six empty rows.
   useEffect(() => {
-    if (scrolledOnce.current || !gridEl) return
+    if (scrolledOnce.current || !gridEl || focusParam) return
     scrolledOnce.current = true
     gridEl.scrollTop = minutesToPx(7 * 60, pxPerHour)
     // pxPerHour is intentionally excluded: this effect must run once per grid mount
     // (guarded by scrolledOnce above) and must not re-fire when zoom changes it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gridEl])
+
+  useEffect(() => {
+    if (!focusParam || !gridEl || !week.isSuccess) return
+    const el = gridEl.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(focusParam)}"]`)
+    scrolledOnce.current = true
+    if (el) {
+      // An hour of context above the event, below the sticky day header (which
+      // sits inside the scroller and would otherwise cover it).
+      const header = gridEl.querySelector<HTMLElement>('.sticky.top-0')
+      const offset = el.getBoundingClientRect().top - gridEl.getBoundingClientRect().top
+      gridEl.scrollTop = Math.max(0, gridEl.scrollTop + offset - (header?.offsetHeight ?? 0) - pxPerHour)
+      el.animate(
+        [
+          { outline: '2px solid var(--rose-deep)', outlineOffset: '2px' },
+          { outline: '2px solid transparent', outlineOffset: '2px' },
+        ],
+        { duration: 1200, iterations: 2 },
+      )
+    } else {
+      // Gone (deleted, or hidden by a filter): fall back to the usual opening.
+      gridEl.scrollTop = minutesToPx(7 * 60, pxPerHour)
+    }
+    // Consumed: a reload or a week change must not jump back to it.
+    setParams(
+      (prev) => {
+        prev.delete('focus')
+        return prev
+      },
+      { replace: true },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusParam, gridEl, week.isSuccess])
 
   const queryClient = useQueryClient()
   const materialize = useMutation({

@@ -11,10 +11,18 @@ import { TagChip } from '../components/TagChip'
 import { TaskForm } from '../components/TaskForm'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
 import { useTagMap } from '../hooks/useTags'
-import { formatDate, formatLocal, formatMinutes, formatTimeRange, parseLocal } from '../lib/datetime'
+import { formatDate, formatLocal, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
 import type { AveryEvent } from '../api/types'
 
 const STATUSES: TaskStatus[] = ['todo', 'doing', 'done']
+
+/** A tinted background per status, so the state reads at a glance. */
+const STATUS_TINT: Record<TaskStatus, string> = {
+  todo: 'color-mix(in srgb, var(--ink-faint) 16%, var(--surface))',
+  doing: 'color-mix(in srgb, var(--teal) 28%, var(--surface))',
+  done: 'color-mix(in srgb, var(--sage) 38%, var(--surface))',
+  archived: 'var(--surface)',
+}
 const CHANNELS: Channel[] = ['inapp', 'lark', 'both']
 
 const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink'
@@ -126,7 +134,9 @@ function TaskDetail({ taskId }: { taskId: number }) {
             onChange={(e) =>
               updateTask.mutate({ id: task.id, body: { status: e.target.value as TaskStatus } })
             }
-            className="ml-2 rounded-[8px] border border-line bg-surface px-2 py-1 text-xs text-ink"
+            aria-label="Status"
+            className="ml-2 cursor-pointer rounded-full border border-line px-2.5 py-1 text-xs font-medium text-ink"
+            style={{ background: STATUS_TINT[task.status] }}
           >
             {STATUSES.map((s) => (
               <option key={s} value={s}>
@@ -235,7 +245,10 @@ function EventList({ title, events }: { title: string; events: AveryEvent[] }) {
         <ul className="flex flex-col gap-1.5">
           {events.map((event) => (
             <li key={event.id} className="text-sm">
-              <Link to="/month" className="text-ink hover:underline">
+              <Link
+                to={`/?week=${formatDate(mondayOf(parseLocal(event.start_at)))}&focus=${event.id}`}
+                className="text-ink hover:underline"
+              >
                 {formatDate(parseLocal(event.start_at))} · {formatTimeRange(event.start_at, event.end_at)}
               </Link>
             </li>
