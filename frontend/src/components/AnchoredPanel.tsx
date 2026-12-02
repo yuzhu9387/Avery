@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
+import { listenEscape } from '../lib/escapeClose'
+
 const GAP = 8
 const MARGIN = 12
 
@@ -84,9 +86,9 @@ export function AnchoredPanel({
   })
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
+    // On `document`, stopped there: Escape closes this panel alone, not also a
+    // calendar overlay (Tasks, Routine) listening on `window` underneath.
+    const stopEscape = listenEscape(document, onClose)
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
       if (ref.current?.contains(target)) return
@@ -95,10 +97,9 @@ export function AnchoredPanel({
       if ((target as Element).closest?.('[data-panel-anchor]')) return
       onClose()
     }
-    window.addEventListener('keydown', onKey)
     window.addEventListener('pointerdown', onDown)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      stopEscape()
       window.removeEventListener('pointerdown', onDown)
     }
   }, [onClose])

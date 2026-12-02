@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 
@@ -14,6 +14,7 @@ import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
 import { DayTagBar } from '../components/DayTagBar'
 import { MonthChip } from '../components/MonthChip'
+import { CardPopover } from '../components/CardPopover'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useHideRoutine } from '../hooks/useHideRoutine'
@@ -156,11 +157,24 @@ export default function MonthPage() {
   const todayKey = formatDate(new Date())
   const selectedDay = selected ? aggregates.get(selected) ?? null : null
 
+  // A single click opens the chip's popover (see WeekPage); same chip closes it.
+  const [popoverId, setPopoverId] = useState<number | null>(null)
+  const closePopover = useCallback(() => setPopoverId(null), [])
   const onOpen = useCallback(
-    (item: CalendarItem) =>
-      navigate(item.kind === 'task' && item.taskId !== null ? `/tasks/${item.taskId}` : `/events/${item.id}`),
-    [navigate],
+    (item: CalendarItem) => setPopoverId((current) => (current === item.id ? null : item.id)),
+    [],
   )
+  const popoverItem = useMemo(() => {
+    if (popoverId === null) return null
+    for (const list of [...eventsByDay.values(), ...tasksByDay.values()]) {
+      const found = list.find((i) => i.id === popoverId)
+      if (found) return found
+    }
+    return null
+  }, [popoverId, eventsByDay, tasksByDay])
+  useEffect(() => {
+    if (popoverId !== null && eventsQuery.isSuccess && !popoverItem) setPopoverId(null)
+  }, [popoverId, popoverItem, eventsQuery.isSuccess])
 
   const onToggleComplete = useCallback(
     (event: CalendarItem, point: { x: number; y: number }) => {
@@ -279,6 +293,7 @@ export default function MonthPage() {
         )}
       </div>
 
+      {popoverItem && <CardPopover item={popoverItem} onClose={closePopover} />}
       <Confetti burst={burst} onDone={clearBurst} />
     </div>
   )

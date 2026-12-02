@@ -16,6 +16,7 @@ import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
 import { QuickCreatePopover } from '../components/QuickCreatePopover'
 import { WeekGrid, type SlotClick } from '../components/WeekGrid'
+import { CardPopover } from '../components/CardPopover'
 import { useEventDrag } from '../hooks/useEventDrag'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useGridZoom } from '../hooks/useGridZoom'
@@ -140,10 +141,28 @@ export default function WeekPage() {
   const updateTask = useUpdateTask()
   const createTask = useCreateTask()
 
+  // A single click opens the card's popover beside it (the gesture hook has already
+  // waited out the double-click window). The same card again closes it; another
+  // card swaps it.
+  const [popoverId, setPopoverId] = useState<number | null>(null)
+  const closePopover = useCallback(() => setPopoverId(null), [])
   const onOpen = useCallback(
-    (item: CalendarItem) =>
-      navigate(item.kind === 'task' && item.taskId !== null ? `/tasks/${item.taskId}` : `/events/${item.id}`),
-    [navigate],
+    (item: CalendarItem) => setPopoverId((current) => (current === item.id ? null : item.id)),
+    [],
+  )
+  const startMove = useCallback<typeof beginMove>(
+    (item, origin) => {
+      setPopoverId(null)
+      beginMove(item, origin)
+    },
+    [beginMove],
+  )
+  const startResize = useCallback<typeof onPointerDownResize>(
+    (item) => (e, edge) => {
+      setPopoverId(null)
+      onPointerDownResize(item)(e, edge)
+    },
+    [onPointerDownResize],
   )
 
   // A task's done state is its status; an event's is its own completion.
@@ -276,6 +295,12 @@ export default function WeekPage() {
       }),
     [events, hidden, hideRoutine, hiddenSources],
   )
+  // Read from the live list by id, so Mark done re-renders the popover with the new
+  // state; a card that has gone (deleted, filtered out) closes it.
+  const popoverItem = popoverId === null ? null : visibleEvents.find((e) => e.id === popoverId) ?? null
+  useEffect(() => {
+    if (popoverId !== null && week.isSuccess && !popoverItem) setPopoverId(null)
+  }, [popoverId, popoverItem, week.isSuccess])
   const isPastWeek = monday.getTime() < mondayOf(new Date()).getTime()
   const isEmptyPastWeek = isPastWeek && week.isSuccess && (week.data?.events.length ?? 0) === 0
 
@@ -359,8 +384,8 @@ export default function WeekPage() {
               tagMap={tagMap}
               onOpen={onOpen}
               onToggleComplete={onToggleComplete}
-              onDragStart={beginMove}
-              onEventPointerDownResize={onPointerDownResize}
+              onDragStart={startMove}
+              onEventPointerDownResize={startResize}
               onEmptyClick={setSlot}
               draft={draft}
               scrollRef={setGridEl}
@@ -387,6 +412,7 @@ export default function WeekPage() {
           onSave={saveQuickCreate}
         />
       )}
+      {popoverItem && <CardPopover item={popoverItem} onClose={closePopover} />}
       <Confetti burst={burst} onDone={clearBurst} />
     </div>
   )

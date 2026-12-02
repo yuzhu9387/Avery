@@ -71,6 +71,8 @@ export function MonthChip({
 
   return (
     <div
+      data-event-id={event.id}
+      data-panel-anchor=""
       role={isRoutine ? 'button' : undefined}
       tabIndex={isRoutine ? 0 : undefined}
       // A chip is too narrow to show its own time, so the native tooltip carries it.
