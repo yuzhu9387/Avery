@@ -9,11 +9,15 @@ export function CriteriaEditor({
   onChange,
   grading,
   readOnly = false,
+  fixed = false,
 }: {
   value: CriterionDraft[]
   onChange: (next: CriterionDraft[]) => void
   grading: boolean
   readOnly?: boolean
+  /** Grade the existing criteria without adding, removing or rewording any —
+   *  what Finish needs, since grades refer to criteria by id. */
+  fixed?: boolean
 }) {
   if (readOnly) {
     if (value.length === 0) return <p className="text-sm text-ink-faint">No success criteria.</p>
@@ -49,23 +53,27 @@ export function CriteriaEditor({
     <div className="flex flex-col gap-2">
       {value.map((c, i) => (
         <div key={c.id ?? `new-${i}`} className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <input
-              value={c.text}
-              onChange={(e) => update(i, { text: e.target.value })}
-              placeholder="Finish without walking"
-              aria-label={`Criterion ${i + 1}`}
-              className={`${INPUT} min-w-0 flex-1`}
-            />
-            <button
-              type="button"
-              aria-label={`Remove criterion ${i + 1}`}
-              onClick={() => onChange(value.filter((_, j) => j !== i))}
-              className={BUTTON_LINK}
-            >
-              ✕
-            </button>
-          </div>
+          {fixed ? (
+            <p className="text-sm text-ink">{c.text}</p>
+          ) : (
+            <div className="flex items-center gap-2">
+              <input
+                value={c.text}
+                onChange={(e) => update(i, { text: e.target.value })}
+                placeholder="Finish without walking"
+                aria-label={`Criterion ${i + 1}`}
+                className={`${INPUT} min-w-0 flex-1`}
+              />
+              <button
+                type="button"
+                aria-label={`Remove criterion ${i + 1}`}
+                onClick={() => onChange(value.filter((_, j) => j !== i))}
+                className={BUTTON_LINK}
+              >
+                ✕
+              </button>
+            </div>
+          )}
           {grading && (
             <div className="flex items-center gap-2 pl-1">
               {(['met', 'missed'] as const).map((result) => (
@@ -94,11 +102,13 @@ export function CriteriaEditor({
           )}
         </div>
       ))}
-      <div>
-        <button type="button" onClick={() => onChange([...value, emptyCriterion()])} className={BUTTON_LINK}>
-          + Add criterion
-        </button>
-      </div>
+      {!fixed && (
+        <div>
+          <button type="button" onClick={() => onChange([...value, emptyCriterion()])} className={BUTTON_LINK}>
+            + Add criterion
+          </button>
+        </div>
+      )}
     </div>
   )
 }

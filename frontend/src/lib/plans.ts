@@ -1,4 +1,5 @@
 import type { Plan, PlanItem, PlanPhase, PlanStatus } from '../api/types'
+import { formatDate } from './datetime'
 
 /** Chip colours for item labels, from the theme palette. A label keeps its
  *  colour wherever it appears because the colour is derived from the text. */
@@ -147,6 +148,49 @@ export function shiftCount(items: PlanItem[], fromDay: string): number {
   return items.filter(
     (i) => i.state !== 'done' && !i.skipped && i.effective_day >= fromDay,
   ).length
+}
+
+/** How many items "Put on calendar" would place — the server's rule: sessions
+ *  with no card that are neither done nor skipped, in the chosen scope. A phase
+ *  is matched by planned day, since an item without a card sits there. */
+export function unscheduledCount(
+  items: PlanItem[],
+  phases: PlanPhase[],
+  scope: { phaseId?: string; itemIds?: number[] },
+): number {
+  const phase = scope.phaseId ? phases.find((p) => p.id === scope.phaseId) : undefined
+  return items.filter((i) => {
+    if (i.kind !== 'session' || i.skipped || i.state === 'done' || i.event_id !== null) return false
+    if (scope.itemIds) return scope.itemIds.includes(i.id)
+    if (phase) return i.day >= phase.start_date && i.day <= phase.end_date
+    return true
+  }).length
+}
+
+function parseDay(day: string): Date {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+/** Done and total sessions in the Monday-to-Sunday week holding `day`. */
+export function weekProgress(items: PlanItem[], day: string): { done: number; total: number } {
+  const date = parseDay(day)
+  const monday = new Date(date)
+  monday.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+  const sunday = new Date(monday)
+  sunday.setDate(monday.getDate() + 6)
+  const iso = (d: Date) => formatDate(d)
+  const [from, to] = [iso(monday), iso(sunday)]
+  const inWeek = items.filter(
+    (i) => i.kind === 'session' && i.state !== 'skipped' && i.effective_day >= from && i.effective_day <= to,
+  )
+  return { done: inWeek.filter((i) => i.state === 'done').length, total: inWeek.length }
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+export function weekdayShort(day: string): string {
+  return WEEKDAYS[parseDay(day).getDay()]
 }
 
 function shortDay(day: string): string {

@@ -10,6 +10,9 @@ import {
   labelColor,
   rowActions,
   shiftCount,
+  unscheduledCount,
+  weekProgress,
+  weekdayShort,
 } from './plans'
 
 function makeItem(overrides: Partial<PlanItem> & { id: number }): PlanItem {
@@ -212,5 +215,48 @@ describe('labels', () => {
     })
     expect(currentPhaseLabel(plan)).toBe('W02 of 2')
     expect(currentPhaseLabel(makePlan({ id: 2 }))).toBeNull()
+  })
+})
+
+describe('unscheduledCount', () => {
+  const items = [
+    makeItem({ id: 1, day: '2026-12-02' }),
+    makeItem({ id: 2, day: '2026-12-03', task_id: 5, event_id: 9, state: 'scheduled' }),
+    makeItem({ id: 3, day: '2026-12-04', task_id: 6, state: 'done' }),
+    makeItem({ id: 4, day: '2026-12-05', kind: 'rest', state: 'rest' }),
+    makeItem({ id: 5, day: '2026-12-08', state: 'skipped', skipped: true }),
+    makeItem({ id: 6, day: '2026-12-09' }),
+  ]
+
+  it('counts sessions that have no card yet and are not done or skipped', () => {
+    expect(unscheduledCount(items, [W01, W02], {})).toBe(2)
+  })
+
+  it('narrows to a phase by planned day, or to given items', () => {
+    expect(unscheduledCount(items, [W01, W02], { phaseId: 'a' })).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { phaseId: 'b' })).toBe(1)
+    expect(unscheduledCount(items, [W01, W02], { itemIds: [6, 2] })).toBe(1)
+  })
+})
+
+describe('weekProgress', () => {
+  it('counts the sessions sitting in the week of the given day', () => {
+    const items = [
+      makeItem({ id: 1, effective_day: '2026-11-30', state: 'done' }),
+      makeItem({ id: 2, effective_day: '2026-12-02', state: 'scheduled' }),
+      makeItem({ id: 3, effective_day: '2026-12-06', state: 'planned' }),
+      makeItem({ id: 4, effective_day: '2026-12-03', kind: 'rest', state: 'rest' }),
+      makeItem({ id: 5, effective_day: '2026-12-04', state: 'skipped', skipped: true }),
+      makeItem({ id: 6, effective_day: '2026-12-07', state: 'planned' }),
+    ]
+    // 2026-12-01 is a Tuesday; its week runs Monday 11/30 to Sunday 12/6.
+    expect(weekProgress(items, '2026-12-01')).toEqual({ done: 1, total: 3 })
+  })
+})
+
+describe('weekdayShort', () => {
+  it('names the day of the week', () => {
+    expect(weekdayShort('2026-12-01')).toBe('Tue')
+    expect(weekdayShort('2026-12-06')).toBe('Sun')
   })
 })

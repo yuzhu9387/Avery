@@ -1,4 +1,4 @@
-import type { PlanOutcome } from '../../api/types'
+import type { CheckinDecision, PlanOutcome } from '../../api/types'
 
 /** Shared look for the Plans pages — the same tokens the rest of the app uses. */
 export const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink'
@@ -31,4 +31,15 @@ export function outcomeLabel(outcome: PlanOutcome): string {
 
 export function percent(share: number): string {
   return `${Math.round(share * 100)}%`
+}
+
+export const DECISIONS: { value: CheckinDecision; label: string }[] = [
+  { value: 'continue', label: 'Keep going' },
+  { value: 'adjust', label: "I'll adjust the plan" },
+  { value: 'shift', label: 'Push the rest back' },
+  { value: 'drop', label: 'Drop the plan' },
+]
+
+export function decisionLabel(decision: CheckinDecision): string {
+  return DECISIONS.find((d) => d.value === decision)?.label ?? decision
 }
