@@ -25,11 +25,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, RepeatRule, RepeatSkip, Task
+from app.models import Event, Reminder, RepeatRule, RepeatSkip, Task
 from app.models.event import EventSource
 from app.models.task import TaskStatus
 from app.schemas.repeat import RepeatSpec
 from app.services import recurrence, task_order
+from app.services import reminders as reminder_service
 
 HORIZON_WEEKS = 8
 # Opening a far-future week extends its series through that week, but never past
@@ -232,13 +233,18 @@ async def extend_rule(session: AsyncSession, rule: RepeatRule, through: date) ->
     if not wanted:
         return 0
     if rule.kind == "event":
-        for day in wanted:
-            session.add(build_event(rule, day))
+        new_rows = [build_event(rule, day) for day in wanted]
     else:
         order = await task_order.next_sort_order(session, rule.user_id)
-        for i, day in enumerate(wanted):
-            session.add(build_task(rule, day, order + i))
+        new_rows = [build_task(rule, day, order + i) for i, day in enumerate(wanted)]
+    session.add_all(new_rows)
     await session.flush()
+    # The series' default reminders ride along on every occurrence it makes.
+    for row in new_rows:
+        for offset in rule.reminder_offsets or []:
+            _add_offset_reminder(session, rule, row, offset, datetime.now())
+    if rule.reminder_offsets:
+        await session.flush()
     return len(wanted)
 
 
@@ -453,6 +459,11 @@ async def edit_event_series(session: AsyncSession, event: Event, fields: dict, s
         template["minutes"] = int(duration.total_seconds() // 60)
     rule.template = template  # reassigned: a JSON column does not see in-place changes
     await session.flush()
+    if retimed:
+        # Offset reminders follow their occurrence (the single-row paths in the
+        # event service do the same).
+        for row in rows:
+            await reminder_service.recompute_for_event(session, row)
 
 
 async def edit_task_series(session: AsyncSession, task: Task, fields: dict, scope: Scope) -> None:
@@ -486,6 +497,9 @@ async def edit_task_series(session: AsyncSession, task: Task, fields: dict, scop
         template["due_offset_days"] = offset
     rule.template = template
     await session.flush()
+    if "planned_time" in copy:
+        for row in rows:
+            await reminder_service.recompute_for_task(session, row)
 
 
 # ------------------------------------------------------------------ delete / archive
@@ -672,3 +686,73 @@ async def series_lists(session: AsyncSession, row, today: date, limit: int = 10)
     upcoming = [o for o in others if day(o) >= today][:limit]
     past = [o for o in reversed(others) if day(o) < today][:limit]
     return {"rule": rule, "upcoming": upcoming, "past": past}
+
+
+# ------------------------------------------------------------------ series reminders
+
+
+def _start_of(rule: RepeatRule, row) -> datetime | None:
+    return row.start_at if rule.kind == "event" else reminder_service.task_start(row)
+
+
+def _add_offset_reminder(session: AsyncSession, rule: RepeatRule, row, offset: int, now: datetime) -> None:
+    """An offset reminder on one occurrence, unless it would fire in the past (a
+    default added to a series must not set off every occurrence already behind us)."""
+    start = _start_of(rule, row)
+    if start is None or start - timedelta(minutes=offset) <= now:
+        return
+    target = {"event_id": row.id} if rule.kind == "event" else {"task_id": row.id}
+    session.add(Reminder(
+        user_id=rule.user_id, remind_at=start - timedelta(minutes=offset),
+        offset_minutes=offset, channel="inapp", **target,
+    ))
+
+
+class NotInSeries(ValueError):
+    """The item is not part of a repeating series."""
+
+
+async def change_series_reminder(
+    session: AsyncSession, row, offset: int, add: bool, scope: Literal["following", "all"],
+    now: datetime | None = None,
+) -> RepeatRule:
+    """Add or remove "`offset` minutes before" across a series.
+
+    The rule remembers it (every occurrence generated later gets it). Existing
+    occurrences get it too — all of them, or this one and the ones after it — except
+    detached ones (edited on their own) other than `row` itself; removing drops the
+    unsent reminders with that offset. Occurrences already past get nothing new.
+    Flushes, never commits."""
+    rule = await get_rule(session, row.repeat_rule_id)
+    if rule is None:
+        raise NotInSeries("this item is not part of a repeating series")
+    now = now or datetime.now()
+    offsets = [o for o in (rule.reminder_offsets or []) if o != offset]
+    if add:
+        offsets.append(offset)
+    rule.reminder_offsets = sorted(offsets)  # reassigned: JSON column
+    targets = [
+        o for o in await occurrences(session, rule)
+        if (o.id == row.id or not o.repeat_detached)
+        and (scope == "all" or o.repeat_index_date >= row.repeat_index_date)
+    ]
+    column = Reminder.event_id if rule.kind == "event" else Reminder.task_id
+    existing = {
+        (r.event_id if rule.kind == "event" else r.task_id): r
+        for r in (
+            await session.scalars(
+                select(Reminder).where(
+                    column.in_([o.id for o in targets]),
+                    Reminder.offset_minutes == offset,
+                    Reminder.sent_at.is_(None),
+                )
+            )
+        ).all()
+    }
+    for occ in targets:
+        if add and occ.id not in existing:
+            _add_offset_reminder(session, rule, occ, offset, now)
+        elif not add and occ.id in existing:
+            await session.delete(existing[occ.id])
+    await session.flush()
+    return rule

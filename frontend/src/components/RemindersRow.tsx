@@ -3,8 +3,9 @@ import { useState } from 'react'
 
 import { errorMessage } from '../api/client'
 import { qk } from '../api/keys'
-import { createReminder, deleteReminder, listReminders } from '../api/reminders'
-import type { ReminderCreate, ReminderTarget } from '../api/types'
+import { changeSeriesReminder, createReminder, deleteReminder, listReminders } from '../api/reminders'
+import type { Reminder, ReminderCreate, ReminderTarget, SeriesScope } from '../api/types'
+import { useSeriesScope } from './SeriesScopeDialog'
 import { formatLocal, parseLocal } from '../lib/datetime'
 import { presetsAvailable, reminderLabel } from '../lib/reminders'
 
@@ -19,8 +20,12 @@ const CUSTOM = 'custom'
 export function RemindersRow({
   target,
   offsetsDisabledReason = null,
+  inSeries = false,
 }: {
   target: ReminderTarget
+  /** The target is an occurrence of a repeating series: adding or removing a
+   *  "before" reminder asks whether it is for this one only or for the series. */
+  inSeries?: boolean
   /** Why "before" presets can't be used (a to-do with no planned date has no start
    *  to count back from); the custom time still works. */
   offsetsDisabledReason?: string | null
@@ -39,6 +44,28 @@ export function RemindersRow({
     onSuccess: invalidate,
   })
   const remove = useMutation({ mutationFn: (id: number) => deleteReminder(id), onSuccess: invalidate })
+  const kind = 'event_id' in target ? 'event' : 'task'
+  const targetId = 'event_id' in target ? target.event_id : target.task_id
+  const series = useMutation({
+    mutationFn: (body: { offset_minutes: number; action: 'add' | 'remove'; scope: 'following' | 'all' }) =>
+      changeSeriesReminder(kind, targetId, body),
+    onSuccess: invalidate,
+  })
+  const scope = useSeriesScope(inSeries, kind === 'event' ? 'event' : 'task')
+  const asSeries = (s: SeriesScope): 'following' | 'all' | null => (s === 'this' ? null : s)
+
+  const removeOne = (r: Reminder) => {
+    if (r.offset_minutes === null) return remove.mutate(r.id)
+    scope.ask({
+      title: 'Remove this reminder from…',
+      confirmLabel: 'Remove',
+      run: (s) => {
+        const wide = asSeries(s)
+        if (wide) series.mutate({ offset_minutes: r.offset_minutes!, action: 'remove', scope: wide })
+        else remove.mutate(r.id)
+      },
+    })
+  }
 
   const [custom, setCustom] = useState(false)
   const [customAt, setCustomAt] = useState('')
@@ -53,7 +80,16 @@ export function RemindersRow({
     }
     if (value === '') return
     create.reset()
-    create.mutate({ ...target, offset_minutes: Number(value) })
+    const offset = Number(value)
+    scope.ask({
+      title: 'Add this reminder to…',
+      confirmLabel: 'Add',
+      run: (s) => {
+        const wide = asSeries(s)
+        if (wide) series.mutate({ offset_minutes: offset, action: 'add', scope: wide })
+        else create.mutate({ ...target, offset_minutes: offset })
+      },
+    })
   }
 
   const addCustom = () => {
@@ -93,8 +129,8 @@ export function RemindersRow({
                 <button
                   type="button"
                   aria-label={`Remove reminder: ${label}`}
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(r.id)}
+                  disabled={remove.isPending || series.isPending}
+                  onClick={() => removeOne(r)}
                   className="rounded-full px-1 leading-none text-ink-faint hover:bg-[var(--pale)] hover:text-ink"
                 >
                   ×
@@ -155,12 +191,13 @@ export function RemindersRow({
           <p className="mt-1 text-xs text-ink-faint">{offsetsDisabledReason}</p>
         )}
         {query.isError && <p className="mt-1 text-xs text-ink-faint">Couldn't load reminders.</p>}
-        {(create.isError || remove.isError) && (
+        {(create.isError || remove.isError || series.isError) && (
           <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
-            {errorMessage(create.error ?? remove.error)}
+            {errorMessage(create.error ?? remove.error ?? series.error)}
           </p>
         )}
       </dd>
+      {scope.dialog}
     </>
   )
 }

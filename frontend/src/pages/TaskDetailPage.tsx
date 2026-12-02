@@ -206,6 +206,7 @@ function TaskDetail({ taskId }: { taskId: number }) {
         </dd>
         <RemindersRow
           target={{ task_id: task.id }}
+          inSeries={task.repeat_rule_id !== null}
           offsetsDisabledReason={task.planned_date ? null : 'Give it a date to remind before it, or pick a custom time.'}
         />
 

@@ -10,3 +10,11 @@ export const updateReminder = (id: number, body: ReminderUpdate) =>
   apiSend<Reminder>('PATCH', `/reminders/${id}`, body)
 
 export const deleteReminder = (id: number) => apiSend<void>('DELETE', `/reminders/${id}`)
+
+/** Add or remove "N minutes before" across a series (this occurrence and the ones
+ *  after it, or all of them); occurrences generated later get it too. */
+export const changeSeriesReminder = (
+  kind: 'event' | 'task',
+  id: number,
+  body: { offset_minutes: number; action: 'add' | 'remove'; scope: 'following' | 'all' },
+) => apiSend<{ rule_id: number; reminder_offsets: number[] }>('POST', `/${kind}s/${id}/series-reminders`, body)

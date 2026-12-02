@@ -47,3 +47,18 @@ class RepeatChangeOut(BaseModel):
     # The occurrence to show now: the edited one if it survived the change, else the
     # nearest occurrence of the series (null if none is left).
     item_id: int | None
+
+
+class SeriesReminderChange(BaseModel):
+    """Add or remove "N minutes before" as a series default (see
+    services.repeat.change_series_reminder). For one occurrence only, use the
+    ordinary reminder API instead."""
+
+    offset_minutes: int = Field(ge=0, le=40320)
+    action: Literal["add", "remove"]
+    scope: Literal["following", "all"] = "all"
+
+
+class SeriesReminderOut(BaseModel):
+    rule_id: int
+    reminder_offsets: list[int]

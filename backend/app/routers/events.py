@@ -7,7 +7,8 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.schemas.event import EventCreate, EventMove, EventOut, EventSeriesOut, EventUpdate
-from app.schemas.repeat import RepeatChangeOut, RepeatSet, Scope
+from app.schemas.repeat import RepeatChangeOut, RepeatSet, Scope, SeriesReminderChange, SeriesReminderOut
+from app.services import repeat as repeat_service
 from app.services import events as service
 from app.services.calendar_links import RefreshFailed
 from app.services.google_calendar import PushFailed, PushUnsupported
@@ -95,6 +96,24 @@ async def set_repeat(event_id: int, data: RepeatSet, session: AsyncSession = Dep
     if result is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
     return result
+
+
+@router.post("/{event_id}/series-reminders", response_model=SeriesReminderOut)
+async def change_series_reminder(event_id: int, data: SeriesReminderChange,
+    session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)):
+    """Add or remove "N minutes before" for this event's whole series (or this
+    occurrence and the ones after it); later occurrences get it too."""
+    row = await service.get_event(session, event_id, user.id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "event not found")
+    try:
+        rule = await repeat_service.change_series_reminder(
+            session, row, data.offset_minutes, data.action == "add", data.scope
+        )
+    except repeat_service.NotInSeries as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    await session.commit()
+    return SeriesReminderOut(rule_id=rule.id, reminder_offsets=list(rule.reminder_offsets))
 
 
 @router.get("/{event_id}/series", response_model=EventSeriesOut)

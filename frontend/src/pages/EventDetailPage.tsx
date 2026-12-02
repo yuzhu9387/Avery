@@ -346,7 +346,7 @@ export default function EventDetailPage() {
         )}
         {/* Routine occurrences are regenerated from their block, and Google/Lark
          *  events have their provider's own reminders: neither can carry one. */}
-        {canRemind && <RemindersRow target={{ event_id: data.id }} />}
+        {canRemind && <RemindersRow target={{ event_id: data.id }} inSeries={data.repeat_rule_id !== null} />}
         <dt className="text-ink-faint">Categories</dt>
         <dd>
           <div className="flex flex-wrap items-center gap-1.5">
