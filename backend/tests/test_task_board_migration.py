@@ -123,3 +123,22 @@ async def test_completing_a_task_card_bumps_its_tasks_updated_at(client, session
     task = next(t for t in (await client.get("/api/tasks")).json() if t["id"] == task_id)
     assert task["status"] == "done"
     assert datetime.fromisoformat(task["updated_at"]) > LONG_AGO
+
+
+async def test_archiving_a_task_bumps_updated_at(client, session):
+    t = (await client.post("/api/tasks", json={"name": "a"})).json()
+    await _age_task(session, t["id"])
+    r = await client.delete(f"/api/tasks/{t['id']}")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "archived"
+    assert datetime.fromisoformat(r.json()["updated_at"]) > LONG_AGO
+
+
+async def test_moving_a_task_bumps_the_moved_tasks_updated_at(client, session):
+    a = (await client.post("/api/tasks", json={"name": "a"})).json()
+    b = (await client.post("/api/tasks", json={"name": "b"})).json()
+    await _age_task(session, a["id"])
+    await _age_task(session, b["id"])
+    r = await client.post(f"/api/tasks/{a['id']}/move", json={"after_id": b["id"]})
+    assert r.status_code == 200, r.text
+    assert datetime.fromisoformat(r.json()["updated_at"]) > LONG_AGO

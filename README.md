@@ -122,16 +122,18 @@ The week sidebar shows live progress against the active rule.
 ### Tasks
 
 A Lark-style task board with four views — **List**, **Kanban**, **Gantt** and **Date** — over the
-same tasks. The List view groups by due date — ascending, with a trailing "no due date" bucket —
-paginated, with completed tasks struck through in their own section. A task's due date falls back
-to the end of its latest scheduled event when not set explicitly.
+same tasks. The List view groups by category by default, with a configurable grouping, and nothing
+is paginated. The Date view shows tasks by date with month and week separators and a trailing Done
+section. A task's due date falls back to the end of its latest scheduled event when not set
+explicitly.
 
 - **Toolbar** — Status, Filter, Sort, Group and Fields, plus New Task / New Group. In Gantt it also
   carries the Timeline toggle (hides the table so the timeline fills the page) and Gantt settings.
 - **Custom fields** — six types: text, number, date, single select, multi select and checkbox.
   Fields and select options are **hidden, never deleted**, so existing values keep their meaning.
 - **Drag to reorder and regroup** — manual order within a group, and moving a card or row between
-  groups changes the grouped value.
+  groups changes the grouped value. Drag reorders only under Custom sort, date-bucket groups don't
+  accept drops, and Sort and Group aren't available in the Date view.
 - **View settings** — filters, sort, grouping, visible fields and Gantt options are saved per view
   and persist per account across reloads.
 - **Detail page** — a Fields section edits a task's custom field values alongside its other

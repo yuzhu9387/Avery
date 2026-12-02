@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ganttBar, barDays, durationLabel, timelineRange, timelineColumns, monthHeaders, groupSpan } from './gantt'
+import { ganttBar, barDays, clipBar, ganttWindow, durationLabel, timelineRange, timelineColumns, monthHeaders, groupSpan } from './gantt'
 import { mkTask, mkEvent, mkCtx } from './helpers.testutil'
 
 describe('ganttBar', () => {
@@ -88,5 +88,85 @@ describe('groupSpan', () => {
   })
   it('null when no bars', () => {
     expect(groupSpan([null])).toBeNull()
+  })
+})
+
+describe('barDays on long spans', () => {
+  // The previous per-day loop, kept here as the reference.
+  function reference(start: string, end: string, workingOnly: boolean): number {
+    let count = 0
+    const last = new Date(end + 'T00:00:00')
+    for (let d = new Date(start + 'T00:00:00'); d <= last; d.setDate(d.getDate() + 1)) {
+      if (!workingOnly || (d.getDay() !== 0 && d.getDay() !== 6)) count++
+    }
+    return Math.max(1, count)
+  }
+  it('matches a day-by-day count for every start weekday and length up to three weeks', () => {
+    for (let startOffset = 0; startOffset < 7; startOffset++) {
+      const start = new Date(2026, 11, 1 + startOffset)
+      for (let len = 0; len < 22; len++) {
+        const end = new Date(2026, 11, 1 + startOffset + len)
+        const f = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        for (const wd of [false, true]) {
+          expect(barDays({ start: f(start), end: f(end) }, wd)).toBe(reference(f(start), f(end), wd))
+        }
+      }
+    }
+  })
+  it('matches a day-by-day count across years, DST changes and a leap day', () => {
+    for (const [s, e] of [['2024-02-20', '2028-03-05'], ['2026-03-01', '2029-11-30'], ['2025-12-31', '2027-01-01']]) {
+      expect(barDays({ start: s, end: e }, false)).toBe(reference(s, e, false))
+      expect(barDays({ start: s, end: e }, true)).toBe(reference(s, e, true))
+    }
+  })
+  it('handles a span of centuries without looping', () => {
+    const days = barDays({ start: '0002-12-25', end: '2026-12-01' }, false)
+    const work = barDays({ start: '0002-12-25', end: '2026-12-01' }, true)
+    expect(days).toBe(739_228)
+    expect(work).toBeLessThan(days)
+    expect(work).toBeGreaterThan(days * (5 / 7) - 5)
+    expect(work).toBeLessThan(days * (5 / 7) + 5)
+  })
+})
+
+describe('window clamping', () => {
+  it('ganttWindow is today plus and minus two years', () => {
+    expect(ganttWindow('2026-12-01')).toEqual({ from: '2024-12-01', to: '2028-12-01' })
+  })
+  it('range is clamped when a bar is far in the past', () => {
+    expect(timelineRange([{ start: '0002-12-25', end: '0002-12-25' }], '2026-12-01')).toEqual({
+      from: '2024-11-30',
+      to: '2026-12-02',
+    })
+  })
+  it('range is clamped when a bar is far in the future', () => {
+    expect(timelineRange([{ start: '2026-12-05', end: '9999-12-31' }], '2026-12-01')).toEqual({
+      from: '2026-11-30',
+      to: '2028-12-02',
+    })
+  })
+  it('range still expands to a bar inside the window', () => {
+    expect(timelineRange([{ start: '2025-06-10', end: '2027-02-03' }], '2026-12-01')).toEqual({
+      from: '2025-06-09',
+      to: '2027-02-04',
+    })
+  })
+  it('a bar crossing an edge is clipped and flagged', () => {
+    const w = ganttWindow('2026-12-01')
+    expect(clipBar({ start: '2020-01-01', end: '2025-01-01' }, w)).toEqual({ start: '2024-12-01', end: '2025-01-01', before: true, after: false })
+    expect(clipBar({ start: '2027-01-01', end: '2031-01-01' }, w)).toEqual({ start: '2027-01-01', end: '2028-12-01', before: false, after: true })
+    expect(clipBar({ start: '2020-01-01', end: '2031-01-01' }, w)).toEqual({ start: '2024-12-01', end: '2028-12-01', before: true, after: true })
+  })
+  it('a bar wholly outside is pinned to the nearest edge as one day', () => {
+    const w = ganttWindow('2026-12-01')
+    expect(clipBar({ start: '0002-12-25', end: '0002-12-25' }, w)).toEqual({ start: '2024-12-01', end: '2024-12-01', before: true, after: false })
+    expect(clipBar({ start: '9999-01-01', end: '9999-01-05' }, w)).toEqual({ start: '2028-12-01', end: '2028-12-01', before: false, after: true })
+  })
+  it('a bar inside is untouched', () => {
+    expect(clipBar({ start: '2026-12-01', end: '2026-12-03' }, ganttWindow('2026-12-01'))).toEqual({ start: '2026-12-01', end: '2026-12-03', before: false, after: false })
+  })
+  it('a clamped range keeps the column count bounded', () => {
+    const range = timelineRange([{ start: '0002-12-25', end: '9999-12-31' }], '2026-12-01')
+    expect(timelineColumns(range, 'days').length).toBeLessThan(1500)
   })
 })

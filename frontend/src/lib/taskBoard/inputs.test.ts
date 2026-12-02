@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupPreset, isCompleteDate, normalizeNewTitle, parseMinutesInput, parseNumberInput, shouldCommitDate } from './inputs'
+import { groupPreset, manualLastId, isCompleteDate, normalizeNewTitle, parseMinutesInput, parseNumberInput, shouldCommitDate } from './inputs'
 
 describe('normalizeNewTitle', () => {
   it('rejects blank titles', () => {
@@ -86,5 +86,14 @@ describe('shouldCommitDate', () => {
   })
   it('does not commit an empty draft over a stored value', () => {
     expect(shouldCommitDate('', '2026-12-25')).toBe(false)
+  })
+})
+
+describe('manualLastId', () => {
+  it('is null for an empty group', () => {
+    expect(manualLastId([])).toBeNull()
+  })
+  it('picks the highest sort_order regardless of display order', () => {
+    expect(manualLastId([{ id: 1, sort_order: 5 }, { id: 2, sort_order: 9 }, { id: 3, sort_order: 2 }])).toBe(2)
   })
 })

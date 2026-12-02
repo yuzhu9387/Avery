@@ -64,6 +64,8 @@ export function useBoardDrag({
     const start = { x: e.clientX, y: e.clientY }
     let dragging = false
     let over: DragState['over'] = null
+    // Whether `setDrag` has run for this drag yet; later moves only re-render on a change.
+    let published = false
 
     const body = document.body
     const prev = { select: body.style.userSelect, cursor: body.style.cursor }
@@ -118,9 +120,17 @@ export function useBoardDrag({
       }
       const zone = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-board-group]')
       const group = zone?.dataset.boardGroup
+      const prev = over
       over = zone && group !== undefined ? { group, index: insertAt(zone, ev.clientY), allowed: latest.current.canDrop(fromGroup, group) } : null
       body.style.cursor = over && !over.allowed ? 'not-allowed' : 'grabbing'
-      setDrag({ taskId, fromGroup, over })
+      const changed =
+        prev === null || over === null
+          ? prev !== over
+          : prev.group !== over.group || prev.index !== over.index || prev.allowed !== over.allowed
+      if (!published || changed) {
+        published = true
+        setDrag({ taskId, fromGroup, over })
+      }
     }
 
     const onUp = () => {

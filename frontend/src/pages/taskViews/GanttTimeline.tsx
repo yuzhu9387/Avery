@@ -1,6 +1,7 @@
+import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 
-import { barDays, durationLabel, groupSpan, type GanttBar, type GanttScale, type MonthHeader, type TimelineColumn } from '../../lib/taskBoard/gantt'
+import { barDays, clipBar, durationLabel, ganttWindow, groupSpan, type GanttBar, type GanttScale, type MonthHeader, type TimelineColumn } from '../../lib/taskBoard/gantt'
 import {
   COLUMN_WIDTH,
   HEADER_ROW_HEIGHT,
@@ -16,6 +17,23 @@ import { taskColor } from '../../lib/taskBoard/palette'
 
 const BAR_HEIGHT = 20
 const SUMMARY_HEIGHT = 6
+const FADE_PX = 14
+
+/** A bar clipped by the timeline window: the clipped end is squared off and fades out. */
+function continuesStyle(bar: { before: boolean; after: boolean } | null): CSSProperties {
+  if (!bar || (!bar.before && !bar.after)) return {}
+  const left = bar.before ? `transparent, #000 ${FADE_PX}px` : '#000, #000'
+  const right = bar.after ? `#000 calc(100% - ${FADE_PX}px), transparent` : '#000, #000'
+  const mask = `linear-gradient(to right, ${left}, ${right})`
+  return {
+    borderTopLeftRadius: bar.before ? 0 : undefined,
+    borderBottomLeftRadius: bar.before ? 0 : undefined,
+    borderTopRightRadius: bar.after ? 0 : undefined,
+    borderBottomRightRadius: bar.after ? 0 : undefined,
+    maskImage: mask,
+    WebkitMaskImage: mask,
+  }
+}
 
 /** The timeline's month and unit header rows; the view makes them sticky. */
 export function GanttTimelineHeader({
@@ -93,6 +111,7 @@ export function GanttTimelineBody({
   const total = columns.length * colW
   const fill = taskColor(color)
   const todayX = dayCenter(columns, today, scale)
+  const window = ganttWindow(today)
 
   return (
     <div className="relative shrink-0" style={{ width: total }}>
@@ -112,7 +131,7 @@ export function GanttTimelineBody({
           )}
         {rows.map((row) => {
           if (row.kind === 'group') {
-            const span = groupSpan(row.group.tasks.map((t) => bars.get(t.id) ?? null))
+            const span = groupSpan(row.group.tasks.map((t) => bars.get(t.id) ?? null).map((b) => (b ? clipBar(b, window) : null)))
             const rect = span ? barRect(columns, span, scale) : null
             const barTop = groupLabels ? ROW_HEIGHT - SUMMARY_HEIGHT - 3 : (ROW_HEIGHT - SUMMARY_HEIGHT) / 2
             return (
@@ -152,7 +171,8 @@ export function GanttTimelineBody({
           const { task } = row
           const bar = bars.get(task.id) ?? null
           const done = task.status === 'done'
-          const rect = bar ? barRect(columns, bar, scale) : null
+          const clipped = bar ? clipBar(bar, window) : null
+          const rect = clipped ? barRect(columns, clipped, scale) : null
           const label = bar && rect ? barLabels(task.name, durationLabel(barDays(bar, workingDaysOnly)), rect.width, timelineMode) : null
           const side = rect ? titleSide(rect.left + rect.width, total, label?.outside ?? '') : 'right'
           return (
@@ -172,7 +192,15 @@ export function GanttTimelineBody({
                   <>
                     <span
                       className={`absolute flex items-center overflow-hidden whitespace-nowrap rounded-[6px] px-2 text-[11px] font-medium text-ink ${done ? 'opacity-45' : ''}`}
-                      style={{ left: rect.left, width: rect.width, height: BAR_HEIGHT, top: (ROW_HEIGHT - BAR_HEIGHT) / 2, background: fill }}
+                      style={{
+                        left: rect.left,
+                        width: rect.width,
+                        height: BAR_HEIGHT,
+                        top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
+                        background: fill,
+                        ...continuesStyle(clipped),
+                      }}
+                      title={clipped?.before || clipped?.after ? 'Extends beyond the timeline' : undefined}
                     >
                       {label.inside}
                     </span>

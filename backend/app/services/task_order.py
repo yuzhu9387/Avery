@@ -7,6 +7,7 @@ their keys and positions, so the order stays total.
 """
 
 from sqlalchemy import func, select
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Task
@@ -61,6 +62,11 @@ async def _renumber(
     others.insert(at, task)
     for position, t in enumerate(others, start=1):
         t.sort_order = float(position)
+        if t is not task:
+            # Renumbering is bookkeeping for the tasks the user did not touch: pin
+            # updated_at to its current value so `onupdate` does not rewrite it. Only
+            # the moved task's own bump ("reordering is a modification") remains.
+            flag_modified(t, "updated_at")
 
 
 async def place(

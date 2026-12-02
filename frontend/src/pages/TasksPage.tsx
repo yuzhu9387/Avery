@@ -6,7 +6,6 @@ import { qk } from '../api/keys'
 import type { AveryEvent, TaskViewSettingsDoc, ViewName } from '../api/types'
 import { Toolbar } from '../components/taskBoard/Toolbar'
 import { ViewTabs } from '../components/taskBoard/ViewTabs'
-import { useTags } from '../hooks/useTags'
 import { useTaskFields } from '../hooks/useTaskFields'
 import { useTasks } from '../hooks/useTasks'
 import { useViewSettings } from '../hooks/useViewSettings'
@@ -26,8 +25,6 @@ export default function TasksPage() {
   const { settings, update } = useViewSettings()
   const tasksQuery = useTasks({ include_archived: false })
   const fieldsQuery = useTaskFields()
-  // Loaded for the views that group by category (List, Kanban); warming the cache here.
-  useTags()
   // A single, unparameterized fetch, grouped client-side by task_id below.
   const eventsQuery = useQuery({ queryKey: qk.events(), queryFn: () => listEvents() })
 

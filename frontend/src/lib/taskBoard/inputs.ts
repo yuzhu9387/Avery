@@ -60,3 +60,11 @@ export function isCompleteDate(value: string): boolean {
 export function shouldCommitDate(draft: string, stored: string): boolean {
   return isCompleteDate(draft) && draft !== stored
 }
+
+/** The task a new one is placed after: the group's task with the highest `sort_order`
+ *  (the last in manual order, whatever sort the view shows), or null for an empty group. */
+export function manualLastId(tasks: Pick<Task, 'id' | 'sort_order'>[]): number | null {
+  let last: Pick<Task, 'id' | 'sort_order'> | null = null
+  for (const t of tasks) if (last === null || t.sort_order > last.sort_order) last = t
+  return last === null ? null : last.id
+}

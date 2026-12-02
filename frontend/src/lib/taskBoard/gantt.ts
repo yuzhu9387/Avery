@@ -40,13 +40,28 @@ export function ganttBar(task: Task, ctx: BoardContext): GanttBar | null {
   return { start: startDate !== null && startDate <= end ? startDate : end, end }
 }
 
-/** Inclusive day count; with `workingDaysOnly` Sat/Sun are skipped (minimum 1). Calendar-day stepping, no hour maths (DST). */
+/** Whole days since the epoch for a `YYYY-MM-DD`, in UTC so DST never enters and with
+ *  the full year honoured (`Date.UTC` would map years 0-99 to 19xx). */
+function dayNumber(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  const t = new Date(0)
+  t.setUTCFullYear(y, m - 1, d)
+  return Math.round(t.getTime() / 86_400_000)
+}
+
+/** Inclusive day count; with `workingDaysOnly` Sat/Sun are skipped (minimum 1).
+ *  Arithmetic, not a per-day loop: whole weeks count 5, the remainder is walked. */
 export function barDays(bar: GanttBar, workingDaysOnly: boolean): number {
-  let count = 0
-  const last = parseLocal(bar.end)
-  for (let d = parseLocal(bar.start); d <= last; d = addDays(d, 1)) {
-    const dow = d.getDay()
-    if (!workingDaysOnly || (dow !== 0 && dow !== 6)) count++
+  const first = dayNumber(bar.start)
+  const total = dayNumber(bar.end) - first + 1
+  if (total < 1) return 1
+  if (!workingDaysOnly) return total
+  // 1970-01-01 (day 0) was a Thursday (4).
+  const startDow = (((first + 4) % 7) + 7) % 7
+  let count = Math.floor(total / 7) * 5
+  for (let i = 0, rem = total % 7; i < rem; i++) {
+    const dow = (startDow + i) % 7
+    if (dow !== 0 && dow !== 6) count++
   }
   return Math.max(1, count)
 }
@@ -55,14 +70,49 @@ export function durationLabel(days: number): string {
   return days === 1 ? '1 day' : `${days} days`
 }
 
-/** Covers every bar and today, plus one day of padding each side. */
+/** How far from today the timeline may stretch, each way. A due date beyond it is
+ *  clamped to the window's edge instead of growing the timeline. */
+export const GANTT_WINDOW_YEARS = 2
+
+/** Today plus/minus `GANTT_WINDOW_YEARS`: the outer limit of the timeline. */
+export function ganttWindow(today: string): DateRange {
+  const t = parseLocal(today)
+  return {
+    from: formatDate(new Date(t.getFullYear() - GANTT_WINDOW_YEARS, t.getMonth(), t.getDate())),
+    to: formatDate(new Date(t.getFullYear() + GANTT_WINDOW_YEARS, t.getMonth(), t.getDate())),
+  }
+}
+
+export interface ClippedBar extends GanttBar {
+  /** The bar continues before the window's start. */
+  before: boolean
+  /** The bar continues after the window's end. */
+  after: boolean
+}
+
+/** A bar limited to the window. A bar wholly outside is pinned to the nearest edge
+ *  as a one-day bar, so its task stays findable. */
+export function clipBar(bar: GanttBar, window: DateRange): ClippedBar {
+  const clamp = (d: string) => (d < window.from ? window.from : d > window.to ? window.to : d)
+  return {
+    start: clamp(bar.start),
+    end: clamp(bar.end),
+    before: bar.start < window.from,
+    after: bar.end > window.to,
+  }
+}
+
+/** Covers every bar (clamped to the window around today) and today, plus one day of
+ *  padding each side. */
 export function timelineRange(bars: (GanttBar | null)[], today: string): DateRange {
+  const window = ganttWindow(today)
   let from = today
   let to = today
   for (const b of bars) {
     if (b === null) continue
-    if (b.start < from) from = b.start
-    if (b.end > to) to = b.end
+    const c = clipBar(b, window)
+    if (c.start < from) from = c.start
+    if (c.end > to) to = c.end
   }
   return {
     from: formatDate(addDays(parseLocal(from), -1)),

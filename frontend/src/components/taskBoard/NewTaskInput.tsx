@@ -3,11 +3,11 @@ import { useState } from 'react'
 import { errorMessage } from '../../api/client'
 import { useCreateTask } from '../../hooks/useTasks'
 import type { TaskGroup } from '../../lib/taskBoard/group'
-import { groupPreset, normalizeNewTitle } from '../../lib/taskBoard/inputs'
+import { groupPreset, manualLastId, normalizeNewTitle } from '../../lib/taskBoard/inputs'
 
 /** The inline "New task" control at the foot of a group: a button that turns into a
  *  title input. Enter saves, Escape cancels. The task is created with the group's
- *  preset and placed after the group's last task. A blank title creates nothing. */
+ *  preset and placed after the group's last task in manual order. A blank title creates nothing. */
 export function NewTaskInput({ group }: { group: TaskGroup }) {
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
@@ -21,9 +21,9 @@ export function NewTaskInput({ group }: { group: TaskGroup }) {
   const submit = () => {
     const name = normalizeNewTitle(title)
     if (name === null || create.isPending) return
-    const last = group.tasks[group.tasks.length - 1]
+    const lastId = manualLastId(group.tasks)
     create.mutate(
-      { name, ...groupPreset(group.drop), ...(last ? { after_id: last.id } : {}) },
+      { name, ...groupPreset(group.drop), ...(lastId !== null ? { after_id: lastId } : {}) },
       { onSuccess: close },
     )
   }

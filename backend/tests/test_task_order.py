@@ -101,3 +101,30 @@ async def test_create_with_missing_after_id_is_404_and_creates_nothing(client):
     r = await client.post("/api/tasks", json={"name": "x", "after_id": 99999})
     assert r.status_code == 404
     assert await _order(client) == [a]
+
+
+async def test_renumbering_leaves_untouched_tasks_updated_at_alone(client, session):
+    from datetime import datetime
+
+    from sqlalchemy import update
+
+    from app.models import Task
+
+    long_ago = datetime(2020, 1, 1, 12, 0, 0)
+    a, b, x, y, z = [await _make(client, n) for n in "abxyz"]
+    moved = await _make(client, "m")
+    # a and b sit closer together than MIN_GAP, so placing `moved` between them renumbers.
+    for task_id, order in ((a, 1.0), (b, 1.0 + 1e-9), (x, 5.0), (y, 6.0), (z, 7.0), (moved, 9.0)):
+        await session.execute(
+            update(Task).where(Task.id == task_id).values(sort_order=order, updated_at=long_ago)
+        )
+    await session.commit()
+
+    r = await client.post(f"/api/tasks/{moved}/move", json={"after_id": a, "before_id": b})
+    assert r.status_code == 200, r.text
+
+    assert await _order(client) == [a, moved, b, x, y, z]
+    assert sorted((await _sort_orders(client)).values()) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    stamps = {t["id"]: datetime.fromisoformat(t["updated_at"]) for t in (await client.get("/api/tasks")).json()}
+    assert [stamps[i] for i in (a, b, x, y, z)] == [long_ago] * 5
+    assert stamps[moved] > long_ago
