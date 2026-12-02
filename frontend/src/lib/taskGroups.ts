@@ -38,7 +38,7 @@ export function latestEventEndDate(events: AveryEvent[]): string | null {
  *  events (via `eventsByTask`, keyed by `task_id`), so a scheduled-but-undated task
  *  groups under a real date instead of always falling to "No due date"; `null` when
  *  neither is available (or no event lookup was given at all). */
-function effectiveDueDate(task: Task, eventsByTask: Map<number, AveryEvent[]> | undefined): string | null {
+export function effectiveDueDate(task: Task, eventsByTask: Map<number, AveryEvent[]> | undefined): string | null {
   if (task.due_date !== null) return task.due_date
   if (!eventsByTask) return null
   return latestEventEndDate(eventsByTask.get(task.id) ?? [])
