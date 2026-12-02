@@ -32,3 +32,10 @@ class AgentToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set only on access tokens minted for an OAuth client (app/services/
+    # oauth_grants.py): they expire after an hour and belong to a grant, which
+    # owns the refresh token. Hand-made tokens leave both NULL and never expire.
+    oauth_grant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("oauth_grants.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
