@@ -112,6 +112,14 @@ async def let_go(session: AsyncSession, task: Task, user_id: int) -> int:
     """
     if task.completed_at is not None:
         return 0
+    # The plan reads a session's day from its card; once the card is gone it
+    # reads the due date, so a card dragged to another day leaves its day behind
+    # first. A finished plan then still shows the session where it was.
+    first = await card_of(session, task.id, user_id)
+    if first is not None and task.due_date != first.start_at.date():
+        task = await task_service.update_task(
+            session, task.id, TaskUpdate(due_date=first.start_at.date()), user_id
+        )
     removed = 0
     for card in await _open_cards(session, task, user_id):
         await event_service.delete_event(session, card.id, user_id)
@@ -139,6 +147,15 @@ def _current(task: Task, key: str):
     }[key]
 
 
+def _card_slot(card: Event, key: str):
+    """The card's own day, start time or length — what the plan page shows."""
+    return {
+        "day": card.start_at.date(),
+        "time": card.start_at.time(),
+        "minutes": int((card.end_at - card.start_at).total_seconds() // 60),
+    }[key]
+
+
 def _slot_for(task: Task, plan: Plan, card: Event, changed: set[str]) -> tuple[datetime, datetime]:
     """Where an edited session's card goes: where it already is, with only the
     parts the edit changed replaced. A card dragged on the calendar stays on its
@@ -162,7 +179,16 @@ async def edit_task(
     session: AsyncSession, task: Task, plan: Plan, data: PlanTaskUpdate, user_id: int
 ) -> Task:
     fields = data.model_dump(exclude_unset=True)
-    changed = {key for key, value in fields.items() if _current(task, key) != value}
+    card = await card_of(session, task.id, user_id)
+    # A day, time or length counts as changed when it differs from the task's
+    # own value or from where its card actually sits: the card may have been
+    # dragged on the calendar, and putting it back is a change.
+    changed = {
+        key
+        for key, value in fields.items()
+        if _current(task, key) != value
+        or (key in _TIME_FIELDS and card is not None and _card_slot(card, key) != value)
+    }
 
     # Everything that can refuse the edit, before anything is written.
     if plan.status == PlanStatus.DONE and changed - {"result"}:
@@ -193,8 +219,7 @@ async def edit_task(
         await session.refresh(task)
 
     if changed & _TIME_FIELDS:
-        card = await card_of(session, task.id, user_id)
-        if card is not None and card.completed_at is None:
+        if card is not None:
             start, end = _slot_for(task, plan, card, changed)
             if (start, end) != (card.start_at, card.end_at):
                 await ensure_routine(session, user_id, [start.date()])
@@ -359,9 +384,12 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
         task for task in tasks if task.completed_at is None and not is_archived_undone(task)
     ]
     # Let go first and close last: if this stops halfway the plan is still open,
-    # and finishing it again completes the job (letting go is idempotent).
-    for task in releasing:
-        await let_go(session, task, plan.user_id)
+    # and finishing it again completes the job (letting go is idempotent). A
+    # session skipped by archiving it on the Tasks page still has its card, so
+    # skipped ones are let go of too; only the others count as released.
+    for task in tasks:
+        if task.completed_at is None:
+            await let_go(session, task, plan.user_id)
 
     plan.criteria = [
         {**c, "result": graded[c["id"]].result, "actual": graded[c["id"]].actual}

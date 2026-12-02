@@ -333,3 +333,49 @@ async def test_a_category_set_after_adding_sessions_reaches_them(client):
     await client.patch(f"/api/plans/{plan['id']}", json={"tag_ids": [tag_id]})
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
     assert (await client.get(f"/api/tasks/{task_id}")).json()["tag_ids"] == [tag_id]
+
+
+# ------------------------------------------------- a card dragged elsewhere
+
+
+async def _drag(client, event_id: int, day: str, start="08:15", end="09:15"):
+    response = await client.patch(
+        f"/api/events/{event_id}", json={"start_at": f"{day}T{start}:00", "end_at": f"{day}T{end}:00"}
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_a_dragged_card_can_be_moved_back_to_its_planned_day(client):
+    _, (task,) = await _placed(client, _run(d(5)))
+    await _drag(client, task["event_id"], d(3))
+    response = await client.patch(f"/api/plan-tasks/{task['id']}", json={"day": d(5)})
+    assert response.status_code == 200, response.text
+    card = await _event(client, task["event_id"])
+    assert card["start_at"] == f"{d(5)}T08:15:00"
+    assert response.json()["effective_day"] == d(5)
+
+
+async def test_a_dragged_cards_time_can_be_set_back(client):
+    _, (task,) = await _placed(client, _run(d(5)))
+    await _drag(client, task["event_id"], d(5), "10:00", "11:00")
+    await client.patch(f"/api/plan-tasks/{task['id']}", json={"time": "08:15"})
+    card = await _event(client, task["event_id"])
+    assert card["start_at"] == f"{d(5)}T08:15:00"
+    assert card["end_at"] == f"{d(5)}T09:15:00"
+
+
+async def test_a_resized_cards_length_can_be_set_back(client):
+    _, (task,) = await _placed(client, _run(d(5)))
+    await _drag(client, task["event_id"], d(5), "08:15", "10:15")
+    await client.patch(f"/api/plan-tasks/{task['id']}", json={"minutes": 60})
+    card = await _event(client, task["event_id"])
+    assert card["end_at"] == f"{d(5)}T09:15:00"
+
+
+async def test_skip_then_unskip_keeps_the_day_the_card_was_dragged_to(client):
+    _, (task,) = await _placed(client, _run(d(5)))
+    await _drag(client, task["event_id"], d(3))
+    await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": True})
+    back = (await client.patch(f"/api/plan-tasks/{task['id']}", json={"skipped": False})).json()
+    assert back["day"] == d(3)
+    assert back["effective_day"] == d(3)

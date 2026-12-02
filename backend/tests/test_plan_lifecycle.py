@@ -175,3 +175,34 @@ async def test_delete_a_draft_archives_its_todos(client):
     response = await client.delete(f"/api/plans/{plan['id']}")
     assert response.json() == {"cards_removed": 0, "tasks_archived": 2}
     assert (await client.get("/api/tasks")).json() == []
+
+
+async def test_a_finished_plan_reads_a_dragged_session_where_it_was(client):
+    plan = await _plan(client, tasks=[_run(d(1), "dragged back")])
+    task = (await _detail(client, plan["id"]))["tasks"][0]
+    placed = (await client.post(f"/api/plans/{plan['id']}/schedule", json={})).json()["tasks"][0]
+    await client.patch(
+        f"/api/events/{placed['event_id']}",
+        json={"start_at": f"{d(-1)}T07:00:00", "end_at": f"{d(-1)}T07:45:00"},
+    )
+    before = (await _detail(client, plan["id"]))["tasks"][0]
+    assert before["state"] == "missed"
+
+    finished = (await client.post(f"/api/plans/{plan['id']}/finish", json={"outcome": "dropped"})).json()
+    assert finished["final"]["missed"] == 1
+    after = finished["tasks"][0]
+    assert after["id"] == task["id"]
+    assert after["state"] == "missed"
+    assert after["effective_day"] == d(-1)
+
+
+async def test_finish_takes_cards_of_sessions_archived_elsewhere_off_the_calendar(client):
+    plan = await _plan(client, tasks=[_run(d(4), "archived on the Tasks page")])
+    placed = (await client.post(f"/api/plans/{plan['id']}/schedule", json={})).json()["tasks"][0]
+    await client.delete(f"/api/tasks/{placed['id']}")
+    assert len(await _events_on(client, d(4))) == 1  # archiving alone leaves the card
+
+    await client.post(f"/api/plans/{plan['id']}/finish", json={"outcome": "dropped"})
+    assert await _events_on(client, d(4)) == []
+    states = {t["title"]: t["state"] for t in (await _detail(client, plan["id"]))["tasks"]}
+    assert states == {"archived on the Tasks page": "skipped"}
