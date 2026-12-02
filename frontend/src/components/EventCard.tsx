@@ -1,8 +1,11 @@
+import { useRef } from 'react'
+
 import type { Tag } from '../api/types'
 import type { CalendarItem } from '../lib/calendarItems'
 import type { Segment } from '../lib/geometry'
 import { formatTimeRange } from '../lib/datetime'
 import { DONE_OPACITY, chipShape } from '../lib/chipStyle'
+import { isMousePointer } from '../lib/touchGesture'
 
 /** The strip of column left free down the right-hand side of every card. It is a live
  *  hit target for creating a new card at that time, which is the point of leaving it. */
@@ -116,6 +119,9 @@ export function EventCard({
   const color = external ?? tag?.color ?? 'var(--pale)'
   const isTask = event.kind === 'task'
   const isDone = event.completed_at !== null
+  // Which kind of pointer pressed the ○, so its click knows whether it still owes
+  // the toggle (a finger) or the press already did it (a mouse).
+  const circlePointer = useRef<string | null>(null)
 
   const corners = {
     borderTopLeftRadius: segment.isStart ? 6 : 0,
@@ -175,7 +181,18 @@ export function EventCard({
               }}
               onPointerDown={(e) => {
                 e.stopPropagation()
-                onToggleComplete({ x: e.clientX, y: e.clientY })
+                circlePointer.current = e.pointerType
+                // A mouse marks done on press, as it always has. A finger landing
+                // here may be starting a scroll, so it waits for the browser's
+                // `click`, which never follows a scroll.
+                if (isMousePointer(e.pointerType)) onToggleComplete({ x: e.clientX, y: e.clientY })
+              }}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (circlePointer.current !== null && !isMousePointer(circlePointer.current)) {
+                  onToggleComplete({ x: e.clientX, y: e.clientY })
+                }
+                circlePointer.current = null
               }}
             >
               {isDone ? '✓' : '○'}

@@ -21,6 +21,20 @@ export function isMousePointer(pointerType: string): boolean {
   return pointerType === 'mouse'
 }
 
+/** The grid must have been still this long before a finger's press counts. */
+export const SCROLL_SETTLE_MS = 150
+
+/**
+ * A finger that lands while the grid is still scrolling is catching a fling, not
+ * choosing a spot: browsers send it `pointerdown` but no `click`, and if it then
+ * rests there — as people do while reading — it would otherwise ripen into a long
+ * press. Such a press is part of scrolling and does nothing. A mouse is never
+ * affected.
+ */
+export function pressCatchesScroll(pointerType: string, lastScrollAt: number, now: number): boolean {
+  return !isMousePointer(pointerType) && now - lastScrollAt < SCROLL_SETTLE_MS
+}
+
 export type SlotGestureState =
   | { kind: 'idle' }
   | { kind: 'pressing'; x: number; y: number }

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   LONG_PRESS_MS,
+  SCROLL_SETTLE_MS,
   TOUCH_SLOP_PX,
   cardMoveDecision,
   isMousePointer,
+  pressCatchesScroll,
   slotGesture,
   type SlotGestureEvent,
   type SlotGestureState,
@@ -135,6 +137,25 @@ describe('slotGesture: touch never creates on press', () => {
     const afterLongPress = run([touchDown, { type: 'longPress' }, { type: 'up' }]).state
     const { effects } = run([touchDown, { type: 'up' }, { type: 'click' }], afterLongPress)
     expect(effects).toEqual(['none', 'none', 'placeholder'])
+  })
+})
+
+describe('pressCatchesScroll', () => {
+  it('a finger landing while the grid is still scrolling is stopping a fling', () => {
+    expect(pressCatchesScroll('touch', 1000, 1000 + SCROLL_SETTLE_MS - 1)).toBe(true)
+    expect(pressCatchesScroll('pen', 1000, 1010)).toBe(true)
+  })
+
+  it('once the grid has been still for the settle time, a press is a press', () => {
+    expect(pressCatchesScroll('touch', 1000, 1000 + SCROLL_SETTLE_MS)).toBe(false)
+  })
+
+  it('a grid that never scrolled never swallows a press', () => {
+    expect(pressCatchesScroll('touch', Number.NEGATIVE_INFINITY, 0)).toBe(false)
+  })
+
+  it('never applies to a mouse (desktop behaviour is unchanged)', () => {
+    expect(pressCatchesScroll('mouse', 1000, 1001)).toBe(false)
   })
 })
 

@@ -8,7 +8,7 @@ import type { DragDraft } from '../hooks/useEventDrag'
 import type { GestureOrigin } from '../hooks/useCardGestures'
 import { useCardGestures } from '../hooks/useCardGestures'
 import { useSlotGesture } from '../hooks/useSlotGesture'
-import { isDragLocked } from '../lib/dragLock'
+import { isDragLocked, noteGridScroll } from '../lib/dragLock'
 import { isMousePointer } from '../lib/touchGesture'
 import { tint } from '../lib/color'
 import { addDays, formatDate, parseLocal } from '../lib/datetime'
@@ -335,13 +335,20 @@ export function WeekGrid({
   // it, or the browser takes the gesture over and cancels the drag. Attached for the
   // grid's whole life, not only during a drag: a listener added mid-gesture is not
   // consulted for that gesture, so it could not cancel anything.
+  // Also: when the grid last moved, so a finger landing mid-fling is read as
+  // stopping the scroll rather than as a press (see `pressCatchesScroll`).
   useEffect(() => {
     if (!scrollEl) return
     const guard = (e: TouchEvent) => {
       if (isDragLocked() && e.cancelable) e.preventDefault()
     }
+    const onScroll = () => noteGridScroll(performance.now())
     scrollEl.addEventListener('touchmove', guard, { passive: false })
-    return () => scrollEl.removeEventListener('touchmove', guard)
+    scrollEl.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      scrollEl.removeEventListener('touchmove', guard)
+      scrollEl.removeEventListener('scroll', onScroll)
+    }
   }, [scrollEl])
 
   return (

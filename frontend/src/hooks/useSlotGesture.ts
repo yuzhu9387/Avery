@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef } from 'react'
 
 import type { SlotClick } from '../components/WeekGrid'
-import { LONG_PRESS_MS, slotGesture, type SlotGestureEvent, type SlotGestureState } from '../lib/touchGesture'
+import { lastGridScrollAt } from '../lib/dragLock'
+import {
+  LONG_PRESS_MS,
+  pressCatchesScroll,
+  slotGesture,
+  type SlotGestureEvent,
+  type SlotGestureState,
+} from '../lib/touchGesture'
 
 /**
  * A press on empty grid time, arbitrated by `slotGesture`:
@@ -44,7 +51,14 @@ export function useSlotGesture(handlers: {
       apply({ type: 'down', pointerType: e.pointerType, x: e.clientX, y: e.clientY })
       // A mouse press has already resolved; only a finger waits to see what it is.
       if (state.current.kind !== 'pressing') return
+      // A finger stopping a fling is still scrolling: nothing, even if it rests.
+      if (pressCatchesScroll(e.pointerType, lastGridScrollAt(), performance.now())) {
+        apply({ type: 'cancel' })
+        return
+      }
 
+      // Only this press's own pointer: a second finger (a pinch) must not end it.
+      const pointerId = e.pointerId
       const timer = window.setTimeout(() => apply({ type: 'longPress' }), LONG_PRESS_MS)
       const end = () => {
         window.clearTimeout(timer)
@@ -54,14 +68,17 @@ export function useSlotGesture(handlers: {
         if (teardown.current === end) teardown.current = null
       }
       const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
         apply({ type: 'move', x: ev.clientX, y: ev.clientY })
         if (state.current.kind === 'idle') end()
       }
-      const onUp = () => {
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
         apply({ type: 'up' })
         end()
       }
-      const onCancel = () => {
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
         apply({ type: 'cancel' })
         end()
       }

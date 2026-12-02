@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-import { LONG_PRESS_MS, MOUSE_DRAG_PX, cardMoveDecision, isMousePointer } from '../lib/touchGesture'
+import { lastGridScrollAt } from '../lib/dragLock'
+import {
+  LONG_PRESS_MS,
+  MOUSE_DRAG_PX,
+  cardMoveDecision,
+  isMousePointer,
+  pressCatchesScroll,
+} from '../lib/touchGesture'
 
 // macOS's default double-click threshold is 500ms. A tighter window here was
 // clipping genuine double-clicks — a second press 300ms after the first would miss
@@ -75,6 +82,9 @@ export function useCardGestures({
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
+      // A finger stopping a fling is part of the scroll: it neither opens, nor
+      // completes, nor (however long it rests) lifts the card.
+      if (pressCatchesScroll(e.pointerType, lastGridScrollAt(), performance.now())) return
       // A second press inside the window completes; it is not the start of a gesture.
       if (clickTimer.current !== undefined) {
         window.clearTimeout(clickTimer.current)
@@ -89,25 +99,31 @@ export function useCardGestures({
         // travelling: tapping a card and then swiping from it to scroll must not
         // mark it done. (The first tap's pending open is dropped either way.)
         const secondPointerType = e.pointerType
+        const secondPointerId = e.pointerId
         const endSecond = () => {
           window.removeEventListener('pointermove', onSecondMove)
           window.removeEventListener('pointerup', onSecondUp)
-          window.removeEventListener('pointercancel', endSecond)
+          window.removeEventListener('pointercancel', onSecondCancel)
           if (activePressCleanup.current === endSecond) activePressCleanup.current = null
         }
         const onSecondMove = (ev: PointerEvent) => {
+          if (ev.pointerId !== secondPointerId) return
           if (cardMoveDecision(secondPointerType, ev.clientX - point.x, ev.clientY - point.y, false) === 'abandon') {
             endSecond()
           }
         }
-        const onSecondUp = () => {
+        const onSecondUp = (ev: PointerEvent) => {
+          if (ev.pointerId !== secondPointerId) return
           endSecond()
           onToggleComplete(point)
         }
+        const onSecondCancel = (ev: PointerEvent) => {
+          if (ev.pointerId === secondPointerId) endSecond()
+        }
         activePressCleanup.current = endSecond
         window.addEventListener('pointermove', onSecondMove)
-        window.addEventListener('pointerup', onSecondUp, { once: true })
-        window.addEventListener('pointercancel', endSecond, { once: true })
+        window.addEventListener('pointerup', onSecondUp)
+        window.addEventListener('pointercancel', onSecondCancel)
         return
       }
 
@@ -145,7 +161,11 @@ export function useCardGestures({
       // Reachable from unmount for as long as this press is in flight.
       activePressCleanup.current = cleanup
 
+      // Only this press's own pointer: a second finger (a pinch) must not drive it.
+      const own = (ev: PointerEvent) => ev.pointerId === origin.pointerId
+
       const onMove = (ev: PointerEvent) => {
+        if (!own(ev)) return
         const state = press.current
         if (!state || state.lifted) return
         const decision = cardMoveDecision(pointerType, ev.clientX - state.x, ev.clientY - state.y, false)
@@ -173,7 +193,8 @@ export function useCardGestures({
         cleanup()
       }
 
-      const onUp = () => {
+      const onUp = (ev: PointerEvent) => {
+        if (!own(ev)) return
         const state = press.current
         press.current = null
         cleanup()
@@ -186,14 +207,17 @@ export function useCardGestures({
         }, DOUBLE_CLICK_MS)
       }
 
-      const onCancel = () => {
+      const onCancel = (ev: PointerEvent) => {
+        if (!own(ev)) return
         press.current = null
         cleanup()
       }
 
+      // Not `once`: another pointer's event must not use up these listeners.
+      // `cleanup` removes them when this press ends.
       window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp, { once: true })
-      window.addEventListener('pointercancel', onCancel, { once: true })
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onCancel)
     },
     [onOpen, onToggleComplete, onDragStart],
   )

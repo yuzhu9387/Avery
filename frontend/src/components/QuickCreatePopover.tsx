@@ -8,7 +8,6 @@ import { addDays, formatLocal } from '../lib/datetime'
 import { useIsNarrow } from '../hooks/useIsNarrow'
 
 const POPOVER_WIDTH = 320
-const GHOST_CLICK_MS = 400
 const DEFAULT_DURATION_MINUTES = 60
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -53,7 +52,7 @@ export function QuickCreatePopover({
   const [tagId, setTagId] = useState<number | ''>('')
   const nameRef = useRef<HTMLInputElement>(null)
   const narrow = useIsNarrow()
-  const openedAt = useRef(performance.now())
+  const pressedInside = useRef(false)
 
   useEffect(() => nameRef.current?.focus(), [])
 
@@ -107,12 +106,16 @@ export function QuickCreatePopover({
           borderRadius: 'var(--radius)',
           boxShadow: 'var(--shadow-card)',
         }}
-        onPointerDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          pressedInside.current = true
+        }}
         onClickCapture={(e) => {
-          // A long press opens this under a finger that is still down; the tap's
-          // trailing click can land on whatever now sits there (Cancel, a toggle).
-          // Nobody means to click a panel in its first few hundred ms.
-          if (performance.now() - openedAt.current < GHOST_CLICK_MS) {
+          // A long press opens this under a finger that is still down; when it
+          // lifts, its click can land on whatever now sits there (Cancel, a toggle).
+          // A real click here always starts with a press here; a keyboard click
+          // (`detail` 0) has no press at all and is always real.
+          if (!pressedInside.current && e.detail !== 0) {
             e.stopPropagation()
             e.preventDefault()
           }
