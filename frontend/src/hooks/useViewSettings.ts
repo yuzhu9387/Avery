@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { getViewSettings, putViewSettings } from '../api/taskViews'
@@ -12,24 +12,49 @@ const SAVE_DEBOUNCE_MS = 400
  * The board's per-account view settings. `update` applies the change to the query
  * cache at once (so two rapid updates compose: the second mutator reads the first's
  * result from the cache) and saves with a debounced PUT. A pending save is flushed
- * on unmount; a failed save invalidates the query so the UI shows the server's copy.
+ * on unmount; a settings refetch during a pending or in-flight save keeps the cache, and the
+ * query is refetched once the saver goes idle (after success to converge, after
+ * failure to show the server's copy).
  */
 export function useViewSettings(): {
   settings: TaskViewSettingsDoc | undefined
   update: (fn: (d: TaskViewSettingsDoc) => TaskViewSettingsDoc) => void
 } {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: qk.taskViewSettings, queryFn: getViewSettings })
+  // Declared before the query so its queryFn can ask whether a local save is
+  // outstanding; the ref breaks the declaration cycle.
+  const busyRef = useRef<() => boolean>(() => false)
+
+  const { data } = useQuery({
+    queryKey: qk.taskViewSettings,
+    queryFn: async () => {
+      const fresh = await getViewSettings()
+      // While a local save is pending or in flight the server's copy is older than
+      // the cache; keep the cache. It converges when the saver goes idle.
+      if (busyRef.current()) {
+        const cached = queryClient.getQueryData<TaskViewSettingsDoc>(qk.taskViewSettings)
+        if (cached) return cached
+      }
+      return fresh
+    },
+  })
 
   const saver = useMemo(
     () =>
-      createDebouncedSaver<TaskViewSettingsDoc>((doc) => {
-        putViewSettings(doc).catch(() => {
-          queryClient.invalidateQueries({ queryKey: qk.taskViewSettings })
-        })
-      }, SAVE_DEBOUNCE_MS),
+      createDebouncedSaver<TaskViewSettingsDoc>(
+        (doc) => putViewSettings(doc),
+        SAVE_DEBOUNCE_MS,
+        // Idle after a success: converge on the server's doc. After a failure: show
+        // the server's copy. Both are one refetch, now that busy() is false.
+        () => {
+          void queryClient.invalidateQueries({ queryKey: qk.taskViewSettings })
+        },
+      ),
     [queryClient],
   )
+  useEffect(() => {
+    busyRef.current = saver.busy
+  }, [saver])
 
   useEffect(() => () => saver.flush(), [saver])
 
