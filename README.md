@@ -54,7 +54,7 @@ instance runs on Cloud Run + Cloud SQL (see [`DEPLOY.md`](DEPLOY.md)).
 
 ## Concepts
 
-Four nouns. Getting these straight makes everything else obvious.
+Five nouns. Getting these straight makes everything else obvious.
 
 | | |
 |---|---|
@@ -62,6 +62,7 @@ Four nouns. Getting these straight makes everything else obvious.
 | **Event** | One slot on the calendar. Owns its own `title`. Has a `kind`: an **event** is time you spent, a **task** is a to-do with a slot and a checkbox. |
 | **Task** | A to-do. Has a due date, a status, and optionally a scheduled event. A task with no event is just a to-do you haven't planned yet. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
+| **Plan** | A goal carried from a draft to an accomplishment: success criteria, phases (named date ranges) and dated sessions. Putting it on the calendar turns each session into a task card; progress is read back from those cards. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
 Events carry **categories** (tags) with colours, which is what the ratio maths groups on.
 
@@ -124,6 +125,31 @@ The week sidebar shows live progress against the active rule.
 Grouped by due date — ascending, with a trailing "no due date" bucket — paginated, with completed
 tasks struck through in their own section. A task's due date falls back to the end of its latest
 scheduled event when not set explicitly.
+
+### Plans
+
+Make the plan, execute it, look back — all by hand in the app, or drafted by Claude over MCP.
+
+- **Plans page** — plans in progress (with drafts) and **Accomplishments** grouped by year, on one
+  page. Each plan has its own page.
+- **A plan** has a goal, a why, a date range, a category, **success criteria** (sentences graded met /
+  missed at the end), optional **phases** ("W01 · 12/1–12/6 · build baseline") and **sessions**, one per
+  day each, with a label, a target and optionally a time. Rest days are sessions of their own kind.
+- **Drafts stay off the calendar.** *Put on calendar* — for the whole plan, one phase or one session —
+  turns each session into an ordinary task card, so double-click-to-complete, dragging, roll-over and
+  the Tasks page all work on it. Before a card lands in a week the routine has not reached yet, that
+  week's routine is materialised first, so the card never costs a day its routine.
+- **Progress** is read from the cards: done, missed, skipped, adherence (done of what was due) and a
+  health label (on track ≥ 80%, at risk ≥ 50%, off track below). Test sessions can record a result
+  ("21:40 · avg HR 152"), listed together so a series reads as a trend.
+- **Check-ins** end in a decision — keep going, adjust, push the rest back, drop — and freeze the
+  numbers at that moment. A banner asks for one when a phase ends (weekly without phases).
+- **Shift** pushes everything not done from a day on by N days, cards included; **Skip** takes a
+  session's card off the calendar. Finished sessions and their hours are never removed by anything a
+  plan does.
+- **Finish** grades each criterion, records a retrospective, freezes the numbers and clears the cards
+  of sessions that did not happen. **Reopen** undoes it; **Log accomplishment** records something
+  achieved without a plan in Avery.
 
 ### Accounts
 
@@ -409,6 +435,8 @@ Everything is under `/api` and requires authentication (session cookie **or** `A
 | `/api/integrations` | Provider status, calendar authorize/disconnect, sync |
 | `/api/jobs` | Token-guarded roll-week / sweep-reminders for an external scheduler |
 | `/api/seed` | Idempotent per-user starter data |
+| `/api/plans` | CRUD + `/schedule`, `/shift`, `/finish`, `/reopen`; `POST /{id}/items`, `POST /{id}/checkins` |
+| `/api/plan-items`, `/api/plan-checkins` | Update and delete one item or check-in |
 
 Interactive docs at `http://127.0.0.1:8001/docs` while signed in.
 
