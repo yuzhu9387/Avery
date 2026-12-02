@@ -313,8 +313,13 @@ it is:
 - `https://` with a host; or
 - loopback `http://localhost`, `http://127.0.0.1` or `http://[::1]`, any
   port; or
-- a private-use scheme (RFC 8252 §7.1, e.g. `cursor://…`), except
-  `http`, `javascript`, `data`, `file`, `vbscript`, `about` and `blob`.
+- a private-use scheme (RFC 8252 §7.1, e.g. `cursor://…`), except the
+  browser-run ones (`javascript`, `data`, `file`, `vbscript`, `about`,
+  `blob`, `view-source`, `filesystem`, browser and extension schemes),
+  network protocols that would carry the code to a remote host (`ftp`, `ws`,
+  `wss`, …), and OS handlers that are not an MCP client (`mailto`, `tel`,
+  `sms`, `intent`, `ms-*` …). The full list is `REFUSED_SCHEMES` in
+  `app/services/oauth_clients.py`.
 
 Matching is exact, except that for loopback URIs the port is ignored (RFC
 8252 §7.3; Claude Code and VS Code pick a free port per sign-in). The client
@@ -346,10 +351,15 @@ as a metadata URL:
   `token_endpoint_auth_method="none"`, both grant types.
 - **Store it** in `oauth_clients` (kind `cimd`, `fetched_at`). The SDK looks
   the client up on every `/oauth/token` call, refreshes included, and a cold
-  Cloud Run instance has no memory, so: a copy fetched within 24 hours is
-  used as is; an older copy is re-fetched and, if that fails, still used; a
-  client never seen before must be fetched, which only happens at
-  `/oauth/authorize` while the user is there to retry.
+  Cloud Run instance has no memory, so: `/oauth/authorize` uses a copy
+  fetched within 24 hours as is, re-fetches an older one (still using the old
+  copy if that fails), and must fetch a client never seen before, while the
+  user is there to retry. **`/oauth/token` never fetches**: it uses the stored
+  copy, however old, so a refresh can never wait on or fail because of the
+  client's website. *(Tightened after the branch review.)*
+- The fetch runs with **no database session open** and under an **8-second
+  overall deadline** (not just per read), so a slow or trickling host cannot
+  pin pooled connections. *(Added after the branch review.)*
 
 SSRF note: the check-then-connect gap leaves a DNS-rebinding window. On
 Cloud Run the only internal target is the metadata server, which refuses
@@ -421,7 +431,9 @@ hashes and when it rotated, `created_at`, `last_used_at`, `revoked_at`.
 
 An **access token** is an `agent_tokens` row in workspace `personal`, named
 after the client (e.g. `Claude (OAuth)`), with two new nullable columns:
-`oauth_grant_id` (FK, cascade) and `expires_at`. TTL
+`oauth_grant_id` (FK, cascade) and `expires_at`, and it stops resolving the
+moment its grant is revoked (checked on every request, so a token minted by a
+refresh racing a revoke does not survive it). TTL
 `MCP_ACCESS_TOKEN_TTL_SECONDS` (3600), returned as `expires_in`.
 `agent_auth.resolve` rejects rows past `expires_at`; rows without it (every
 hand-made agent token) behave as today.
@@ -430,10 +442,15 @@ hand-made agent token) behave as today.
   `access_token`, `token_type: "Bearer"`, `expires_in`, `refresh_token`,
   `scope: "avery"`.
 - **Refresh:** the token must match the grant's current hash, or its previous
-  hash within 2 minutes of the rotation (a lost response). Rotate, mint a new
-  access token, delete the grant's *expired* access-token rows. Live ones
-  expire on their own, so overlapping refreshes cannot cut each other off.
-  Anything else, or a revoked grant, is `invalid_grant`.
+  hash within 2 minutes of the rotation (a lost response). Each refresh token
+  is `HMAC(grant's secret salt, previous refresh token)`, so presenting the
+  current token advances the chain, and presenting the previous one within
+  the grace window returns the same successor again without advancing.
+  Overlapping refreshes and retries therefore all end up with the same valid
+  token, and a stolen token alone cannot predict the next. A new access token
+  is minted each time; the grant's *expired* access-token rows are deleted,
+  live ones expire on their own. Anything else, or a revoked grant, is
+  `invalid_grant`. *(Deterministic chain added after the branch review.)*
 - **Refresh tokens never expire**, so a connection lasts until it is
   revoked.
 - **Revocation:** `/oauth/revoke` with either token, `DELETE
@@ -552,8 +569,8 @@ before `oauthStart` and popped on the first signed-in render.
   `code_challenge`, `scopes`, `resource`, `created_at`, `expires_at`,
   `user_id` (nullable FK, cascade), `code_hash` (nullable, unique),
   `code_expires_at`, `used_at`.
-- `oauth_grants`: as above; `user_id` FK cascade; `refresh_token_hash`
-  unique.
+- `oauth_grants`: as above, plus `refresh_salt` (per-grant secret for the
+  refresh chain); `user_id` FK cascade; `refresh_token_hash` unique.
 - `agent_tokens`: `oauth_grant_id` (nullable FK, cascade), `expires_at`
   (nullable).
 
