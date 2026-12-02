@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Event, RoutineSkip
 from app.models.event import EventSource
 from app.services import calendar_links, google_calendar
+from app.services import repeat as repeat_service
 from app.schemas.event import EventCreate, EventUpdate
 from app.services import tasks as task_service
 from app.services.tags import assert_tags_exist
@@ -110,7 +111,11 @@ async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -
         routine_block_id=data.routine_block_id,
         notes=data.notes,
     )
-    session.add(event)
+    if data.repeat is not None:
+        # The returned row is the series' first occurrence; the rest are materialized.
+        await repeat_service.start_series(session, event, data.repeat, date.today())
+    else:
+        session.add(event)
     await session.commit()
     await session.refresh(event)
     return event

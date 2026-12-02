@@ -51,6 +51,8 @@ async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_sess
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.detail)
     except service.NeighbourNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 @router.post("/re-plan", response_model=list[TaskOut])

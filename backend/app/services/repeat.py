@@ -1,0 +1,331 @@
+"""Repeating series of events and tasks.
+
+Each occurrence is a real row in `events` or `tasks` carrying the rule that made it
+(`repeat_rule_id`) and the date it was made for (`repeat_index_date`). A row edited
+on its own is `repeat_detached`: series edits leave it alone, and because it still
+holds its (rule, index_date) slot it is never generated again. Event occurrences the
+user deleted are remembered in `repeat_skips`; task occurrences are archived, never
+deleted, so their rows keep the slot themselves.
+
+Rows are materialized HORIZON_WEEKS ahead of today, extended by the Sunday roll job
+and lazily when a week is opened. Generation is idempotent on (rule, index_date),
+backed by a unique index.
+
+Spec: docs/superpowers/specs/2026-12-02-tasks-and-events-as-peers-design.md
+("Repeat"). Nothing here commits unless its docstring says so: the event and task
+services own their transactions.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Event, RepeatRule, RepeatSkip, Task
+from app.models.event import EventSource
+from app.models.task import TaskStatus
+from app.schemas.repeat import RepeatSpec
+from app.services import recurrence, task_order
+
+HORIZON_WEEKS = 8
+# Opening a far-future week extends its series through that week, but never past
+# this many days from today: a daily rule viewed ten years out must not write ten
+# years of rows.
+LAZY_CAP_DAYS = 366
+
+REPEATABLE_EVENT_SOURCES = frozenset({EventSource.MANUAL, EventSource.AGENT})
+
+Scope = Literal["this", "following", "all"]
+Kind = Literal["event", "task"]
+
+
+class RepeatRejected(ValueError):
+    """A repeat request that cannot be honoured; nothing was changed."""
+
+
+def horizon(today: date) -> date:
+    """Exclusive end of the materialized window."""
+    return today + timedelta(weeks=HORIZON_WEEKS)
+
+
+def _model(kind: str):
+    return Event if kind == "event" else Task
+
+
+# --------------------------------------------------------------------------- pattern
+
+
+def _pattern(
+    freq: str,
+    interval: int,
+    weekdays,
+    month_day: int | None,
+    starts_on: date,
+    until: date | None,
+) -> recurrence.Pattern:
+    return recurrence.Pattern(
+        freq=freq,
+        interval=interval,
+        weekdays=tuple(sorted(set(weekdays or ()))),
+        month_day=month_day,
+        starts_on=starts_on,
+        until=until,
+    )
+
+
+def rule_pattern(rule: RepeatRule) -> recurrence.Pattern:
+    return _pattern(
+        rule.freq, rule.interval, rule.weekdays, rule.month_day, rule.starts_on, rule.until
+    )
+
+
+def spec_pattern(spec: RepeatSpec, starts_on: date, anchor: date | None = None) -> recurrence.Pattern:
+    """The pattern a spec describes for a series starting on `starts_on`. An empty
+    weekday set or month day defaults from `anchor` (the item's own date)."""
+    anchor = anchor or starts_on
+    weekdays = list(spec.weekdays)
+    if spec.freq == "weekly" and not weekdays:
+        weekdays = [anchor.isoweekday()]
+    month_day = spec.month_day
+    if spec.freq == "monthly" and month_day is None:
+        month_day = anchor.day
+    pattern = _pattern(spec.freq, spec.interval, weekdays, month_day, starts_on, spec.until)
+    try:
+        recurrence.validate(pattern)
+    except ValueError as exc:
+        raise RepeatRejected(str(exc)) from exc
+    return pattern
+
+
+def _first_date(pattern: recurrence.Pattern, on_or_after: date) -> date | None:
+    """The first date the pattern produces on or after a day. The search window is
+    wide enough for the sparsest pattern (Feb 29 every N months)."""
+    span = max(400, pattern.interval * 31 * 4 + 62)
+    dates = recurrence.dates_between(pattern, on_or_after, on_or_after + timedelta(days=span))
+    return dates[0] if dates else None
+
+
+# -------------------------------------------------------------------------- template
+
+
+def event_template(event: Event) -> dict:
+    return {
+        "title": event.title,
+        "start_time": event.start_at.time().isoformat(),
+        "minutes": int((event.end_at - event.start_at).total_seconds() // 60),
+        "tag_ids": list(event.tag_ids),
+        "notes": event.notes,
+        "task_id": event.task_id,
+        "source": str(event.source),
+    }
+
+
+def task_template(task: Task) -> dict:
+    base = task.planned_date or task.repeat_index_date
+    return {
+        "name": task.name,
+        "planned_time": task.planned_time.isoformat() if task.planned_time else None,
+        "est_minutes": task.est_minutes,
+        "tag_ids": list(task.tag_ids),
+        "notes": task.notes,
+        "priority": str(task.priority),
+        "custom_fields": dict(task.custom_fields or {}),
+        # A deadline moves with each occurrence: stored as days after its planned day.
+        "due_offset_days": (task.due_date - base).days
+        if task.due_date is not None and base is not None
+        else None,
+    }
+
+
+def _template(row) -> dict:
+    return event_template(row) if isinstance(row, Event) else task_template(row)
+
+
+def build_event(rule: RepeatRule, day: date) -> Event:
+    t = rule.template
+    start = datetime.combine(day, time.fromisoformat(t["start_time"]))
+    return Event(
+        user_id=rule.user_id,
+        title=t["title"],
+        start_at=start,
+        end_at=start + timedelta(minutes=t["minutes"]),
+        tag_ids=list(t.get("tag_ids") or []),
+        notes=t.get("notes") or "",
+        task_id=t.get("task_id"),
+        source=t.get("source") or EventSource.MANUAL,
+        repeat_rule_id=rule.id,
+        repeat_index_date=day,
+        repeat_detached=False,
+    )
+
+
+def build_task(rule: RepeatRule, day: date, sort_order: float) -> Task:
+    t = rule.template
+    offset = t.get("due_offset_days")
+    return Task(
+        user_id=rule.user_id,
+        name=t["name"],
+        notes=t.get("notes") or "",
+        tag_ids=list(t.get("tag_ids") or []),
+        priority=t.get("priority") or "normal",
+        est_minutes=t.get("est_minutes"),
+        custom_fields=dict(t.get("custom_fields") or {}),
+        planned_date=day,
+        planned_time=time.fromisoformat(t["planned_time"]) if t.get("planned_time") else None,
+        due_date=day + timedelta(days=offset) if offset is not None else None,
+        status=TaskStatus.TODO,
+        sort_order=sort_order,
+        repeat_rule_id=rule.id,
+        repeat_index_date=day,
+        repeat_detached=False,
+    )
+
+
+def _row_date(row) -> date:
+    if isinstance(row, Event):
+        return row.start_at.date()
+    return row.planned_date
+
+
+# ------------------------------------------------------------------------ generation
+
+
+async def occurrences(session: AsyncSession, rule: RepeatRule) -> list:
+    model = _model(rule.kind)
+    stmt = (
+        select(model)
+        .where(model.repeat_rule_id == rule.id)
+        .order_by(model.repeat_index_date, model.id)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def _skipped(session: AsyncSession, rule_id: int) -> set[date]:
+    rows = await session.scalars(
+        select(RepeatSkip.index_date).where(RepeatSkip.repeat_rule_id == rule_id)
+    )
+    return set(rows.all())
+
+
+async def extend_rule(session: AsyncSession, rule: RepeatRule, through: date) -> int:
+    """Create every missing occurrence of `rule` with an index date before `through`
+    (exclusive). Skipped dates and dates already holding a row (detached, archived,
+    or moved elsewhere) are left alone. Returns how many rows were added; flushes,
+    never commits."""
+    model = _model(rule.kind)
+    taken = set(
+        (
+            await session.scalars(
+                select(model.repeat_index_date).where(model.repeat_rule_id == rule.id)
+            )
+        ).all()
+    )
+    taken |= await _skipped(session, rule.id)
+    wanted = [
+        d for d in recurrence.dates_between(rule_pattern(rule), rule.starts_on, through)
+        if d not in taken
+    ]
+    if not wanted:
+        return 0
+    if rule.kind == "event":
+        for day in wanted:
+            session.add(build_event(rule, day))
+    else:
+        order = await task_order.next_sort_order(session, rule.user_id)
+        for i, day in enumerate(wanted):
+            session.add(build_task(rule, day, order + i))
+    await session.flush()
+    return len(wanted)
+
+
+async def extend_user(session: AsyncSession, user_id: int, through: date) -> int:
+    """Extend every series of one user through `through` (exclusive), and COMMIT.
+
+    Two extensions can race (the roll job and an opened week, or two tabs); the
+    unique (rule, index_date) index makes the loser fail rather than twin a row, and
+    the loser simply reports nothing created — the winner made them."""
+    rules = (
+        await session.scalars(select(RepeatRule).where(RepeatRule.user_id == user_id))
+    ).all()
+    created = 0
+    try:
+        for rule in rules:
+            if rule.until is not None and rule.until < rule.starts_on:
+                continue
+            created += await extend_rule(session, rule, through)
+        if created:
+            await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return 0
+    return created
+
+
+async def users_with_rules(session: AsyncSession) -> list[int]:
+    return list(
+        (await session.scalars(select(RepeatRule.user_id).distinct().order_by(RepeatRule.user_id))).all()
+    )
+
+
+# ----------------------------------------------------------------------------- start
+
+
+def preflight(spec: RepeatSpec, own: date | None) -> tuple[recurrence.Pattern, date]:
+    """Check a new series before anything is written: its pattern, and that it
+    produces a first date on or after the item's own date. Returns both."""
+    if own is None:
+        raise RepeatRejected("a repeating task needs a planned date (the day the series starts)")
+    pattern = spec_pattern(spec, own)
+    first = _first_date(pattern, own)
+    if first is None:
+        raise RepeatRejected("this repeat produces no dates")
+    return pattern, first
+
+
+async def start_series(session: AsyncSession, row, spec: RepeatSpec, today: date):
+    """Make `row` (an Event or Task, not yet committed) the first occurrence of a new
+    series and materialize the rest. The series starts on the row's own date; when
+    the pattern does not produce that date, the row moves to the first date it does
+    produce (keeping its time). Returns the row. Flushes, never commits."""
+    kind: Kind = "event" if isinstance(row, Event) else "task"
+    if kind == "event" and row.source not in REPEATABLE_EVENT_SOURCES:
+        raise RepeatRejected("only events you made can repeat; routine and synced events can't")
+    own = _row_date(row)
+    pattern, first = preflight(spec, own)
+    if first != own:
+        _move_to(row, first)
+
+    rule = RepeatRule(
+        user_id=row.user_id,
+        kind=kind,
+        freq=pattern.freq,
+        interval=pattern.interval,
+        weekdays=list(pattern.weekdays),
+        month_day=pattern.month_day,
+        starts_on=first,
+        until=pattern.until,
+        template=_template(row),
+        reminder_offsets=[],
+    )
+    session.add(rule)
+    await session.flush()
+    row.repeat_rule_id = rule.id
+    row.repeat_index_date = first
+    row.repeat_detached = False
+    session.add(row)
+    await session.flush()
+    await extend_rule(session, rule, max(horizon(today), first + timedelta(days=1)))
+    return row
+
+
+def _move_to(row, day: date) -> None:
+    if isinstance(row, Event):
+        delta = day - row.start_at.date()
+        row.start_at = row.start_at + delta
+        row.end_at = row.end_at + delta
+    else:
+        row.planned_date = day

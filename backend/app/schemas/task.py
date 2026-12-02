@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.task import Priority, TaskStatus
 from app.schemas.event import EventOut
+from app.schemas.repeat import RepeatSpec
 
 
 class TaskCreate(BaseModel):
@@ -20,6 +21,8 @@ class TaskCreate(BaseModel):
     # Place the new task right after this one instead of at the end.
     after_id: int | None = None
     custom_fields: dict[str, Any] = Field(default_factory=dict)
+    # Make this the first occurrence of a repeating series; needs planned_date.
+    repeat: RepeatSpec | None = None
 
     @model_validator(mode="after")
     def time_needs_a_date(self) -> "TaskCreate":
@@ -83,6 +86,10 @@ class TaskOut(BaseModel):
     updated_at: datetime
     sort_order: float
     custom_fields: dict[str, Any]
+    # Set on an occurrence of a repeating series; see app.models.repeat.
+    repeat_rule_id: int | None = None
+    repeat_index_date: date | None = None
+    repeat_detached: bool = False
 
 
 class TaskRePlan(BaseModel):

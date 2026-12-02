@@ -12,6 +12,7 @@ from app.services import tags as tag_service
 from app.services import task_order
 from app.services import task_values
 from app.services import routines as routine_service
+from app.services import repeat as repeat_service
 
 
 DEFAULT_TASK_MINUTES = 30
@@ -176,8 +177,11 @@ async def _neighbour(session: AsyncSession, task_id: int | None, user_id: int) -
 
 
 async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> Task:
+    if data.repeat is not None:
+        # Before anything is added: a rejected repeat must leave the session clean.
+        repeat_service.preflight(data.repeat, data.planned_date)
     await tag_service.assert_tags_exist(session, data.tag_ids, user_id)
-    payload = data.model_dump(exclude={"after_id", "custom_fields"})
+    payload = data.model_dump(exclude={"after_id", "custom_fields", "repeat"})
     payload["custom_fields"] = await task_values.merge_custom_fields(
         session, user_id, {}, data.custom_fields
     )
@@ -190,6 +194,9 @@ async def create_task(session: AsyncSession, data: TaskCreate, user_id: int) -> 
     if after is not None:
         await session.flush()
         await task_order.place(session, user_id, task, after=after, before=None)
+    if data.repeat is not None:
+        # The returned row is the series' first occurrence; the rest are materialized.
+        await repeat_service.start_series(session, task, data.repeat, date.today())
     await session.commit()
     await session.refresh(task)
     return task
