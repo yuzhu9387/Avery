@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AveryEvent, Task } from '../api/types'
-import { eventItem, gridTasks, stripTasksByDay, taskItem } from './calendarItems'
+import { eventItem, gridTasks, monthTasksByDay, stripTasksByDay, taskItem } from './calendarItems'
 
 const task = (over: Partial<Task> = {}): Task => ({
   id: 7,
@@ -105,5 +105,17 @@ describe('gridTasks', () => {
     const lateDone = task({ id: 3, planned_date: '2026-11-30', planned_time: '09:00:00', status: 'done', completed_at: '2026-12-01T10:00:00' })
     const untimed = task({ id: 4, planned_date: '2026-12-03' })
     expect(gridTasks([onTime, overdue, lateDone, untimed], TODAY).map((t) => t.id)).toEqual([1])
+  })
+})
+
+describe('monthTasksByDay', () => {
+  it('puts timed and untimed tasks on their day, overdue on today, as task items', () => {
+    const timed = task({ id: 1, name: 'timed', planned_date: '2026-12-03', planned_time: '09:00:00' })
+    const untimed = task({ id: 2, name: 'untimed', planned_date: '2026-12-04' })
+    const late = task({ id: 3, name: 'late', planned_date: '2026-11-20' })
+    const byDay = monthTasksByDay([timed, untimed, late], WEEK, TODAY)
+    expect(byDay.get('2026-12-03')!.map((i) => [i.id, i.kind, i.all_day])).toEqual([[-1, 'task', false]])
+    expect(byDay.get('2026-12-04')!.map((i) => [i.id, i.all_day])).toEqual([[-2, true]])
+    expect(byDay.get(TODAY)!.map((i) => i.taskId)).toEqual([3])
   })
 })

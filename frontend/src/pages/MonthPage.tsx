@@ -7,7 +7,8 @@ import { listEvents } from '../api/events'
 import { qk } from '../api/keys'
 import type { MonthDay } from '../api/types'
 import type { CalendarItem } from '../lib/calendarItems'
-import { eventItem } from '../lib/calendarItems'
+import { eventItem, monthTasksByDay } from '../lib/calendarItems'
+import { useTasks, useUpdateTask } from '../hooks/useTasks'
 import { CalendarSidebar } from '../components/CalendarSidebar'
 import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
@@ -137,6 +138,15 @@ export default function MonthPage() {
     return map
   }, [visibleEvents])
 
+  // Tasks are placed by the same rules as the week (overdue on today, finished-late
+  // on the day finished); all non-archived tasks are few enough to place client-side.
+  const tasksQuery = useTasks()
+  const updateTask = useUpdateTask()
+  const tasksByDay = useMemo(
+    () => monthTasksByDay(tasksQuery.data ?? [], cells.map((c) => c.date), formatDate(new Date())),
+    [tasksQuery.data, cells],
+  )
+
   const aggregates = useMemo(() => {
     const map = new Map<string, MonthDay>()
     for (const day of month.data?.days ?? []) map.set(day.date, day)
@@ -146,10 +156,20 @@ export default function MonthPage() {
   const todayKey = formatDate(new Date())
   const selectedDay = selected ? aggregates.get(selected) ?? null : null
 
-  const onOpen = useCallback((event: CalendarItem) => navigate(`/events/${event.id}`), [navigate])
+  const onOpen = useCallback(
+    (item: CalendarItem) =>
+      navigate(item.kind === 'task' && item.taskId !== null ? `/tasks/${item.taskId}` : `/events/${item.id}`),
+    [navigate],
+  )
 
   const onToggleComplete = useCallback(
     (event: CalendarItem, point: { x: number; y: number }) => {
+      if (event.kind === 'task' && event.taskId !== null) {
+        const done = event.completed_at !== null
+        updateTask.mutate({ id: event.taskId, body: { status: done ? 'todo' : 'done' } })
+        if (!done) setBurst({ id: Date.now(), x: point.x, y: point.y })
+        return
+      }
       if (event.completed_at) {
         uncomplete.mutate(event.id)
         return
@@ -158,7 +178,7 @@ export default function MonthPage() {
       // Only on completion. Reopening a card is a correction, not an achievement.
       setBurst({ id: Date.now(), x: point.x, y: point.y })
     },
-    [complete, uncomplete],
+    [complete, uncomplete, updateTask],
   )
 
   return (
@@ -233,7 +253,7 @@ export default function MonthPage() {
                   key={cell.date}
                   cell={cell}
                   aggregate={aggregates.get(cell.date)}
-                  events={eventsByDay.get(cell.date) ?? []}
+                  events={[...(eventsByDay.get(cell.date) ?? []), ...(tasksByDay.get(cell.date) ?? [])]}
                   isToday={cell.date === todayKey}
                   isSelected={cell.date === selected}
                   tagMap={tagMap}

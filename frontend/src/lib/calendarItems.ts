@@ -97,3 +97,43 @@ export function stripTasksByDay(tasks: Task[], days: string[], today: string): M
   }
   return strip
 }
+
+/** A task shown on a day without a slot: an all-day task item on that day. */
+function dayTaskItem(task: Task, day: string): CalendarItem {
+  return {
+    id: -task.id,
+    taskId: task.id,
+    kind: 'task',
+    task_id: task.id,
+    title: task.name,
+    start_at: `${day}T00:00:00`,
+    end_at: `${day}T00:00:00`,
+    tag_ids: task.tag_ids,
+    source: 'manual',
+    routine_block_id: null,
+    external_id: null,
+    all_day: true,
+    notes: task.notes,
+    completed_at: task.status === 'done' ? task.completed_at ?? `${day}T00:00:00` : null,
+  }
+}
+
+/** The month view's tasks per day, by the same placement as the week: timed tasks
+ *  on their day (as slotted items), and the strip's untimed / overdue /
+ *  late-finished tasks as all-day items. Timed first, in time order. */
+export function monthTasksByDay(tasks: Task[], days: string[], today: string): Map<string, CalendarItem[]> {
+  const inMonth = new Set(days)
+  const byDay = new Map<string, CalendarItem[]>()
+  const put = (day: string, item: CalendarItem) => {
+    if (!inMonth.has(day)) return
+    byDay.set(day, [...(byDay.get(day) ?? []), item])
+  }
+  for (const task of gridTasks(tasks, today).sort((a, b) => (a.planned_time ?? '').localeCompare(b.planned_time ?? ''))) {
+    const item = taskItem(task)
+    if (item) put(task.planned_date!, item)
+  }
+  for (const [day, entries] of stripTasksByDay(tasks, days, today)) {
+    for (const { task } of entries) put(day, dayTaskItem(task, day))
+  }
+  return byDay
+}

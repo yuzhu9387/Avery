@@ -7,7 +7,10 @@ import { errorMessage } from '../api/client'
 import { invalidateCalendar } from '../api/invalidate'
 import { materializeWeek } from '../api/routines'
 import type { CalendarItem } from '../lib/calendarItems'
-import { eventItem } from '../lib/calendarItems'
+import { eventItem, gridTasks, stripTasksByDay, taskItem } from '../lib/calendarItems'
+import type { Task } from '../api/types'
+import { useCreateTask, useUpdateTask } from '../hooks/useTasks'
+import type { QuickCreateDraft } from '../components/QuickCreatePopover'
 import { CalendarSidebar } from '../components/CalendarSidebar'
 import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
@@ -134,10 +137,32 @@ export default function WeekPage() {
   const [burst, setBurst] = useState<Burst | null>(null)
   const clearBurst = useCallback(() => setBurst(null), [])
 
-  const onOpen = useCallback((event: CalendarItem) => navigate(`/events/${event.id}`), [navigate])
+  const updateTask = useUpdateTask()
+  const createTask = useCreateTask()
+
+  const onOpen = useCallback(
+    (item: CalendarItem) =>
+      navigate(item.kind === 'task' && item.taskId !== null ? `/tasks/${item.taskId}` : `/events/${item.id}`),
+    [navigate],
+  )
+
+  // A task's done state is its status; an event's is its own completion.
+  const toggleTask = useCallback(
+    (task: Task, point: { x: number; y: number }) => {
+      const done = task.status === 'done'
+      updateTask.mutate({ id: task.id, body: { status: done ? 'todo' : 'done' } })
+      if (!done) setBurst({ id: Date.now(), x: point.x, y: point.y })
+    },
+    [updateTask],
+  )
 
   const onToggleComplete = useCallback(
     (event: CalendarItem, point: { x: number; y: number }) => {
+      if (event.kind === 'task' && event.taskId !== null) {
+        const task = week.data?.tasks.find((t) => t.id === event.taskId)
+        if (task) toggleTask(task, point)
+        return
+      }
       if (event.completed_at) {
         uncomplete.mutate(event.id)
         return
@@ -146,8 +171,32 @@ export default function WeekPage() {
       // Only on completion. Reopening a card is a correction, not an achievement.
       setBurst({ id: Date.now(), x: point.x, y: point.y })
     },
-    [complete, uncomplete],
+    [complete, uncomplete, toggleTask, week.data],
   )
+
+  const saveQuickCreate = (draft: QuickCreateDraft) => {
+    const done = { onSuccess: () => setSlot(null) }
+    if (draft.kind === 'task') {
+      const minutes = Math.round(
+        (parseLocal(draft.end_at).getTime() - parseLocal(draft.start_at).getTime()) / 60000,
+      )
+      createTask.mutate(
+        {
+          name: draft.title,
+          tag_ids: draft.tag_ids,
+          planned_date: draft.start_at.slice(0, 10),
+          planned_time: draft.untimed ? null : draft.start_at.slice(11, 19),
+          est_minutes: draft.untimed ? null : minutes,
+        },
+        done,
+      )
+      return
+    }
+    create.mutate(
+      { title: draft.title, start_at: draft.start_at, end_at: draft.end_at, tag_ids: draft.tag_ids },
+      done,
+    )
+  }
 
   // Open on waking hours. Without this the full-day grid opens on six empty rows.
   useEffect(() => {
@@ -199,7 +248,19 @@ export default function WeekPage() {
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
-  const events = useMemo(() => (week.data?.events ?? []).map(eventItem), [week.data])
+  const todayKey = formatDate(new Date())
+  const tasks = useMemo(() => week.data?.tasks ?? [], [week.data])
+  const events = useMemo(
+    () => [
+      ...(week.data?.events ?? []).map(eventItem),
+      ...gridTasks(tasks, todayKey).flatMap((t) => taskItem(t) ?? []),
+    ],
+    [week.data, tasks, todayKey],
+  )
+  const strip = useMemo(
+    () => stripTasksByDay(tasks, Array.from({ length: 7 }, (_, i) => formatDate(addDays(monday, i))), todayKey),
+    [tasks, monday, todayKey],
+  )
   const visibleEvents = useMemo(
     () =>
       events.filter((e) => {
@@ -216,7 +277,7 @@ export default function WeekPage() {
     [events, hidden, hideRoutine, hiddenSources],
   )
   const isPastWeek = monday.getTime() < mondayOf(new Date()).getTime()
-  const isEmptyPastWeek = isPastWeek && week.isSuccess && events.length === 0
+  const isEmptyPastWeek = isPastWeek && week.isSuccess && (week.data?.events.length ?? 0) === 0
 
   return (
     <div className="flex h-full min-h-0">
@@ -282,7 +343,7 @@ export default function WeekPage() {
           </div>
         )}
 
-        {(complete.isError || uncomplete.isError) && (
+        {(complete.isError || uncomplete.isError || updateTask.isError) && (
           <div className="border-b border-line px-4 py-2 text-xs" style={{ color: 'var(--over)' }}>
             Couldn't update that card. It's still as it was.
           </div>
@@ -305,6 +366,9 @@ export default function WeekPage() {
               scrollRef={setGridEl}
               pxPerHour={pxPerHour}
               columnPx={columnPx}
+              strip={strip}
+              onStripToggle={toggleTask}
+              onStripOpen={(task) => navigate(`/tasks/${task.id}`)}
             />
           )}
         </div>
@@ -313,17 +377,14 @@ export default function WeekPage() {
         <QuickCreatePopover
           slot={slot}
           tags={tags.data ?? []}
-          isPending={create.isPending}
-          error={errorMessage(create.error)}
+          isPending={create.isPending || createTask.isPending}
+          error={errorMessage(create.error ?? createTask.error)}
           onClose={() => {
             setSlot(null)
             create.reset()
+            createTask.reset()
           }}
-          onSave={(draft) =>
-            create.mutate(draft, {
-              onSuccess: () => setSlot(null),
-            })
-          }
+          onSave={saveQuickCreate}
         />
       )}
       <Confetti burst={burst} onDone={clearBurst} />

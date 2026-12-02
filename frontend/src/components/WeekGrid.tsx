@@ -1,7 +1,9 @@
 import { useCallback, useRef } from 'react'
 
 import type { Tag } from '../api/types'
-import type { CalendarItem } from '../lib/calendarItems'
+import type { CalendarItem, StripEntry } from '../lib/calendarItems'
+import type { Task } from '../api/types'
+import { TaskStrip } from './TaskStrip'
 import type { DragDraft } from '../hooks/useEventDrag'
 import type { GestureOrigin } from '../hooks/useCardGestures'
 import { useCardGestures } from '../hooks/useCardGestures'
@@ -166,9 +168,17 @@ export function WeekGrid({
   pxPerHour,
   columnPx,
   scrollRef,
+  strip,
+  onStripToggle,
+  onStripOpen,
 }: {
   weekStart: Date
   events: CalendarItem[]
+  /** Untimed / overdue / late-finished tasks per day ("YYYY-MM-DD"), shown in a
+   *  fixed-height strip under the date. Omitted or empty: no strip at all. */
+  strip?: Map<string, StripEntry[]>
+  onStripToggle?: (task: Task, point: { x: number; y: number }) => void
+  onStripOpen?: (task: Task) => void
   tagMap: Map<number, Tag>
   /** Opens the detail page for a card after a single, un-repeated press. */
   onOpen: (event: CalendarItem) => void
@@ -196,6 +206,8 @@ export function WeekGrid({
   scrollRef?: React.Ref<HTMLDivElement>
 }) {
   const marks = hourMarks()
+  // Every day gets the same strip height (or none), so the header row stays even.
+  const showStrip = !!strip && strip.size > 0
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
   const todayKey = formatDate(new Date())
   const todayIndex = days.findIndex((d) => formatDate(d) === todayKey)
@@ -340,6 +352,13 @@ export function WeekGrid({
                 </button>
               ))}
               </div>
+              {showStrip && (
+                <TaskStrip
+                  entries={strip?.get(formatDate(d)) ?? []}
+                  onToggle={(task, point) => onStripToggle?.(task, point)}
+                  onOpen={(task) => onStripOpen?.(task)}
+                />
+              )}
             </div>
           )
         })}
