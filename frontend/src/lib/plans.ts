@@ -1,4 +1,5 @@
-import type { DayNote, GoalLevel, Plan, PlanPhase, PlanTask } from '../api/types'
+import type { PlanPatch, TaskPatch } from '../api/plans'
+import type { DayNote, GoalLevel, Plan, PlanDetail, PlanPhase, PlanTask } from '../api/types'
 import { formatDate } from './datetime'
 
 export interface DayGroup {
@@ -111,6 +112,81 @@ export function formatSlot(task: PlanTask): string {
   if (task.time) return task.time.slice(0, 5)
   if (task.minutes) return `${task.minutes} min`
   return ''
+}
+
+export interface SlotDraft {
+  day: string
+  /** "HH:MM", or '' for none. */
+  time: string
+  /** Whole minutes as typed, or '' for none. */
+  minutes: string
+}
+
+/** A session's day, time and length as the plan page shows them: where its card
+ *  actually sits if it has one, otherwise its planned values. */
+export function slotDraft(task: PlanTask): SlotDraft {
+  const start = task.effective_start
+  const end = task.effective_end
+  return {
+    day: task.effective_day ?? task.day ?? '',
+    time: start ? start.slice(11, 16) : (task.time?.slice(0, 5) ?? ''),
+    minutes:
+      start && end
+        ? String(Math.round((Date.parse(end) - Date.parse(start)) / 60000))
+        : task.minutes !== null
+          ? String(task.minutes)
+          : '',
+  }
+}
+
+/** Only what the editor changed, compared against what it showed — so putting a
+ *  dragged card back where it was planned is a change, and a length nobody
+ *  touched is never written. */
+export function slotPatch(task: PlanTask, draft: SlotDraft): TaskPatch {
+  const shown = slotDraft(task)
+  const patch: TaskPatch = {}
+  if (draft.day && draft.day !== shown.day) patch.day = draft.day
+  if (draft.time !== shown.time) patch.time = draft.time ? `${draft.time}:00` : null
+  if (draft.minutes.trim() !== shown.minutes) patch.minutes = draft.minutes.trim() ? Number(draft.minutes) : null
+  return patch
+}
+
+let fresh = 0
+const newId = () => `new-${Date.now().toString(36)}-${fresh++}`
+
+/** The plan with a patch folded in, as the server will have it once the patch
+ *  lands — list entries without an id get a temporary one. Written into the
+ *  query cache before the request goes out, so an edit made right after
+ *  another (a blur that saves, then a click) builds on the first instead of
+ *  on stale data. */
+export function applyPlanPatch<P extends Plan>(plan: P, body: PlanPatch): P {
+  const next: P = { ...plan }
+  const { goals, criteria, phases, day_notes, ...rest } = body
+  Object.assign(next, rest)
+  if (goals) next.goals = goals.map((g) => ({ ...g, id: g.id || newId() }))
+  if (criteria) {
+    next.criteria = criteria.map((c) => ({ result: null, actual: '', ...c, id: c.id || newId() }))
+  }
+  if (phases) next.phases = phases.map((p) => ({ ...p, id: p.id || newId() }))
+  if (day_notes) next.day_notes = day_notes.map((n) => ({ ...n, id: n.id || newId() }))
+  return next
+}
+
+/** What deleting the plan does to its sessions, for the confirmation. A
+ *  finished plan's sessions were settled when it closed. */
+export function deleteSummary(plan: PlanDetail): string {
+  const keeping = plan.tasks.filter((t) => t.state === 'done').length
+  const kept =
+    keeping === 0
+      ? ''
+      : `${keeping} completed ${keeping === 1 ? 'session stays as an ordinary to-do' : 'sessions stay as ordinary to-dos'}.`
+  if (plan.status === 'done') return [kept, 'Nothing else changes.'].filter(Boolean).join(' ')
+  const leaving = plan.tasks.filter((t) => t.state !== 'done' && t.state !== 'skipped').length
+  const off =
+    leaving === 0
+      ? 'Nothing comes off your calendar.'
+      : `${leaving} ${leaving === 1 ? 'session that has not happened comes' : 'sessions that have not happened come'} off your calendar and to-do list.`
+  return [off, kept].filter(Boolean).join(' ')
 }
 
 export function moveItem<T>(list: T[], from: number, to: number): T[] {

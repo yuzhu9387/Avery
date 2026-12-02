@@ -8,7 +8,7 @@ import { useEventMutations } from '../../hooks/useEventMutations'
 import { useAddPlanTasks, useDeletePlanTask, useUpdatePlanTask } from '../../hooks/usePlans'
 import { useUpdateTask } from '../../hooks/useTasks'
 import { addDays, formatDate, parseLocal } from '../../lib/datetime'
-import { formatSlot, groupSessions, nextDay, shortDay, weekdayShort } from '../../lib/plans'
+import { formatSlot, groupSessions, nextDay, shortDay, slotDraft, slotPatch, weekdayShort } from '../../lib/plans'
 import type { SessionGroup } from '../../lib/plans'
 import { InlineText } from '../InlineText'
 import { InlineDate } from './inline'
@@ -35,7 +35,9 @@ export function SessionList({
 }: {
   plan: PlanDetail
   today: string
-  onPatchPlan: (body: PlanPatch) => void
+  /** Saves a patch computed from the latest plan, which may be newer than `plan`:
+   *  phases and notes are saved as whole lists. */
+  onPatchPlan: (make: (latest: PlanDetail) => PlanPatch) => void
 }) {
   const open = plan.status !== 'done'
   const addTasks = useAddPlanTasks()
@@ -60,17 +62,21 @@ export function SessionList({
   }
   const patchTask = (task: PlanTask, body: TaskPatch) => updateTask.mutate({ id: task.id, body })
 
-  const savePhases = (phases: PlanPhase[]) => onPatchPlan({ phases })
-  const saveNotes = (notes: DayNote[]) => onPatchPlan({ day_notes: notes })
+  const editPhases = (edit: (latest: PlanPhase[]) => PlanPhase[]) =>
+    onPatchPlan((latest) => ({ phases: edit(latest.phases) }))
+  const editNotes = (edit: (latest: DayNote[]) => DayNote[]) =>
+    onPatchPlan((latest) => ({ day_notes: edit(latest.day_notes) }))
+  const addNote = (text: string, day: string) => editNotes((notes) => [...notes, { id: '', day, text }])
 
-  const addPhase = () => {
-    const last = [...plan.phases].sort((a, b) => (a.end_date < b.end_date ? 1 : -1))[0]
-    const start = last ? nextDay(last.end_date) : (plan.start_date ?? today)
-    savePhases([
-      ...plan.phases,
-      { id: '', name: `Phase ${plan.phases.length + 1}`, theme: '', start_date: start, end_date: plusDays(start, 6) },
-    ])
-  }
+  const addPhase = () =>
+    editPhases((phases) => {
+      const last = [...phases].sort((a, b) => (a.end_date < b.end_date ? 1 : -1))[0]
+      const start = last ? nextDay(last.end_date) : (plan.start_date ?? today)
+      return [
+        ...phases,
+        { id: '', name: `Phase ${phases.length + 1}`, theme: '', start_date: start, end_date: plusDays(start, 6) },
+      ]
+    })
 
   const defaultDayFor = (group: SessionGroup) => {
     const lastDay = [...group.days].reverse().find((d) => d.day !== null)?.day
@@ -97,7 +103,7 @@ export function SessionList({
               defaultDay={plan.start_date ?? today}
               pending={addTasks.isPending}
               onAddTask={(title, day) => addTasks.mutate({ planId: plan.id, body: { title, day } })}
-              onAddNote={(text, day) => saveNotes([...plan.day_notes, { id: '', day, text }])}
+              onAddNote={addNote}
             />
           )}
         </>
@@ -110,8 +116,8 @@ export function SessionList({
               <PhaseHeader
                 group={group}
                 editable={open}
-                onChange={(next) => savePhases(plan.phases.map((p) => (p.id === next.id ? next : p)))}
-                onDelete={(id) => savePhases(plan.phases.filter((p) => p.id !== id))}
+                onChange={(id, change) => editPhases((phases) => phases.map((p) => (p.id === id ? { ...p, ...change } : p)))}
+                onDelete={(id) => editPhases((phases) => phases.filter((p) => p.id !== id))}
               />
             )}
             {group.days.map((day) => (
@@ -134,10 +140,10 @@ export function SessionList({
                       note={note}
                       editable={open}
                       onSave={(text) =>
-                        saveNotes(
+                        editNotes((notes) =>
                           text
-                            ? plan.day_notes.map((n) => (n.id === note.id ? { ...n, text } : n))
-                            : plan.day_notes.filter((n) => n.id !== note.id),
+                            ? notes.map((n) => (n.id === note.id ? { ...n, text } : n))
+                            : notes.filter((n) => n.id !== note.id),
                         )
                       }
                     />
@@ -161,7 +167,7 @@ export function SessionList({
                 defaultDay={defaultDayFor(group)}
                 pending={addTasks.isPending}
                 onAddTask={(title, day) => addTasks.mutate({ planId: plan.id, body: { title, day } })}
-                onAddNote={(text, day) => saveNotes([...plan.day_notes, { id: '', day, text }])}
+                onAddNote={addNote}
               />
             )}
           </div>
@@ -189,7 +195,8 @@ function PhaseHeader({
 }: {
   group: SessionGroup
   editable: boolean
-  onChange: (phase: PlanPhase) => void
+  /** Only the fields edited, applied to the latest copy of this phase. */
+  onChange: (id: string, change: Partial<PlanPhase>) => void
   onDelete: (id: string) => void
 }) {
   const phase = group.phase
@@ -198,17 +205,21 @@ function PhaseHeader({
       {phase ? (
         <>
           <div className="w-full sm:w-40 sm:shrink-0">
-            <InlineText
-              value={phase.name}
-              onCommit={(name) => onChange({ ...phase, name })}
-              ariaLabel="Phase name"
-              className="-mx-1 font-display text-lg text-ink"
-            />
+            {editable ? (
+              <InlineText
+                value={phase.name}
+                onCommit={(name) => onChange(phase.id, { name })}
+                ariaLabel="Phase name"
+                className="-mx-1 font-display text-lg text-ink"
+              />
+            ) : (
+              <span className="block truncate font-display text-lg text-ink">{phase.name}</span>
+            )}
           </div>
           <InlineDate
             value={phase.start_date}
             max={phase.end_date}
-            onCommit={(start) => start && onChange({ ...phase, start_date: start })}
+            onCommit={(start) => start && onChange(phase.id, { start_date: start })}
             ariaLabel={`${phase.name} starts`}
             disabled={!editable}
           />
@@ -218,19 +229,23 @@ function PhaseHeader({
           <InlineDate
             value={phase.end_date}
             min={phase.start_date}
-            onCommit={(end) => end && onChange({ ...phase, end_date: end })}
+            onCommit={(end) => end && onChange(phase.id, { end_date: end })}
             ariaLabel={`${phase.name} ends`}
             disabled={!editable}
           />
           <div className="min-w-[8rem] flex-1">
-            <InlineText
-              value={phase.theme}
-              onCommit={(theme) => onChange({ ...phase, theme })}
-              ariaLabel={`${phase.name} theme`}
-              placeholder={editable ? 'Add a theme' : ''}
-              allowEmpty
-              className="text-xs text-ink-muted"
-            />
+            {editable ? (
+              <InlineText
+                value={phase.theme}
+                onCommit={(theme) => onChange(phase.id, { theme })}
+                ariaLabel={`${phase.name} theme`}
+                placeholder="Add a theme"
+                allowEmpty
+                className="text-xs text-ink-muted"
+              />
+            ) : (
+              <span className="block truncate px-1 text-xs text-ink-muted">{phase.theme}</span>
+            )}
           </div>
         </>
       ) : (
@@ -417,27 +432,14 @@ function SlotEditor({
   onSave: (body: TaskPatch) => void
   onCancel: () => void
 }) {
-  const [day, setDay] = useState(task.effective_day ?? task.day ?? '')
-  const [time, setTime] = useState(
-    task.effective_start ? task.effective_start.slice(11, 16) : (task.time?.slice(0, 5) ?? ''),
-  )
-  const [minutes, setMinutes] = useState(
-    task.minutes !== null
-      ? String(task.minutes)
-      : task.effective_start && task.effective_end
-        ? String((Date.parse(task.effective_end) - Date.parse(task.effective_start)) / 60000)
-        : '',
-  )
+  const initial = slotDraft(task)
+  const [day, setDay] = useState(initial.day)
+  const [time, setTime] = useState(initial.time)
+  const [minutes, setMinutes] = useState(initial.minutes)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const body: TaskPatch = {}
-    if (day && day !== (task.effective_day ?? task.day)) body.day = day
-    const nextTime = time ? `${time}:00` : null
-    const currentTime = task.effective_start ? `${task.effective_start.slice(11, 16)}:00` : task.time
-    if (nextTime !== currentTime) body.time = nextTime
-    const nextMinutes = minutes.trim() ? Number(minutes) : null
-    if (nextMinutes !== task.minutes) body.minutes = nextMinutes
+    const body = slotPatch(task, { day, time, minutes })
     if (Object.keys(body).length === 0) onCancel()
     else onSave(body)
   }

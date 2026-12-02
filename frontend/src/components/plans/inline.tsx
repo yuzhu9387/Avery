@@ -86,7 +86,10 @@ export function InlineTextarea({
   )
 }
 
-/** A date that edits in place. Clearing it sends `null` when `clearable`. */
+/** A date that edits in place. It saves when you leave the field or press Enter
+ *  — not on every change, which a keyboard user typing a year would turn into a
+ *  run of half-typed dates. Escape reverts. Clearing it sends `null` when
+ *  `clearable`. */
 export function InlineDate({
   value,
   onCommit,
@@ -106,20 +109,43 @@ export function InlineDate({
   disabled?: boolean
   className?: string
 }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const cancelled = useRef(false)
+
+  const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return
+    }
+    if (draft === null) return
+    const next = draft || null
+    setDraft(null)
+    if (next === value) return
+    if (next === null && !clearable) return
+    onCommit(next)
+  }
+
   return (
     <input
       type="date"
-      value={value ?? ''}
+      value={draft ?? value ?? ''}
       min={min}
       max={max}
       aria-label={ariaLabel}
       disabled={disabled}
-      onChange={(e) => {
-        const next = e.target.value || null
-        if (next === value) return
-        if (next === null && !clearable) return
-        onCommit(next)
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          cancelled.current = true
+          setDraft(null)
+          e.currentTarget.blur()
+          cancelled.current = false
+        }
       }}
+      onBlur={commit}
       className={`py-0.5 text-xs text-ink-muted tabular-nums ${AT_REST} disabled:hover:border-transparent disabled:hover:bg-transparent ${className}`}
     />
   )

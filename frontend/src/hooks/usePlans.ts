@@ -25,9 +25,10 @@ import type {
   TaskInput,
   TaskPatch,
 } from '../api/plans'
-import type { CheckinDecision } from '../api/types'
+import type { CheckinDecision, PlanDetail } from '../api/types'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
+import { applyPlanPatch } from '../lib/plans'
 
 interface PlanPatchArgs { id: number; body: PlanPatch }
 interface ScheduleArgs { id: number; body: ScheduleInput }
@@ -65,9 +66,41 @@ function useCalendarWrite<A, R>(fn: (args: A) => Promise<R>) {
 }
 
 export const useCreatePlan = () => usePlanWrite((body: PlanInput) => createPlan(body))
-// A new category retags the plan's open tasks and cards, so this is a calendar write.
-export const useUpdatePlan = () =>
-  useCalendarWrite(({ id, body }: PlanPatchArgs) => updatePlan(id, body))
+const PLAN_PATCH = ['plan-patch'] as const
+
+/** Every in-place edit on the plan page saves through this.
+ *
+ *  - Edits run one at a time, in order (`scope`): each sends a whole list, so two
+ *    in flight at once could land out of order and undo each other.
+ *  - The patch goes into the cached plan before the request goes out, so the next
+ *    edit — often a click right after a blur saved the last one — is computed
+ *    from it (see `latest` on the plan page), not from props that have not
+ *    re-rendered yet. A failure puts the cache back.
+ *  - The plan is refetched once the queue is empty, so a refetch between two
+ *    queued edits cannot briefly undo the second. A new category retags the
+ *    plan's tasks and cards, so it settles like a calendar write. */
+export function useUpdatePlan() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationKey: PLAN_PATCH,
+    scope: { id: 'plan-patch' },
+    mutationFn: ({ id, body }: PlanPatchArgs) => updatePlan(id, body),
+    onMutate: async ({ id, body }: PlanPatchArgs) => {
+      const previous = queryClient.getQueryData<PlanDetail>(qk.plan(id))
+      if (previous) queryClient.setQueryData(qk.plan(id), applyPlanPatch(previous, body))
+      await queryClient.cancelQueries({ queryKey: qk.plan(id) })
+      return { previous }
+    },
+    onError: (_error, { id }, context) => {
+      if (context?.previous) queryClient.setQueryData(qk.plan(id), context.previous)
+    },
+    onSettled: () => {
+      // This mutation still counts as running here.
+      if (queryClient.isMutating({ mutationKey: PLAN_PATCH }) <= 1) invalidateCalendar(queryClient)
+    },
+  })
+}
+
 export const useDeletePlan = () => useCalendarWrite((id: number) => deletePlan(id))
 export const useSchedulePlan = () =>
   useCalendarWrite(({ id, body }: ScheduleArgs) => schedulePlan(id, body))

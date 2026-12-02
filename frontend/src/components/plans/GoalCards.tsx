@@ -20,16 +20,25 @@ export function GoalCards({
 }: {
   goals: PlanGoal[]
   editable: boolean
-  onSave: (next: GoalInput[]) => void
+  /** Saves an edit applied to the latest list, which may be newer than `goals`. */
+  onSave: (edit: (latest: PlanGoal[]) => GoalInput[]) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [newLevel, setNewLevel] = useState<GoalLevel>(1)
   const [dragging, setDragging] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
 
-  const save = (next: PlanGoal[] | GoalInput[]) => onSave(next.map(({ id, text, level }) => ({ id, text, level })))
-  const update = (index: number, patch: Partial<PlanGoal>) =>
-    save(goals.map((g, i) => (i === index ? { ...g, ...patch } : g)))
+  const strip = ({ id, text, level }: GoalInput): GoalInput => ({ id, text, level })
+  const update = (id: string, patch: Partial<PlanGoal>) =>
+    onSave((latest) => latest.map((g) => (g.id === id ? { ...g, ...patch } : g)).map(strip))
+  const remove = (id: string) => onSave((latest) => latest.filter((g) => g.id !== id).map(strip))
+  const add = (text: string, level: GoalLevel) => onSave((latest) => [...latest.map(strip), { text, level }])
+  const reorder = (fromId: string, toId: string) =>
+    onSave((latest) => {
+      const from = latest.findIndex((g) => g.id === fromId)
+      const to = latest.findIndex((g) => g.id === toId)
+      return (from < 0 || to < 0 ? latest : moveItem(latest, from, to)).map(strip)
+    })
 
   /** The card under the pointer, found by its `data-goal-index`. */
   const cardAt = (x: number, y: number): number | null => {
@@ -37,7 +46,7 @@ export function GoalCards({
     return el ? Number(el.dataset.goalIndex) : null
   }
   const endDrag = (commit: boolean) => {
-    if (commit && dragging !== null && over !== null && over !== dragging) save(moveItem(goals, dragging, over))
+    if (commit && dragging !== null && over !== null && over !== dragging) reorder(goals[dragging].id, goals[over].id)
     setDragging(null)
     setOver(null)
   }
@@ -75,7 +84,7 @@ export function GoalCards({
               <LevelChip
                 level={goal.level}
                 editable={editable}
-                onChange={(level) => update(i, { level })}
+                onChange={(level) => update(goal.id, { level })}
               />
               <span className="flex-1" />
               {editable && (
@@ -107,7 +116,7 @@ export function GoalCards({
                   <button
                     type="button"
                     aria-label={`Delete goal "${goal.text}"`}
-                    onClick={() => save(goals.filter((_, j) => j !== i))}
+                    onClick={() => remove(goal.id)}
                     className={HOVER_ACTION}
                   >
                     ✕
@@ -117,7 +126,7 @@ export function GoalCards({
             </div>
             <InlineTextarea
               value={goal.text}
-              onCommit={(text) => update(i, { text })}
+              onCommit={(text) => update(goal.id, { text })}
               ariaLabel={`Goal ${i + 1}`}
               rows={3}
               allowEmpty={false}
@@ -137,7 +146,7 @@ export function GoalCards({
                 value=""
                 autoFocus
                 onCommit={(text) => {
-                  save([...goals, { text, level: newLevel } as PlanGoal])
+                  add(text, newLevel)
                   setAdding(false)
                 }}
                 onCancel={() => setAdding(false)}

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { DayNote, Plan, PlanPhase, PlanTask } from '../api/types'
 import {
+  applyPlanPatch,
   currentPhaseLabel,
+  deleteSummary,
   formatDayRange,
   formatSlot,
   groupByYear,
@@ -10,6 +12,8 @@ import {
   levelLabel,
   moveItem,
   schedulable,
+  slotDraft,
+  slotPatch,
   weekProgress,
   weekdayShort,
 } from './plans'
@@ -230,5 +234,86 @@ describe('labels', () => {
 
   it('names the day of the week', () => {
     expect(weekdayShort('2026-12-02')).toBe('Wed')
+  })
+})
+
+describe('slotPatch', () => {
+  const carded = task(1, '2026-12-05', {
+    day: '2026-12-05',
+    time: '08:15:00',
+    minutes: 60,
+    event_id: 9,
+    state: 'scheduled',
+    // The card was dragged to 12/3 at 10:00 for 90 minutes.
+    effective_day: '2026-12-03',
+    effective_start: '2026-12-03T10:00:00',
+    effective_end: '2026-12-03T11:30:00',
+  })
+
+  it('starts from where the session actually sits', () => {
+    expect(slotDraft(carded)).toEqual({ day: '2026-12-03', time: '10:00', minutes: '90' })
+  })
+
+  it('sends only what differs from what is shown — so a dragged card can go back', () => {
+    expect(slotPatch(carded, { day: '2026-12-05', time: '10:00', minutes: '90' })).toEqual({ day: '2026-12-05' })
+    expect(slotPatch(carded, { day: '2026-12-03', time: '08:15', minutes: '90' })).toEqual({ time: '08:15:00' })
+    expect(slotPatch(carded, { day: '2026-12-03', time: '10:00', minutes: '60' })).toEqual({ minutes: 60 })
+    expect(slotPatch(carded, slotDraft(carded))).toEqual({})
+  })
+
+  it('clears a time or length that is emptied, and never writes a length nobody set', () => {
+    const untimed = task(2, '2026-12-05')
+    expect(slotDraft(untimed)).toEqual({ day: '2026-12-05', time: '', minutes: '' })
+    expect(slotPatch(untimed, { day: '2026-12-05', time: '06:30', minutes: '' })).toEqual({ time: '06:30:00' })
+    const timed = task(3, '2026-12-05', { time: '06:30:00', minutes: 40 })
+    expect(slotPatch(timed, { day: '2026-12-05', time: '', minutes: '' })).toEqual({ time: null, minutes: null })
+  })
+})
+
+describe('applyPlanPatch', () => {
+  it('folds a patch into the plan so the next edit builds on it', () => {
+    const before = plan({ title: 'Old', goals: [{ id: 'a', text: 'A', level: 1 }] })
+    const after = applyPlanPatch(before, {
+      title: 'New',
+      goals: [
+        { id: 'a', text: 'A, reworded', level: 2 },
+        { text: 'B', level: 3 },
+      ],
+    })
+    expect(after.title).toBe('New')
+    expect(after.goals[0]).toEqual({ id: 'a', text: 'A, reworded', level: 2 })
+    expect(after.goals[1].text).toBe('B')
+    expect(after.goals[1].id).toMatch(/^new-/)
+    expect(after.progress).toBe(before.progress)
+  })
+
+  it('gives new criteria, phases and notes an id and the fields a saved one has', () => {
+    const after = applyPlanPatch(plan({}), {
+      criteria: [{ text: 'Finish' }],
+      phases: [{ name: 'Base', theme: '', start_date: '2026-12-01', end_date: '2026-12-06' }],
+      day_notes: [{ id: '', day: '2026-12-02', text: 'Rest day' }],
+    })
+    expect(after.criteria[0]).toMatchObject({ text: 'Finish', result: null, actual: '' })
+    expect(after.criteria[0].id).toMatch(/^new-/)
+    expect(after.phases[0].id).toMatch(/^new-/)
+    expect(after.day_notes[0].id).toMatch(/^new-/)
+  })
+})
+
+describe('deleteSummary', () => {
+  it('says what leaves the calendar for an open plan', () => {
+    const p = { ...plan({}), tasks: [task(1, '2026-12-05'), task(2, '2026-12-01', { state: 'done' })], checkins: [] }
+    expect(deleteSummary(p)).toBe(
+      '1 session that has not happened comes off your calendar and to-do list. 1 completed session stays as an ordinary to-do.',
+    )
+  })
+
+  it('says nothing else changes for a finished plan, whose sessions were settled when it closed', () => {
+    const p = {
+      ...plan({ status: 'done' }),
+      tasks: [task(1, '2026-12-05', { state: 'missed' }), task(2, '2026-12-01', { state: 'done' })],
+      checkins: [],
+    }
+    expect(deleteSummary(p)).toBe('1 completed session stays as an ordinary to-do. Nothing else changes.')
   })
 })

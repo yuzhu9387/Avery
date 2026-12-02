@@ -14,11 +14,12 @@ export function CriteriaPanel({
 }: {
   criteria: PlanCriterion[]
   finished: boolean
-  onSave: (next: CriterionInput[]) => void
+  /** Saves an edit applied to the latest list, which may be newer than `criteria`. */
+  onSave: (edit: (latest: PlanCriterion[]) => CriterionInput[]) => void
 }) {
   const [adding, setAdding] = useState(false)
-  const update = (index: number, patch: Partial<PlanCriterion>) =>
-    onSave(criteria.map((c, i) => (i === index ? { ...c, ...patch } : c)))
+  const update = (id: string, patch: Partial<PlanCriterion>) =>
+    onSave((latest) => latest.map((c) => (c.id === id ? { ...c, ...patch } : c)))
 
   return (
     <section className={`${PANEL} p-5`} aria-label="Success criteria">
@@ -36,7 +37,7 @@ export function CriteriaPanel({
               ) : (
                 <InlineText
                   value={c.text}
-                  onCommit={(text) => update(i, { text })}
+                  onCommit={(text) => update(c.id, { text })}
                   ariaLabel={`Criterion ${i + 1}`}
                   className="-mx-0 text-sm text-ink"
                 />
@@ -48,7 +49,7 @@ export function CriteriaPanel({
                       key={result}
                       type="button"
                       aria-pressed={c.result === result}
-                      onClick={() => update(i, { result })}
+                      onClick={() => update(c.id, { result })}
                       className="rounded-full border px-2 py-px text-[11px] transition-colors"
                       style={{
                         borderColor: c.result === result ? 'var(--ink)' : 'var(--line)',
@@ -60,7 +61,7 @@ export function CriteriaPanel({
                   ))}
                   <InlineText
                     value={c.actual}
-                    onCommit={(actual) => update(i, { actual })}
+                    onCommit={(actual) => update(c.id, { actual })}
                     ariaLabel={`What happened for criterion ${i + 1}`}
                     placeholder="What actually happened"
                     allowEmpty
@@ -73,7 +74,7 @@ export function CriteriaPanel({
               <button
                 type="button"
                 aria-label={`Delete criterion "${c.text}"`}
-                onClick={() => onSave(criteria.filter((_, j) => j !== i))}
+                onClick={() => onSave((latest) => latest.filter((x) => x.id !== c.id))}
                 className={HOVER_ACTION}
               >
                 ✕
@@ -86,7 +87,7 @@ export function CriteriaPanel({
             <Mark result={null} />
             <NewCriterion
               onAdd={(text) => {
-                onSave([...criteria, { text, result: null, actual: '' }])
+                onSave((latest) => [...latest, { text, result: null, actual: '' }])
                 setAdding(false)
               }}
               onCancel={() => setAdding(false)}

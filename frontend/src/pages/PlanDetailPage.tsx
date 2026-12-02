@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { errorMessage } from '../api/client'
+import { qk } from '../api/keys'
 import type { PlanPatch } from '../api/plans'
 import type { PlanDetail, PlanOutcome } from '../api/types'
 import { Modal } from '../components/Modal'
@@ -20,7 +22,7 @@ import { ErrorLine } from '../components/plans/ui'
 import { useDeletePlan, usePlan, useReopenPlan, useUpdatePlan } from '../hooks/usePlans'
 import { useTags } from '../hooks/useTags'
 import { formatDate } from '../lib/datetime'
-import { schedulable } from '../lib/plans'
+import { deleteSummary, schedulable } from '../lib/plans'
 
 type Dialog = { kind: 'schedule' } | { kind: 'finish'; outcome?: PlanOutcome } | { kind: 'delete' }
 
@@ -51,6 +53,7 @@ function PlanDetailView({ planId }: { planId: number }) {
 
 function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const tags = useTags().data ?? []
   const [dialog, setDialog] = useState<Dialog | null>(null)
 
@@ -62,6 +65,12 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
   const done = plan.status === 'done'
   const toPlace = schedulable(plan.tasks, today).length
   const patch = (body: PlanPatch) => updatePlan.mutate({ id: plan.id, body })
+  /** A patch computed from the plan as it stands right now — the cache, which
+   *  already holds edits still on their way to the server — rather than from
+   *  this render's props. Lists are saved whole, so building on stale props
+   *  would drop an edit made a moment earlier. */
+  const patchFrom = (make: (latest: PlanDetail) => PlanPatch) =>
+    patch(make(queryClient.getQueryData<PlanDetail>(qk.plan(plan.id)) ?? plan))
   const close = () => setDialog(null)
 
   return (
@@ -83,18 +92,20 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
       />
       <ErrorLine message={errorMessage(updatePlan.error ?? reopen.error)} />
 
-      <GoalCards goals={plan.goals} editable onSave={(goals) => patch({ goals })} />
+      <GoalCards goals={plan.goals} editable onSave={(edit) => patchFrom((p) => ({ goals: edit(p.goals) }))} />
 
       <div className="mb-10 grid grid-cols-1 gap-4 md:grid-cols-2">
         <ProgressPanel plan={plan} today={today} />
         <CriteriaPanel
           criteria={plan.criteria}
           finished={done}
-          onSave={(criteria) => patch({ criteria: cleanCriteria(criteria.map((c) => ({ result: null, actual: '', ...c }))) })}
+          onSave={(edit) =>
+            patchFrom((p) => ({ criteria: cleanCriteria(edit(p.criteria).map((c) => ({ result: null, actual: '', ...c }))) }))
+          }
         />
       </div>
 
-      <SessionList plan={plan} today={today} onPatchPlan={patch} />
+      <SessionList plan={plan} today={today} onPatchPlan={patchFrom} />
 
       <CheckinsSection plan={plan} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
 
@@ -140,17 +151,10 @@ function DeleteConfirm({
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const open = plan.tasks.filter((t) => t.state !== 'done' && t.state !== 'skipped').length
-  const keeping = plan.tasks.filter((t) => t.state === 'done').length
   return (
     <div className="flex flex-col gap-4 text-sm text-ink">
       <ErrorLine message={error} />
-      <p>
-        {open > 0
-          ? `${open} ${open === 1 ? 'session that has not happened comes' : 'sessions that have not happened come'} off your calendar and to-do list.`
-          : 'Nothing comes off your calendar.'}
-        {keeping > 0 && ` ${keeping} completed ${keeping === 1 ? 'session stays' : 'sessions stay'} as ordinary to-dos.`}
-      </p>
+      <p>{deleteSummary(plan)}</p>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className={BUTTON_QUIET}>
           Cancel
