@@ -114,9 +114,10 @@ export function NotificationBell({ linkTo }: { linkTo: (to: string) => string })
         <div
           role="dialog"
           aria-label="Notifications"
-          // Opens upward from the sidebar's bottom edge, from the row's left edge, so
-          // it never runs off the left of the screen.
-          className="absolute bottom-full left-0 z-50 mb-2 w-72 overflow-hidden rounded-[10px] border border-line bg-surface shadow-lg"
+          // Opens upward from the sidebar's bottom edge and spans exactly the row:
+          // anything wider pokes past the sidebar, where an open overlay panel
+          // (Tasks, an event page) paints over it and swallows clicks.
+          className="absolute bottom-full left-0 right-0 z-50 mb-2 overflow-hidden rounded-[10px] border border-line bg-surface shadow-lg"
         >
           <div className="flex items-center justify-between border-b border-line px-3 py-2">
             <span className="text-xs font-bold uppercase tracking-wide text-ink-faint">Notifications</span>
