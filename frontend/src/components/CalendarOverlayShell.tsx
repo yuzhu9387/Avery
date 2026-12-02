@@ -4,12 +4,13 @@ import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } f
 import type { HeaderSlot } from '../App'
 import MonthPage from '../pages/MonthPage'
 import WeekPage from '../pages/WeekPage'
-import { IconAccount, IconRoutine, IconRules, IconTasks } from './icons'
+import { IconAccount, IconPlans, IconRoutine, IconRules, IconTasks } from './icons'
 
 type IconComponent = typeof IconTasks
 
 const TITLES: Record<string, { Icon: IconComponent | null; label: string }> = {
   '/tasks': { Icon: IconTasks, label: 'Tasks' },
+  '/plans': { Icon: IconPlans, label: 'Plans' },
   '/routine': { Icon: IconRoutine, label: 'Routine' },
   '/rules': { Icon: IconRules, label: 'Rules' },
   '/account': { Icon: IconAccount, label: 'Account' },
@@ -24,6 +25,7 @@ function metaFor(pathname: string): { Icon: IconComponent | null; label: string 
   if (pathname === '/events') return { Icon: null, label: 'Events' }
   if (pathname.startsWith('/events/')) return { Icon: null, label: 'Event' }
   if (pathname.startsWith('/tasks/')) return { Icon: null, label: 'Task' }
+  if (pathname.startsWith('/plans/')) return { Icon: IconPlans, label: 'Plan' }
   return { Icon: null, label: '' }
 }
 

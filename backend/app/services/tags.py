@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Rule, Tag, Task, Routine, RoutineBlock
+from app.models import Event, Plan, Rule, Tag, Task, Routine, RoutineBlock
 from app.schemas.tag import TagCreate, TagUpdate
 
 
@@ -28,11 +28,13 @@ class TagInUse(Exception):
         task_count: int = 0,
         routine_block_count: int = 0,
         rule_count: int = 0,
+        plan_count: int = 0,
     ) -> None:
         self.event_count = event_count
         self.task_count = task_count
         self.routine_block_count = routine_block_count
         self.rule_count = rule_count
+        self.plan_count = plan_count
         super().__init__("tag is in use")
 
 
@@ -157,13 +159,21 @@ async def delete_tag(session: AsyncSession, tag_id: int, user_id: int) -> bool:
                     rule_count += 1
                     break  # Count once per rule even if multiple groups use it
 
+    # Count plans using this tag: every task a plan creates takes it, so deleting
+    # it would make the plan's next "put on calendar" fail.
+    plan_rows = (
+        await session.scalars(select(Plan.tag_ids).where(Plan.user_id == user_id))
+    ).all()
+    plan_count = sum(1 for tag_ids in plan_rows if tag_id in (tag_ids or []))
+
     # If anything uses this tag, refuse deletion
-    if event_count or task_count or routine_block_count or rule_count:
+    if event_count or task_count or routine_block_count or rule_count or plan_count:
         raise TagInUse(
             event_count=event_count,
             task_count=task_count,
             routine_block_count=routine_block_count,
             rule_count=rule_count,
+            plan_count=plan_count,
         )
 
     await session.delete(tag)

@@ -97,6 +97,15 @@ async def _create_report(client: AsyncClient) -> int:
     return r.json()["id"]
 
 
+async def _create_plan(client: AsyncClient) -> int:
+    r = await client.post(
+        "/api/plans",
+        json={"title": "A's plan", "tasks": [{"day": "2026-12-02", "title": "A's run"}]},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
 @dataclass(frozen=True)
 class ResourceCase:
     key: str
@@ -127,6 +136,7 @@ RESOURCES = [
         {"channel": "lark"},
     ),
     ResourceCase("reports", _create_report, "/api/reports", "/api/reports/{id}", None),
+    ResourceCase("plans", _create_plan, "/api/plans", "/api/plans/{id}", {"title": "hijacked"}),
 ]
 
 

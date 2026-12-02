@@ -54,7 +54,7 @@ instance runs on Cloud Run + Cloud SQL (see [`DEPLOY.md`](DEPLOY.md)).
 
 ## Concepts
 
-Four nouns. Getting these straight makes everything else obvious.
+Five nouns. Getting these straight makes everything else obvious.
 
 | | |
 |---|---|
@@ -62,6 +62,7 @@ Four nouns. Getting these straight makes everything else obvious.
 | **Event** | One slot on the calendar. Owns its own `title`. Has a `kind`: an **event** is time you spent, a **task** is a to-do with a slot and a checkbox. |
 | **Task** | A to-do. Has a due date, a status, and optionally a scheduled event. A task with no event is just a to-do you haven't planned yet. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
+| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions a planned date and time; progress is read back from the tasks. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
 Events carry **categories** (tags) with colours, which is what the ratio maths groups on.
 
@@ -138,6 +139,34 @@ explicitly.
   and persist per account across reloads.
 - **Detail page** — a Fields section edits a task's custom field values alongside its other
   properties.
+
+### Plans
+
+Make the plan, execute it, look back — all by hand in the app, or drafted by Claude over MCP.
+
+- **Plans page** — plans in progress (with drafts) and **Accomplishments** grouped by year, on one
+  page. Each plan has its own page, and everything on it is edited in place.
+- **Goals** lead the page: one card per goal, tagged level 1, 2 or 3, dragged to reorder. Under them,
+  **progress** (a done / missed bar with adherence and skips) sits next to the **success criteria**
+  (sentences graded met / missed at the end).
+- **Sessions are tasks.** Each session you add is an ordinary to-do straight away, carrying the plan's
+  category and a plan chip on the Tasks page, grouped on the plan by optional **phases**
+  ("Base · 11/16–12/6 · build the habit") and day. A day can also hold a plain note ("Rest day").
+  Archiving a session on the Tasks page skips it in the plan.
+- **Put on calendar** lists the sessions not on the calendar yet, ticked from today on; the ticked
+  ones get a planned date and time (their own, or a default; with neither they sit at the top of
+  their day), so they show on the calendar like any task. The rest stay to-dos. Editing a session's
+  day, time or length moves it there; moving it on the calendar moves it in the plan; **Skip**
+  archives it, which takes it off the calendar.
+- **Progress** is read from the tasks: done, missed, skipped, adherence (done of what was
+  due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below). Finished sessions can
+  record a result ("21:40 · avg HR 152"), listed together so a series reads as a trend.
+- **Check-ins** end in a decision — keep going, adjust, drop — and freeze the numbers at that moment.
+  The section asks for one when a phase ends (weekly without phases).
+- **Finish** grades each criterion, records a retrospective, freezes the numbers and releases the
+  sessions that did not happen (archived, so off the to-do list and the calendar). **Reopen** brings
+  them back where they were; **Log accomplishment** records something achieved without a plan in
+  Avery. A finished session is never changed or removed by anything a plan does.
 
 ### Accounts
 
@@ -239,7 +268,7 @@ that publish a client metadata document, "provided by the app itself" otherwise)
 be sent after allowing. **Only allow a connection you just started yourself** — if someone sends
 you an Avery approval link, cancel it.
 
-**Tools.** Ten cover one entity each and take an `action`; `avery_today` is the cross-entity
+**Tools.** Thirteen. Twelve cover one entity each and take an `action`; `avery_today` is the cross-entity
 "what's my day" aggregation.
 
 | Tool | Actions |
@@ -255,6 +284,8 @@ you an Avery approval link, cancel it.
 | `avery_reports` | list, run, get, delete |
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
+| `avery_plans` | list, get, create, update, delete, schedule, check_in, update_check_in, delete_check_in, finish, reopen |
+| `avery_plan_tasks` | create, update, delete |
 
 `avery_tasks` `fields` is read-only: it lists your non-hidden custom field definitions (id, name,
 type, and for selects the non-hidden options with their ids). `create` and `update` take a
@@ -475,6 +506,8 @@ documents (`/.well-known/*`) sit outside `/api` and are on only when `PUBLIC_BAS
 | `/api/integrations` | Provider status, calendar authorize/disconnect, sync |
 | `/api/jobs` | Token-guarded roll-week / sweep-reminders for an external scheduler |
 | `/api/seed` | Idempotent per-user starter data |
+| `/api/plans` | CRUD + `/schedule`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/checkins` |
+| `/api/plan-tasks`, `/api/plan-checkins` | Update and delete one plan session (by task id) or check-in |
 
 Interactive docs at `http://127.0.0.1:8001/docs` while signed in.
 

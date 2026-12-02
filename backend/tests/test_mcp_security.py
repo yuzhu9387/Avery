@@ -26,6 +26,8 @@ EXPECTED_TOOLS = {
     "avery_reports",
     "avery_calendar",
     "avery_analytics",
+    "avery_plans",
+    "avery_plan_tasks",
 }
 
 # Anything that would let a caller name an account other than the token's own,
@@ -40,7 +42,7 @@ async def _tools():
     return await mcp.list_tools()
 
 
-async def test_tool_list_is_exactly_the_designed_eleven():
+async def test_tool_list_is_exactly_the_designed_thirteen():
     """A new tool must be a deliberate act. This catches an accidental export
     of auth, agent_tokens, jobs or seed -- agent_tokens in particular would let
     the agent mint itself fresh credentials."""

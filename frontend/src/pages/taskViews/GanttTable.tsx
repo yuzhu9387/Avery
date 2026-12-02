@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom'
 
+import { PlanChip } from '../../components/plans/PlanChip'
 import { CompletionCircle } from '../../components/taskBoard/CompletionCircle'
 import { FieldValue } from '../../components/taskBoard/fieldDisplay'
 import { useToggleDone } from '../../hooks/useToggleDone'
@@ -36,10 +37,11 @@ function TaskRow({ task, columns, ctx, template }: { task: Task; columns: BoardF
           to={`/tasks/${task.id}`}
           draggable={false}
           title={toggle.error ?? undefined}
-          className={`min-w-0 flex-1 truncate text-sm hover:underline ${done ? 'text-ink-faint line-through' : 'text-ink'}`}
+          className={`min-w-0 flex-auto truncate text-sm hover:underline ${done ? 'text-ink-faint line-through' : 'text-ink'}`}
         >
           {task.name}
         </Link>
+        <PlanChip planId={task.plan_id} />
       </div>
       {columns.map((field) => (
         <div key={field.key} className={`min-w-0 truncate px-2 text-sm text-ink-muted ${done ? 'opacity-60' : ''}`}>

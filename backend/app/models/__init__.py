@@ -2,6 +2,7 @@ from app.models.agent_token import AgentToken
 from app.models.calendar_connection import CalendarConnection
 from app.models.event import Event, EventSource
 from app.models.oauth import OAuthAuthorizationRequest, OAuthClient, OAuthGrant
+from app.models.plan import Plan, PlanCheckin
 from app.models.reminder import Channel, Reminder
 from app.models.repeat import RepeatRule, RepeatSkip
 from app.models.report import Report
@@ -18,4 +19,5 @@ __all__ = [
     "RepeatRule", "RepeatSkip", "Rule", "Routine", "RoutineBlock", "RoutineSkip", "Report", "Reminder", "Channel",
     "User", "AuthSession", "CalendarConnection", "AgentToken",
     "OAuthClient", "OAuthAuthorizationRequest", "OAuthGrant",
+    "Plan", "PlanCheckin",
 ]

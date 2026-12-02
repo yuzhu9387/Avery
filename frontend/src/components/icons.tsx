@@ -63,6 +63,17 @@ export function IconRules(props: IconProps) {
   )
 }
 
+/** A flag on a pole for Plans — a goal you are heading towards. Drawn to the same
+ *  1.75–14.25 optical box as its neighbours. */
+export function IconPlans(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <line x1="3.25" y1="1.75" x2="3.25" y2="14.25" />
+      <path d="M3.25 2.5h9.5l-2.25 3.25 2.25 3.25h-9.5" />
+    </svg>
+  )
+}
+
 /** A person glyph (head + shoulders) for Account — the overlay shell's title row
  *  and anywhere else the account area needs naming. */
 export function IconAccount(props: IconProps) {

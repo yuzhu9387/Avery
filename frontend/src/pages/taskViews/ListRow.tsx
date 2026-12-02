@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 
 import type { Task } from '../../api/types'
+import { PlanChip } from '../../components/plans/PlanChip'
 import { CompletionCircle } from '../../components/taskBoard/CompletionCircle'
 import { InsertionLine } from '../../components/taskBoard/InsertionLine'
 import { FieldCell } from '../../components/taskBoard/FieldCell'
@@ -56,12 +57,13 @@ export function ListRow({
           <Link
             to={`/tasks/${task.id}`}
             draggable={false}
-            className={`min-w-0 flex-1 truncate text-sm hover:underline ${
+            className={`min-w-0 flex-auto truncate text-sm hover:underline ${
               done ? 'text-ink-faint line-through' : 'text-ink'
             }`}
           >
             {task.name}
           </Link>
+          <PlanChip planId={task.plan_id} />
         </div>
         <FieldError message={toggle.error ?? dropError ?? null} />
       </div>

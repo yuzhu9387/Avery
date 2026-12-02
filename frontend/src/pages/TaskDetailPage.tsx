@@ -12,6 +12,7 @@ import { RepeatEditor, repeatEditorKey } from '../components/RepeatEditor'
 import { SeriesLists } from '../components/SeriesLists'
 import { useSeriesScope } from '../components/SeriesScopeDialog'
 import { RemindersRow } from '../components/RemindersRow'
+import { PlanChip } from '../components/plans/PlanChip'
 import { TagChip } from '../components/TagChip'
 import { StatusBar } from '../components/StatusBar'
 import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
@@ -119,6 +120,11 @@ function TaskDetail({ taskId }: { taskId: number }) {
         style={task.status === 'done' ? { textDecoration: 'line-through' } : undefined}
         className="mt-3 w-full border-none bg-transparent text-xl outline-none focus:ring-0"
       />
+      {task.plan_id != null && (
+        <div className="mt-1">
+          <PlanChip planId={task.plan_id} />
+        </div>
+      )}
 
       <div className="mt-2">
         {archived ? (

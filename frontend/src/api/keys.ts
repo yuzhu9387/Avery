@@ -21,4 +21,6 @@ export const qk = {
   reminders: (params?: Record<string, unknown>) => ['reminders', params ?? {}] as const,
   notifications: ['notifications'] as const,
   evaluate: (start: string, end: string) => ['evaluate', start, end] as const,
+  plans: ['plans'] as const,
+  plan: (id: number) => ['plan', id] as const,
 }

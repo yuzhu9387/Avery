@@ -59,8 +59,10 @@ async def delete_tag(tag_id: int, session: AsyncSession = Depends(get_session),
             message = "a task still uses this category"
         elif exc.routine_block_count:
             message = "a routine block still uses this category"
-        else:  # rule_count must be > 0
+        elif exc.rule_count:
             message = "a rule still uses this category"
+        else:  # plan_count must be > 0
+            message = f"{exc.plan_count} plan(s) still use this category"
         raise HTTPException(status.HTTP_409_CONFLICT, message)
     if not deleted:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "tag not found")

@@ -18,6 +18,7 @@ from app.routers import events as events_router
 from app.routers import jobs as jobs_router
 from app.routers import notifications as notifications_router
 from app.routers import oauth as oauth_router
+from app.routers import plans as plans_router
 from app.routers import reminders as reminders_router
 from app.routers import reports as reports_router
 from app.routers import rules as rules_router
@@ -65,6 +66,9 @@ app.include_router(jobs_router.router)
 app.include_router(rules_router.router)
 app.include_router(reports_router.router)
 app.include_router(analytics_router.router)
+app.include_router(plans_router.router)
+app.include_router(plans_router.task_router)
+app.include_router(plans_router.checkin_router)
 app.include_router(routines_router.router)
 app.include_router(routines_router.block_router)
 app.include_router(routines_router.week_router)

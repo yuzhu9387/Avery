@@ -39,21 +39,25 @@ export function taskItem(task: Task): CalendarItem | null {
 
 const isOpen = (t: Task) => t.status !== 'done' && t.status !== 'archived'
 const isOverdue = (t: Task, today: string) => isOpen(t) && !!t.planned_date && t.planned_date < today
-const inSeries = (t: Task) => t.repeat_rule_id != null
+/** The group whose missed tasks stay on their own days: a repeating series, or a
+ *  plan (whose missed sessions the plan itself keeps count of). Null for a one-off. */
+const seriesOf = (t: Task): string | null =>
+  t.repeat_rule_id != null ? `repeat:${t.repeat_rule_id}` : t.plan_id != null ? `plan:${t.plan_id}` : null
+const inSeries = (t: Task) => seriesOf(t) !== null
 
 /**
- * Missed occurrences of a repeating task don't pile up on today. Per series with
- * any missed (open, planned before today) occurrence, ONE occurrence stands for it
- * on today: today's own occurrence if there is one, else the latest missed. Maps
- * that occurrence's id to how many were missed. The other missed occurrences stay
- * on their own days, unfinished and not greyed.
+ * Missed occurrences of a repeating task, and missed sessions of a plan, don't pile
+ * up on today. Per series or plan with any missed (open, planned before today) one,
+ * ONE stands for it on today: today's own if there is one, else the latest missed.
+ * Maps that task's id to how many were missed. The other missed ones stay on their
+ * own days, unfinished and not greyed.
  */
 export function seriesOnToday(tasks: Task[], today: string): Map<number, number> {
-  const missed = new Map<number, Task[]>()
-  const todays = new Map<number, Task>()
+  const missed = new Map<string, Task[]>()
+  const todays = new Map<string, Task>()
   for (const t of tasks) {
     if (!inSeries(t) || t.status === 'archived') continue
-    const rule = t.repeat_rule_id!
+    const rule = seriesOf(t)!
     if (isOverdue(t, today)) missed.set(rule, [...(missed.get(rule) ?? []), t])
     else if (t.planned_date === today && !todays.has(rule)) todays.set(rule, t)
   }

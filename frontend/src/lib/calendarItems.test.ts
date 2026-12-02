@@ -192,3 +192,30 @@ describe('monthTasksByDay', () => {
     expect(byDay.get(TODAY)!.map((i) => i.taskId)).toEqual([3])
   })
 })
+
+describe('missed plan sessions', () => {
+  // Sessions of plan 3; ids are 300 + day. Each is a one-off task, but a plan's
+  // missed sessions stay on their own days like a repeating series' do.
+  const run = (day: string, over: Partial<Task> = {}) =>
+    task({ id: 300 + Number(day.slice(8, 10)), name: `Run ${day.slice(8, 10)}`, planned_date: day, plan_id: 3, ...over })
+
+  it("shows today's session on today with how many were missed; the rest stay put", () => {
+    const tasks = [run('2026-11-30'), run('2026-12-01'), run(TODAY), run('2026-12-04')]
+    const strip = stripTasksByDay(tasks, WEEK, TODAY)
+    expect(strip.get(TODAY)!.map((e) => [e.task.id, e.overdueFrom, e.missed])).toEqual([[302, null, 2]])
+    expect(strip.get('2026-11-30')!.map((e) => e.task.id)).toEqual([330])
+    expect(strip.get('2026-12-01')!.map((e) => e.task.id)).toEqual([301])
+  })
+
+  it('the latest missed session stands for a plan with none today', () => {
+    const tasks = [run('2026-11-30'), run('2026-12-01')]
+    const strip = stripTasksByDay(tasks, WEEK, TODAY)
+    expect(strip.get(TODAY)!.map((e) => [e.task.id, e.overdueFrom, e.missed])).toEqual([[301, '2026-12-01', 2]])
+    expect(strip.get('2026-11-30')!.map((e) => e.task.id)).toEqual([330])
+  })
+
+  it('missed timed sessions stay on their own days on the grid', () => {
+    const tasks = [run('2026-12-01', { planned_time: '06:30:00' }), run(TODAY, { planned_time: '06:30:00' })]
+    expect(gridTasks(tasks, TODAY).map((t) => t.id)).toEqual([301])
+  })
+})
