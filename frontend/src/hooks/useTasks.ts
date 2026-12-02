@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 
 import { archiveTask, createTask, getTask, getTaskStats, listTasks, updateTask } from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
@@ -17,19 +18,25 @@ export function useTaskStats(id: number) {
   return useQuery({ queryKey: qk.taskStats(id), queryFn: () => getTaskStats(id) })
 }
 
+/** A new task can land on the calendar (a planned day and time) and in the
+ *  ratios, not only in the task lists — so everything the calendar reads refreshes,
+ *  or a task made from the week view would not appear until the cache went stale. */
+export function afterTaskCreated(queryClient: QueryClient): void {
+  invalidateCalendar(queryClient)
+}
+
 export function useCreateTask() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: Partial<Task>) => createTask(body),
-    // A new task can change what the Scheduled/Floating split looks like.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+    onSuccess: () => afterTaskCreated(queryClient),
   })
 }
 
-/** A task card reads its title, notes and completion from its task, so renaming a
- *  task, editing its notes or ticking it done changes what the week grid, month and
- *  event views show. Refreshing only the task queries left those cards stale until
- *  the 30 s staleTime passed. invalidateCalendar already covers the task queries. */
+/** A task is drawn on the week and month views (its strip or slot), so renaming,
+ *  re-planning or ticking it changes what they show. Refreshing only the task
+ *  queries left them stale until the 30 s staleTime passed. invalidateCalendar
+ *  already covers the task queries. */
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({

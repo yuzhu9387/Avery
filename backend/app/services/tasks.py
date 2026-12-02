@@ -43,12 +43,15 @@ _MAX_TASK_SPAN = timedelta(days=7)
 async def list_timed_tasks(
     session: AsyncSession, user_id: int, start: datetime, end: datetime
 ) -> list[Task]:
-    """Timed tasks whose slot overlaps [start, end), any status — archived or done
-    tasks still occupied that time, so hour history must not change when they do."""
+    """Timed tasks whose slot overlaps [start, end), done or not. Archived tasks are
+    left out: archive is how a to-do that turned out not to matter is removed, and its
+    slot is drawn nowhere, so counting it would inflate totals nobody can trace.
+    Time logged against it through linked events still counts."""
     stmt = (
         select(Task)
         .where(
             Task.user_id == user_id,
+            Task.status != TaskStatus.ARCHIVED,
             Task.planned_time.is_not(None),
             Task.planned_date >= (start - _MAX_TASK_SPAN).date(),
             Task.planned_date <= end.date(),

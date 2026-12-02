@@ -120,3 +120,14 @@ async def test_task_finished_late_is_in_the_week_it_was_finished(client):
     task = await _task(client, name="late", planned_date=(today - timedelta(days=14)).isoformat())
     await client.patch(f"/api/tasks/{task['id']}", json={"status": "done"})
     assert [t["id"] for t in (await _week(client, _monday(today)))["tasks"]] == [task["id"]]
+
+
+async def test_archived_timed_task_stops_counting(client):
+    """Archive is how a to-do that turned out not to matter is removed; its slot is no
+    longer drawn anywhere, so it must not keep inflating totals nobody can trace."""
+    await _setup_rule(client)
+    task = await _task(client, planned_date="2026-12-03", planned_time="09:00:00", est_minutes=180, tag_ids=[1])
+    await client.delete(f"/api/tasks/{task['id']}")
+    assert (await _evaluate(client))["total_minutes"] == 0
+    days = {d["date"]: d for d in (await client.get("/api/months/2026-12")).json()["days"]}
+    assert days["2026-12-03"]["total_minutes"] == 0

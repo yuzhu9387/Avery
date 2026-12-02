@@ -41,6 +41,12 @@ logger = logging.getLogger("alembic.runtime.migration")
 
 DEFAULT_MINUTES = 30
 DOWNGRADE_CARD_TIME = time(9, 0)
+# A card recreated by the downgrade carries one of these in its notes (a card's own
+# notes are never shown — the old code reads them from its task), so a later upgrade
+# folds it back into the task's plan instead of converting it into logged time. The
+# suffix records whether the task had a time, which the card's 09:00 would hide.
+RESTORED_TIMED = "[avery:restored-card:timed]"
+RESTORED_UNTIMED = "[avery:restored-card:untimed]"
 
 _events = sa.table(
     "events",
@@ -76,8 +82,31 @@ def _as_datetime(value) -> datetime:
     return value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
 
 
+def _absorb_restored_cards(connection) -> None:
+    """Undo restore_cards: give each task back the plan its restored card stood for
+    (unless the task still has one) and drop the card. Never logged time."""
+    restored = connection.execute(
+        sa.select(_events.c.id, _events.c.task_id, _events.c.start_at, _events.c.notes)
+        .where(_events.c.kind == "task", _events.c.notes.in_([RESTORED_TIMED, RESTORED_UNTIMED]))
+    ).all()
+    for card in restored:
+        task = connection.execute(
+            sa.select(_tasks.c.planned_date).where(_tasks.c.id == card.task_id)
+        ).first()
+        if task is not None and task.planned_date is None:
+            start = _as_datetime(card.start_at)
+            connection.execute(
+                _tasks.update().where(_tasks.c.id == card.task_id).values(
+                    planned_date=start.date(),
+                    planned_time=start.time() if card.notes == RESTORED_TIMED else None,
+                )
+            )
+        connection.execute(_events.delete().where(_events.c.id == card.id))
+
+
 def convert_cards(connection, now: datetime) -> int:
     """Convert every task card. Returns how many tasks had more than one card."""
+    _absorb_restored_cards(connection)
     cards = connection.execute(
         sa.select(_events.c.id, _events.c.task_id, _events.c.start_at, _events.c.end_at)
         .where(_events.c.kind == "task", _events.c.task_id.is_not(None))
@@ -153,7 +182,8 @@ def restore_cards(connection) -> None:
         tag_ids = t.tag_ids if not isinstance(t.tag_ids, str) else __import__("json").loads(t.tag_ids)
         connection.execute(
             _events.insert().values(
-                user_id=t.user_id, task_id=t.id, title="", notes="", kind="task",
+                user_id=t.user_id, task_id=t.id, title="", kind="task",
+                notes=RESTORED_TIMED if planned_time is not None else RESTORED_UNTIMED,
                 source="manual", start_at=start,
                 end_at=start + timedelta(minutes=t.est_minutes or DEFAULT_MINUTES),
                 tag_ids=tag_ids, completed_at=None, routine_detached=False, all_day=False,

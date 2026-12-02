@@ -170,3 +170,31 @@ def test_downgrade_recreates_one_card_per_planned_task(conn):
     assert cards[0]["tag_ids"] == "[5]"
     assert str(cards[1]["start_at"]).startswith("2026-12-04 09:00")
     assert str(cards[1]["end_at"]).startswith("2026-12-04 09:30")
+
+
+def test_downgrade_then_upgrade_round_trips_without_inventing_time(conn):
+    """A full downgrade (planned columns dropped) then upgrade must give back the same
+    tasks and no events: restored cards are recognised and absorbed, not logged."""
+    mod = _migration()
+    _task(conn, 1, "Past timed", planned_date=date(2026, 11, 20), planned_time=time(14), est_minutes=45)
+    _task(conn, 2, "Future untimed", planned_date=date(2026, 12, 10))
+    _task(conn, 3, "Loose")
+    mod.restore_cards(conn)
+    # The rest of the downgrade (a1c4e7d2b9f0) drops the planned columns.
+    conn.execute(sa.text("UPDATE tasks SET planned_date = NULL, planned_time = NULL"))
+    mod.convert_cards(conn, NOW)
+    assert conn.execute(sa.text("SELECT count(*) FROM events")).scalar() == 0
+    t1, t2, t3 = _taskrow(conn, 1), _taskrow(conn, 2), _taskrow(conn, 3)
+    assert (str(t1["planned_date"]), str(t1["planned_time"])[:5], t1["est_minutes"]) == ("2026-11-20", "14:00", 45)
+    assert (str(t2["planned_date"]), t2["planned_time"], t2["est_minutes"]) == ("2026-12-10", None, None)
+    assert t3["planned_date"] is None
+
+
+def test_one_step_downgrade_then_upgrade_keeps_planned_fields(conn):
+    mod = _migration()
+    _task(conn, 1, "Timed", planned_date=date(2026, 12, 3), planned_time=time(9, 30), est_minutes=20)
+    mod.restore_cards(conn)
+    mod.convert_cards(conn, NOW)
+    assert conn.execute(sa.text("SELECT count(*) FROM events")).scalar() == 0
+    t = _taskrow(conn, 1)
+    assert (str(t["planned_date"]), str(t["planned_time"])[:5], t["est_minutes"]) == ("2026-12-03", "09:30", 20)
