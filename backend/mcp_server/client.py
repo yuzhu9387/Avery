@@ -29,7 +29,10 @@ class AveryError(RuntimeError):
 
 
 class AveryUnavailable(AveryError):
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, *, remote: bool = False):
+        if remote:
+            super().__init__("Avery could not handle this request right now. Try again shortly.")
+            return
         super().__init__(
             f"Could not reach Avery at {base_url}. The backend is probably not "
             f"running -- start it with `uvicorn app.main:app --reload` from "
@@ -39,7 +42,13 @@ class AveryUnavailable(AveryError):
 
 
 class AveryAuthError(AveryError):
-    def __init__(self):
+    def __init__(self, *, remote: bool = False):
+        if remote:
+            super().__init__(
+                "This connection to Avery has expired or was revoked. Reconnect "
+                "Avery in your app's connector settings, or use a new agent token."
+            )
+            return
         super().__init__(
             "Avery rejected this request: the agent token is invalid, expired, "
             "or revoked. Issue a fresh token from Avery's settings and update "
@@ -55,7 +64,12 @@ class AveryForbidden(AveryError):
 
 
 class AveryNotFound(AveryError):
-    def __init__(self, detail: str, base_url: str):
+    def __init__(self, detail: str, base_url: str, *, remote: bool = False):
+        if remote:
+            # Served in-process by Avery itself: there is no "wrong service"
+            # to suspect, so the 404 is just Avery's own sentence.
+            super().__init__(detail)
+            return
         # detail is Avery's own "task 9 not found" -- genuine, but a 404 is
         # also exactly what a *reachable but wrong* service returns, so name
         # that possibility rather than let it read as "the task is missing".
@@ -90,9 +104,13 @@ def _detail(response: httpx.Response) -> str:
 
 
 class AveryClient:
-    """One instance per server process. Not reused across event loops beyond
-    that -- if this ever needs to survive a loop restart, it will need a fresh
-    httpx.AsyncClient rather than reusing self._http.
+    """Over stdio: one instance per server process. Not reused across event
+    loops beyond that -- if this ever needs to survive a loop restart, it will
+    need a fresh httpx.AsyncClient rather than reusing self._http.
+
+    Remote (`remote=True`, built per call by the app's /mcp endpoint): carries
+    the caller's own token into Avery in-process, and words its errors for a
+    user who connected through an app rather than configured a process.
     """
 
     def __init__(
@@ -101,7 +119,9 @@ class AveryClient:
         base_url: str | None = None,
         token: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        remote: bool = False,
     ) -> None:
+        self.remote = remote
         # 8001, not 8000: on the dev machine a Docker container listens on
         # *:8000 over the IPv6 wildcard and shadows anything started there --
         # see Avery/backend/README.md. A wrong-default here doesn't fail
@@ -129,14 +149,14 @@ class AveryClient:
         try:
             response = await self._http.request(method, path, **kwargs)
         except (httpx.ConnectError, httpx.ConnectTimeout):
-            raise AveryUnavailable(self.base_url) from None
+            raise AveryUnavailable(self.base_url, remote=self.remote) from None
 
         if response.status_code == 401:
-            raise AveryAuthError()
+            raise AveryAuthError(remote=self.remote)
         if response.status_code == 403:
             raise AveryForbidden(_detail(response))
         if response.status_code == 404:
-            raise AveryNotFound(_detail(response), self.base_url)
+            raise AveryNotFound(_detail(response), self.base_url, remote=self.remote)
         if response.status_code == 422:
             raise AveryValidationError(_detail(response))
         if response.status_code >= 400:

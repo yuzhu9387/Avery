@@ -217,3 +217,68 @@ async def test_get_current_user_prefers_bearer_over_cookie(make_client, session)
     request = _request(bearer=issued["token"], cookie=cookie_token)
     user = await get_current_user(request, session)
     assert user.email == "b2@example.com"
+
+
+# ------------------------------------------------- expiry and OAuth-issued rows
+
+
+async def _user(session, email):
+    from app.models import User
+
+    user = User(email=email, name="U", password_hash=None)
+    session.add(user)
+    await session.flush()
+    return user
+
+
+async def test_expired_token_does_not_resolve(session):
+    from datetime import datetime, timedelta
+
+    user = await _user(session, "expiry@example.com")
+    _, stale = await agent_auth.issue(
+        session, user, name="old", workspace="personal",
+        expires_at=datetime.now() - timedelta(seconds=1),
+    )
+    fresh_row, fresh = await agent_auth.issue(
+        session, user, name="new", workspace="personal",
+        expires_at=datetime.now() + timedelta(hours=1),
+    )
+    assert await agent_auth.resolve(session, stale) is None
+    resolved = await agent_auth.resolve(session, fresh)
+    assert resolved is not None and resolved.id == fresh_row.id
+
+
+async def test_list_hides_oauth_access_tokens(session):
+    from app.models import OAuthGrant
+
+    user = await _user(session, "listing@example.com")
+    grant = OAuthGrant(
+        user_id=user.id, client_id="https://claude.ai/oauth/x", client_name="Claude",
+        client_kind="cimd", redirect_host="claude.ai", scopes="avery",
+        resource="https://avery.test/mcp", refresh_token_hash="h" * 64, refresh_salt="s" * 43,
+    )
+    session.add(grant)
+    await session.flush()
+    manual, _ = await agent_auth.issue(session, user, name="bot", workspace="personal")
+    await agent_auth.issue(
+        session, user, name="Claude (OAuth)", workspace="personal", oauth_grant_id=grant.id,
+    )
+    assert [r.id for r in await agent_auth.list_for_user(session, user)] == [manual.id]
+
+
+async def test_expired_token_is_401_on_the_api(make_client, session):
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.models import User
+
+    owner, caller = make_client(), make_client()
+    assert (await owner.post("/api/auth/signup", json=SIGNUP)).status_code == 201
+    user = (await session.scalars(select(User).where(User.email == SIGNUP["email"]))).one()
+    _, token = await agent_auth.issue(
+        session, user, name="old", workspace="personal",
+        expires_at=datetime.now() - timedelta(minutes=1),
+    )
+    response = await caller.get("/api/tasks", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
