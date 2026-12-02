@@ -4,7 +4,6 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { PlanPatch, TaskPatch } from '../../api/plans'
 import type { DayNote, PlanDetail, PlanPhase, PlanTask } from '../../api/types'
-import { useEventMutations } from '../../hooks/useEventMutations'
 import { useAddPlanTasks, useDeletePlanTask, useUpdatePlanTask } from '../../hooks/usePlans'
 import { useUpdateTask } from '../../hooks/useTasks'
 import { addDays, formatDate, parseLocal } from '../../lib/datetime'
@@ -44,22 +43,17 @@ export function SessionList({
   const updateTask = useUpdatePlanTask()
   const removeTask = useDeletePlanTask()
   const setStatus = useUpdateTask()
-  const { complete, uncomplete } = useEventMutations()
 
   const groups = groupSessions(plan.tasks, plan.phases, plan.day_notes)
   const pending =
-    updateTask.isPending || removeTask.isPending || setStatus.isPending || complete.isPending || uncomplete.isPending
+    updateTask.isPending || removeTask.isPending || setStatus.isPending
   const error = errorMessage(
-    addTasks.error ?? updateTask.error ?? removeTask.error ?? setStatus.error ?? complete.error ?? uncomplete.error,
+    addTasks.error ?? updateTask.error ?? removeTask.error ?? setStatus.error,
   )
 
-  const toggle = (task: PlanTask) => {
-    if (task.state === 'done') {
-      if (task.event_id !== null) uncomplete.mutate(task.event_id)
-      else setStatus.mutate({ id: task.id, body: { status: 'todo' } })
-    } else if (task.event_id !== null) complete.mutate(task.event_id)
-    else setStatus.mutate({ id: task.id, body: { status: 'done' } })
-  }
+  // Completing a session is its task's own status, here as on the calendar.
+  const toggle = (task: PlanTask) =>
+    setStatus.mutate({ id: task.id, body: { status: task.state === 'done' ? 'todo' : 'done' } })
   const patchTask = (task: PlanTask, body: TaskPatch) => updateTask.mutate({ id: task.id, body })
 
   const editPhases = (edit: (latest: PlanPhase[]) => PlanPhase[]) =>
@@ -376,9 +370,9 @@ function TaskRow({
             disabled={!open || done}
             onClick={() => setEditingSlot((v) => !v)}
             aria-label={`Day and time of ${task.title}`}
-            title={task.event_id === null ? 'Not on your calendar yet' : 'On your calendar'}
+            title={task.on_calendar ? 'On your calendar' : 'Not on your calendar yet'}
             className={`mt-0.5 rounded-[6px] px-1 py-0.5 text-right text-xs tabular-nums transition-colors enabled:hover:bg-[var(--pale)]/60 ${
-              task.event_id !== null ? 'text-ink' : 'text-ink-faint'
+              task.on_calendar ? 'text-ink' : 'text-ink-faint'
             }`}
           >
             {slot || (open && !done ? 'Set time' : '')}

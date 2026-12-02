@@ -55,7 +55,8 @@ export type TaskPatch = Partial<TaskInput> & { result?: string; skipped?: boolea
 
 export interface ScheduleInput {
   task_ids?: number[]
-  default_start_time?: string
+  /** `null`: sessions with no time of their own go to the top of their day. */
+  default_start_time?: string | null
   default_minutes?: number
 }
 
@@ -72,7 +73,7 @@ export const createPlan = (body: PlanInput) => apiSend<Plan>('POST', '/plans', b
 export const updatePlan = (id: number, body: PlanPatch) =>
   apiSend<Plan>('PATCH', `/plans/${id}`, body)
 export const deletePlan = (id: number) =>
-  apiSend<{ cards_removed: number; tasks_archived: number }>('DELETE', `/plans/${id}`)
+  apiSend<{ off_calendar: number; tasks_archived: number }>('DELETE', `/plans/${id}`)
 export const schedulePlan = (id: number, body: ScheduleInput) =>
   apiSend<PlanDetail>('POST', `/plans/${id}/schedule`, body)
 export const finishPlan = (id: number, body: FinishInput) =>

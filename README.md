@@ -62,7 +62,7 @@ Five nouns. Getting these straight makes everything else obvious.
 | **Event** | One slot on the calendar. Owns its own `title`. Has a `kind`: an **event** is time you spent, a **task** is a to-do with a slot and a checkbox. |
 | **Task** | A to-do. Has a due date, a status, and optionally a scheduled event. A task with no event is just a to-do you haven't planned yet. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
-| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions task cards; progress is read back from the tasks and cards. A finished plan is an **accomplishment**, kept by year for the annual review. |
+| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions a planned date and time; progress is read back from the tasks. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
 Events carry **categories** (tags) with colours, which is what the ratio maths groups on.
 
@@ -153,19 +153,20 @@ Make the plan, execute it, look back — all by hand in the app, or drafted by C
   category and a plan chip on the Tasks page, grouped on the plan by optional **phases**
   ("Base · 11/16–12/6 · build the habit") and day. A day can also hold a plain note ("Rest day").
   Archiving a session on the Tasks page skips it in the plan.
-- **Put on calendar** lists the sessions that have no card yet, ticked from today on; the ticked ones
-  become ordinary task cards (double-click to complete, drag, roll over), the rest stay to-dos. Before a
-  card lands in a week the routine has not reached yet, that week's routine is materialised first.
-  Editing a session's day, time or length moves its card; **Skip** takes it off the calendar.
-- **Progress** is read from the tasks and cards: done, missed, skipped, adherence (done of what was
+- **Put on calendar** lists the sessions not on the calendar yet, ticked from today on; the ticked
+  ones get a planned date and time (their own, or a default; with neither they sit at the top of
+  their day), so they show on the calendar like any task. The rest stay to-dos. Editing a session's
+  day, time or length moves it there; moving it on the calendar moves it in the plan; **Skip**
+  archives it, which takes it off the calendar.
+- **Progress** is read from the tasks: done, missed, skipped, adherence (done of what was
   due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below). Finished sessions can
   record a result ("21:40 · avg HR 152"), listed together so a series reads as a trend.
 - **Check-ins** end in a decision — keep going, adjust, drop — and freeze the numbers at that moment.
   The section asks for one when a phase ends (weekly without phases).
 - **Finish** grades each criterion, records a retrospective, freezes the numbers and releases the
-  sessions that did not happen (their cards go, their to-dos are archived). **Reopen** brings them back;
-  **Log accomplishment** records something achieved without a plan in Avery. Finished sessions and their
-  hours are never removed by anything a plan does.
+  sessions that did not happen (archived, so off the to-do list and the calendar). **Reopen** brings
+  them back where they were; **Log accomplishment** records something achieved without a plan in
+  Avery. A finished session is never changed or removed by anything a plan does.
 
 ### Accounts
 

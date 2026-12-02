@@ -505,16 +505,17 @@ export interface PlanTask {
   plan_id: number
   title: string
   notes: string
-  /** The planned day (the task's due date). */
+  /** The day it sits on: its planned date once on the calendar, its due date before. */
   day: string | null
-  /** "HH:MM:SS", used when it is put on the calendar. */
+  /** "HH:MM:SS": its planned time once on the calendar, the time the plan holds before. */
   time: string | null
   minutes: number | null
   result: string
-  /** The task's calendar card, when it has one. */
-  event_id: number | null
+  /** Has a planned date and is not archived, so the calendar shows it. */
+  on_calendar: boolean
   state: SessionState
-  /** Where it actually sits: its card's day if it has one. */
+  /** Same as `day`; with `effective_start`/`effective_end`, the slot it occupies
+   *  (before it is placed, using the plan's default time). */
   effective_day: string | null
   effective_start: string | null
   effective_end: string | null

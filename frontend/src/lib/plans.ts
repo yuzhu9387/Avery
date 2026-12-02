@@ -93,11 +93,11 @@ export interface SchedulableRow {
   checked: boolean
 }
 
-/** What Put on calendar can place — the server's rule: no card yet, not done, not
- *  skipped, and a day to put it on. */
+/** What Put on calendar can place — the server's rule: not on the calendar yet,
+ *  not done, not skipped, and a day to put it on. */
 export function schedulable(tasks: PlanTask[], today: string): SchedulableRow[] {
   return tasks
-    .filter((t) => t.event_id === null && t.state !== 'done' && t.state !== 'skipped' && t.day !== null)
+    .filter((t) => !t.on_calendar && t.state !== 'done' && t.state !== 'skipped' && t.day !== null)
     .sort((a, b) => (a.day! < b.day! ? -1 : a.day! > b.day! ? 1 : a.id - b.id))
     .map((t) => ({ task: t, checked: t.day! >= today }))
 }
@@ -122,26 +122,19 @@ export interface SlotDraft {
   minutes: string
 }
 
-/** A session's day, time and length as the plan page shows them: where its card
- *  actually sits if it has one, otherwise its planned values. */
+/** A session's day, time and length as the plan holds them — for a session on
+ *  the calendar, where it actually sits there (moving it on the calendar moves it
+ *  here too). */
 export function slotDraft(task: PlanTask): SlotDraft {
-  const start = task.effective_start
-  const end = task.effective_end
   return {
-    day: task.effective_day ?? task.day ?? '',
-    time: start ? start.slice(11, 16) : (task.time?.slice(0, 5) ?? ''),
-    minutes:
-      start && end
-        ? String(Math.round((Date.parse(end) - Date.parse(start)) / 60000))
-        : task.minutes !== null
-          ? String(task.minutes)
-          : '',
+    day: task.day ?? '',
+    time: task.time?.slice(0, 5) ?? '',
+    minutes: task.minutes !== null ? String(task.minutes) : '',
   }
 }
 
-/** Only what the editor changed, compared against what it showed — so putting a
- *  dragged card back where it was planned is a change, and a length nobody
- *  touched is never written. */
+/** Only what the editor changed, compared against what it showed, so a length
+ *  nobody touched is never written. */
 export function slotPatch(task: PlanTask, draft: SlotDraft): TaskPatch {
   const shown = slotDraft(task)
   const patch: TaskPatch = {}

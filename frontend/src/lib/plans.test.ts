@@ -28,7 +28,7 @@ function task(id: number, day: string | null, over: Partial<PlanTask> = {}): Pla
     time: null,
     minutes: null,
     result: '',
-    event_id: null,
+    on_calendar: false,
     state: 'planned',
     effective_day: day,
     effective_start: null,
@@ -150,7 +150,7 @@ describe('schedulable', () => {
       [
         task(1, '2026-12-01'),
         task(2, '2026-12-05'),
-        task(3, '2026-12-06', { event_id: 9, state: 'scheduled' }),
+        task(3, '2026-12-06', { on_calendar: true, state: 'scheduled' }),
         task(4, '2026-12-07', { state: 'done' }),
         task(5, '2026-12-08', { state: 'skipped' }),
         task(6, null),
@@ -238,14 +238,12 @@ describe('labels', () => {
 })
 
 describe('slotPatch', () => {
-  const carded = task(1, '2026-12-05', {
-    day: '2026-12-05',
-    time: '08:15:00',
-    minutes: 60,
-    event_id: 9,
+  // Planned for 12/5 08:15, then moved on the calendar to 12/3 at 10:00 for 90 minutes.
+  const carded = task(1, '2026-12-03', {
+    time: '10:00:00',
+    minutes: 90,
+    on_calendar: true,
     state: 'scheduled',
-    // The card was dragged to 12/3 at 10:00 for 90 minutes.
-    effective_day: '2026-12-03',
     effective_start: '2026-12-03T10:00:00',
     effective_end: '2026-12-03T11:30:00',
   })
@@ -254,7 +252,7 @@ describe('slotPatch', () => {
     expect(slotDraft(carded)).toEqual({ day: '2026-12-03', time: '10:00', minutes: '90' })
   })
 
-  it('sends only what differs from what is shown — so a dragged card can go back', () => {
+  it('sends only what differs from what is shown, so a moved session can go back', () => {
     expect(slotPatch(carded, { day: '2026-12-05', time: '10:00', minutes: '90' })).toEqual({ day: '2026-12-05' })
     expect(slotPatch(carded, { day: '2026-12-03', time: '08:15', minutes: '90' })).toEqual({ time: '08:15:00' })
     expect(slotPatch(carded, { day: '2026-12-03', time: '10:00', minutes: '60' })).toEqual({ minutes: 60 })

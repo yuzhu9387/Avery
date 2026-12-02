@@ -10,9 +10,10 @@ import { Field } from '../Field'
 import { BUTTON_PRIMARY, BUTTON_QUIET, INPUT } from './styles'
 import { ErrorLine } from './ui'
 
-/** Put sessions on the calendar: every session that has no card yet, ticked if it
- *  is today or later. Unticked ones stay to-dos. Sessions without a time of their
- *  own start at the default chosen here. */
+/** Put sessions on the calendar: every session not on it yet, ticked if it is
+ *  today or later. Unticked ones stay to-dos. Sessions without a time of their
+ *  own start at the default chosen here, or sit at the top of their day when the
+ *  default is left empty. */
 export function ScheduleDialog({
   plan,
   onDone,
@@ -44,7 +45,7 @@ export function ScheduleDialog({
         id: plan.id,
         body: {
           task_ids: rows.filter((r) => picked.has(r.task.id)).map((r) => r.task.id),
-          ...(time ? { default_start_time: `${time}:00` } : {}),
+          default_start_time: time ? `${time}:00` : null,
           ...(minutes.trim() ? { default_minutes: Number(minutes) } : {}),
         },
       },
@@ -84,7 +85,7 @@ export function ScheduleDialog({
                   </span>
                   <span className="truncate text-ink">{task.title}</span>
                   <span className="text-right text-xs text-ink-faint tabular-nums">
-                    {task.time ? task.time.slice(0, 5) : 'default'}
+                    {task.time ? task.time.slice(0, 5) : time ? 'default' : 'all day'}
                   </span>
                 </label>
               </li>
@@ -93,7 +94,7 @@ export function ScheduleDialog({
         </>
       )}
       <div className="flex gap-3">
-        <Field label="Default time">
+        <Field label="Default time (optional)">
           <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={INPUT} />
         </Field>
         <Field label="Default minutes">
@@ -108,8 +109,8 @@ export function ScheduleDialog({
         </Field>
       </div>
       <p className="-mt-1 mb-4 text-xs text-ink-faint">
-        For sessions with no time or length of their own. A session in the past counts as time spent, so those
-        start unticked.
+        For sessions with no time or length of their own. With no default time they sit at the top of their day.
+        Sessions already past start unticked: they would land as overdue.
       </p>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className={BUTTON_QUIET}>
