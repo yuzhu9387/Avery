@@ -12,19 +12,29 @@ See docs/superpowers/specs/2026-12-01-remote-mcp-connector-design.md.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+
+import httpx
 
 from mcp.server.auth.handlers.authorize import AuthorizationHandler
 from mcp.server.auth.handlers.register import RegistrationHandler
 from mcp.server.auth.handlers.token import TokenHandler
+from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
+from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
 from mcp.server.auth.middleware.client_auth import ClientAuthenticator
 from mcp.server.auth.routes import cors_middleware
+from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.settings import ClientRegistrationOptions
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from pydantic import AnyHttpUrl
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from app.config import settings
 from app.services.mcp_oauth import AveryOAuthProvider
@@ -34,7 +44,7 @@ WELL_KNOWN_AS = "/.well-known/oauth-authorization-server"
 WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource"
 AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"]
 
-_state = SimpleNamespace(provider=None)
+_state = SimpleNamespace(provider=None, manager=None)
 
 
 def configure(
@@ -148,8 +158,105 @@ def _route(path: str, handler: Handler, methods: list[str], *, cors: bool = True
     return Route(path, endpoint=endpoint, methods=methods)
 
 
+# ------------------------------------------------------------------------ /mcp
+
+
+@asynccontextmanager
+async def running() -> AsyncIterator[None]:
+    """Run the streamable-HTTP session manager for as long as the app runs.
+
+    A manager can be started only once, so each start builds a new one; the
+    app's lifespan uses this, and so do tests (which never run the lifespan).
+    """
+    import mcp_server.tools  # noqa: F401  -- registers every tool on shared.mcp
+    from mcp_server.shared import mcp
+
+    manager = StreamableHTTPSessionManager(
+        app=mcp._mcp_server,
+        stateless=True,
+        json_response=True,
+        # Host and Origin are checked by McpEndpoint before auth, against our
+        # own settings, so the transport's own copy of that check stays off.
+        security_settings=None,
+    )
+    async with manager.run():
+        _state.manager = manager
+        try:
+            yield
+        finally:
+            _state.manager = None
+
+
+def _matches(value: str, allowed: list[str]) -> bool:
+    for entry in allowed:
+        if entry.endswith(":*"):
+            if value == entry[:-2] or value.startswith(entry[:-1]):
+                return True
+        elif value == entry:
+            return True
+    return False
+
+
+def _allowed_origins() -> list[str]:
+    origins = [settings.mcp_issuer()]
+    if settings.mcp_base_is_local():
+        origins += ["http://localhost:*", "http://127.0.0.1:*"]
+    return origins
+
+
+class _ManagerApp:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await _state.manager.handle_request(scope, receive, send)
+
+
+class McpEndpoint:
+    """POST /mcp. In order: off → 404; not POST → 405 (stateless: no SSE
+    stream to GET, no session to DELETE); wrong Host → 421; foreign Origin →
+    403; then bearer auth (401 with a resource_metadata pointer) and the MCP
+    request itself. Host and Origin come before auth so an unauthenticated
+    smoke test already reveals a proxy that rewrites Host."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        request = Request(scope)
+        response: Response | None = None
+        if not settings.mcp_enabled():
+            response = _not_found()
+        elif request.method != "POST":
+            response = JSONResponse({"detail": "Method Not Allowed"}, status_code=405, headers={"Allow": "POST"})
+        elif not _matches(request.headers.get("host", ""), settings.mcp_allowed_host_list()):
+            response = Response("Invalid Host header", status_code=421)
+        elif "origin" in request.headers and not _matches(request.headers["origin"], _allowed_origins()):
+            response = Response("Invalid Origin header", status_code=403)
+        elif _state.manager is None:
+            response = Response("MCP server is not running", status_code=503)
+        if response is not None:
+            await response(scope, receive, send)
+            return
+
+        metadata_url = AnyHttpUrl(f"{settings.mcp_issuer()}{WELL_KNOWN_PRM}/mcp")
+        app = AuthenticationMiddleware(
+            AuthContextMiddleware(RequireAuthMiddleware(_ManagerApp(), [SCOPE], metadata_url)),
+            backend=BearerAuthBackend(ProviderTokenVerifier(provider())),
+        )
+        await app(scope, receive, send)
+
+
+def _remote_client_factory(app) -> Callable[[str], object]:
+    """How a tool call reaches Avery: in-process, through the same FastAPI
+    app and so every router-level guard, as the caller's own token."""
+    from mcp_server.client import AveryClient
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+
+    def factory(token: str) -> AveryClient:
+        return AveryClient(base_url="http://avery.internal", token=token, transport=transport, remote=True)
+
+    return factory
+
+
 def routes() -> list[Route]:
     return [
+        Route("/mcp", endpoint=McpEndpoint()),
         _route(f"{WELL_KNOWN_PRM}/mcp", _prm, ["GET"]),
         _route(WELL_KNOWN_PRM, _prm, ["GET"]),
         _route(WELL_KNOWN_AS, _as_metadata, ["GET"]),
@@ -164,4 +271,7 @@ def routes() -> list[Route]:
 def install(app) -> None:
     """Register every route on the FastAPI app. Call before the SPA mount, so
     these win over its catch-all."""
+    from mcp_server import shared
+
     app.router.routes.extend(routes())
+    shared.configure_remote_client(_remote_client_factory(app))
