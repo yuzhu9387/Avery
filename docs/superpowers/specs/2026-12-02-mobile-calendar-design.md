@@ -1,7 +1,7 @@
 # 手机端日历页：防误触新建 + 手机布局 — 设计
 
 **日期：** 2026-12-02
-**状态：** 草稿，等用户确认。
+**状态：** 用户已确认（2026-12-02）：日程视图放到下一轮；这次包含手机上长按拖动卡片。
 **分支：** `feat/mobile-calendar`，从 `feat/detail-ui-polish`（be9260c）拉出，
 worktree 在 `.claude/worktrees/mobile-calendar`。
 
