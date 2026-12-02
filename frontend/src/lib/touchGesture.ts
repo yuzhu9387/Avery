@@ -15,7 +15,7 @@ export const LONG_PRESS_MS = 500
 /** A finger wobbles; under this many px in either axis it has not moved. */
 export const TOUCH_SLOP_PX = 8
 /** A mouse starts a card drag past this many px (unchanged desktop behaviour). */
-const MOUSE_DRAG_PX = 6
+export const MOUSE_DRAG_PX = 6
 
 export function isMousePointer(pointerType: string): boolean {
   return pointerType === 'mouse'

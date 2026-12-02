@@ -9,6 +9,7 @@ import type { CalendarItem } from '../lib/calendarItems'
 import type { GestureOrigin } from './useCardGestures'
 import { dayColumnDelta, resolveDrag, taskPatchFromDrag } from '../lib/drag'
 import type { DragPlan, TaskTimePatch } from '../lib/drag'
+import { setDragLock } from '../lib/dragLock'
 import { pxToMinutes } from '../lib/geometry'
 
 /** A live pointer offset for whichever event is mid-drag. Purely visual — the
@@ -88,6 +89,7 @@ export function useEventDrag(pxPerHour: number) {
       // Pointer capture lets this element keep receiving move/up events once the
       // cursor leaves the card's bounds.
       el.setPointerCapture(origin.pointerId)
+      setDragLock(true)
       setDraft({ eventId: event.id, kind: 'move', dx: 0, dy: 0 })
 
       const handleMove = (ev: PointerEvent) => {
@@ -103,6 +105,7 @@ export function useEventDrag(pxPerHour: number) {
         } catch {
           // The pointer is already gone on a cancel; releasing it again is not an error.
         }
+        setDragLock(false)
         setDraft(null)
       }
 
@@ -133,6 +136,7 @@ export function useEventDrag(pxPerHour: number) {
       const pointerId = e.pointerId
 
       el.setPointerCapture(pointerId)
+      setDragLock(true)
       setDraft({ eventId: event.id, kind: 'resize', edge, dx: 0, dy: 0 })
 
       const handleMove = (ev: PointerEvent) => {
@@ -148,6 +152,7 @@ export function useEventDrag(pxPerHour: number) {
         } catch {
           // The pointer is already gone on a cancel; releasing it again is not an error.
         }
+        setDragLock(false)
         setDraft(null)
       }
 
