@@ -130,6 +130,10 @@ function DateEditor(props: FieldEditorProps) {
             type="button"
             aria-label={`Clear ${field.label}`}
             disabled={pending}
+            // Both are needed: Safari/Firefox don't focus a button on click, so mousedown
+            // would blur the input (relatedTarget null) and unmount Clear before its click;
+            // Tab still moves focus here, which the wrapper's relatedTarget check allows.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => save(null)}
             className="px-1 text-xs text-ink-faint hover:text-ink"
           >
