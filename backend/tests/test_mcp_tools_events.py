@@ -42,22 +42,6 @@ async def test_create_sends_agent_source_and_naive_times():
     assert "kind" not in body
 
 
-async def test_create_with_task_id_does_not_require_title():
-    """Scheduling an EXISTING to-do into a slot: Avery's own EventCreate only
-    requires a name when task_id is None (app/schemas/event.py's model
-    validator falls back to the task's own name), so the tool must not be
-    stricter than the API it wraps -- and the docstring already tells the
-    model it can pass task_id alone."""
-    calls = _install(lambda r: httpx.Response(201, json=_event(task_id=9)))
-    await avery_events(
-        action="create", task_id=9,
-        start_at="2026-08-12T09:00:00", end_at="2026-08-12T10:00:00",
-    )
-    body = calls[0][3]
-    assert body["task_id"] == 9
-    assert "title" not in body
-
-
 async def test_create_rejects_a_timezone_suffix():
     _install(lambda r: httpx.Response(201, json=_event()))
     with pytest.raises(ValueError, match="timezone offset"):

@@ -91,7 +91,7 @@ async def test_materialize_mints_no_tasks(client):
         )
     ).json()
     assert len(events) == 5
-    assert all(e["task_id"] is None for e in events)
+    assert all("task_id" not in e for e in events)
     assert all(e["title"] == "Work" for e in events)
 
     tasks = (await client.get("/api/tasks")).json()

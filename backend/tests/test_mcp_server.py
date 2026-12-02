@@ -146,7 +146,6 @@ async def test_avery_today_shapes_a_summary_from_a_mixed_payload():
     assert standup["done"] is True
     report_block = next(e for e in summary["schedule"] if e["event_id"] == 2)
     assert report_block["done"] is False
-    assert report_block["task_id"] == 9
 
     # Done and archived-style tasks never show up as "open".
     open_ids = {t["task_id"] for t in summary["open_tasks"]}

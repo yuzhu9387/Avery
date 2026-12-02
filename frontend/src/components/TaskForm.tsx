@@ -3,7 +3,6 @@ import type { FormEvent } from 'react'
 
 import type { Priority, Task } from '../api/types'
 import { useTags } from '../hooks/useTags'
-import { Field } from './Field'
 import { TagChip } from './TagChip'
 
 const PRIORITIES: Priority[] = ['low', 'normal', 'high']
@@ -31,6 +30,7 @@ export function TaskForm({
   const [notes, setNotes] = useState(task?.notes ?? '')
   const [dueDate, setDueDate] = useState(task?.due_date ?? '')
   const [plannedDate, setPlannedDate] = useState(task?.planned_date ?? '')
+  const [plannedTime, setPlannedTime] = useState(task?.planned_time?.slice(0, 5) ?? '')
   const [estMinutes, setEstMinutes] = useState(
     task?.est_minutes != null ? String(task.est_minutes) : '',
   )
@@ -49,31 +49,99 @@ export function TaskForm({
       notes,
       due_date: dueDate === '' ? null : dueDate,
       planned_date: plannedDate === '' ? null : plannedDate,
-      est_minutes: estMinutes.trim() === '' ? null : Number(estMinutes),
+      // A time only means something on a day.
+      planned_time: plannedDate !== '' && plannedTime !== '' ? `${plannedTime}:00` : null,
+      est_minutes: estMinutes.trim() === '' ? null : Math.max(1, Math.round(Number(estMinutes))),
       priority,
     })
   }
 
+  // Same label/value grid as the task page, so the two read as one design.
+  const label = 'pt-1.5 text-xs text-ink-faint'
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col">
-      <Field label="Name">
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className={INPUT}
-          autoFocus
-        />
-      </Field>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <input
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="What needs doing?"
+        aria-label="Name"
+        className="w-full rounded-[8px] border border-line px-2.5 py-2 text-base text-ink outline-none focus:border-ink-muted"
+        style={{ background: 'var(--surface)' }}
+        autoFocus
+      />
 
-      <Field label="Tags">
-        <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
+        <span className={label}>When</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {/* The day it goes on the calendar; left empty, the task is unscheduled. */}
+          <input
+            type="date"
+            aria-label="Planned date"
+            value={plannedDate}
+            onChange={(e) => setPlannedDate(e.target.value)}
+            className={INPUT}
+          />
+          <input
+            type="time"
+            aria-label="Planned time"
+            value={plannedTime}
+            disabled={plannedDate === ''}
+            onChange={(e) => setPlannedTime(e.target.value)}
+            className={`${INPUT} disabled:opacity-50`}
+          />
+          <span className="inline-flex items-center gap-1">
+            <input
+              type="number"
+              min={1}
+              aria-label="Estimated minutes"
+              placeholder="30"
+              value={estMinutes}
+              onChange={(e) => setEstMinutes(e.target.value)}
+              className={`${INPUT} w-16`}
+            />
+            <span className="text-ink-faint">min</span>
+          </span>
+        </div>
+
+        <span className={label}>Due date</span>
+        <div>
+          <input
+            type="date"
+            aria-label="Due date"
+            value={dueDate ?? ''}
+            onChange={(e) => setDueDate(e.target.value)}
+            className={INPUT}
+          />
+        </div>
+
+        <span className={label}>Priority</span>
+        <div className="flex">
+          {PRIORITIES.map((p, i) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={p === priority}
+              onClick={() => setPriority(p)}
+              className={`border border-line px-3 py-1 text-xs capitalize ${i === 0 ? 'rounded-l-full' : '-ml-px'} ${
+                i === PRIORITIES.length - 1 ? 'rounded-r-full' : ''
+              } ${p === priority ? 'font-bold text-ink' : 'text-ink-muted'}`}
+              style={{ background: p === priority ? 'var(--pale)' : 'var(--surface)' }}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+
+        <span className={label}>Categories</span>
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
           {tags.map((tag) => {
             const active = tagIds.includes(tag.id)
             return (
               <button
                 key={tag.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => toggleTag(tag.id)}
                 className="rounded-full transition-opacity"
                 style={{ opacity: active ? 1 : 0.4 }}
@@ -86,63 +154,19 @@ export function TaskForm({
             <span className="text-xs text-ink-faint">No tags yet.</span>
           )}
         </div>
-      </Field>
 
-      <Field label="Notes">
+        <span className={label}>Notes</span>
         <textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           rows={3}
-          className={INPUT}
+          aria-label="Notes"
+          placeholder="Add notes…"
+          className={`${INPUT} w-full`}
         />
-      </Field>
-
-      <div className="flex gap-3">
-        {/* The day it goes on the calendar; left empty, the task is unscheduled. */}
-        <Field label="Planned date">
-          <input
-            type="date"
-            value={plannedDate}
-            onChange={(e) => setPlannedDate(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
-
-        <Field label="Due date">
-          <input
-            type="date"
-            value={dueDate ?? ''}
-            onChange={(e) => setDueDate(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
-
-        <Field label="Estimated minutes">
-          <input
-            type="number"
-            min={0}
-            value={estMinutes}
-            onChange={(e) => setEstMinutes(e.target.value)}
-            className={INPUT}
-          />
-        </Field>
       </div>
 
-      <Field label="Priority">
-        <select
-          value={priority}
-          onChange={(e) => setPriority(e.target.value as Priority)}
-          className={INPUT}
-        >
-          {PRIORITIES.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 border-t border-line pt-3">
         <button
           type="button"
           onClick={onCancel}

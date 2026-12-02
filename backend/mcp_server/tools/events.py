@@ -38,12 +38,11 @@ def _require(value: Any, name: str, action: str) -> Any:
 async def avery_events(
     action: Annotated[str, Field(description=f"One of: {', '.join(_ACTIONS)}.")],
     event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete, series.")] = None,
-    title: Annotated[str | None, Field(description='What to call this event, e.g. "Dentist appointment". With task_id and no title, the to-do\'s name is copied once.')] = None,
+    title: Annotated[str | None, Field(description='What to call this event, e.g. "Dentist appointment".')] = None,
     start_at: Annotated[str | None, Field(description='Naive local start, "YYYY-MM-DDTHH:MM:SS". No "Z", no "+HH:MM".')] = None,
     end_at: Annotated[str | None, Field(description='Naive local end, "YYYY-MM-DDTHH:MM:SS".')] = None,
     tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags.")] = None,
     notes: Annotated[str | None, Field(description="Free text.")] = None,
-    task_id: Annotated[int | None, Field(description="Optional: the to-do this time was spent on. Links for hour totals only; does not change the to-do. Omit unless the user explicitly ties them together.")] = None,
     start: Annotated[str | None, Field(description='action="list": window start, naive local.')] = None,
     end: Annotated[str | None, Field(description='action="list": window end, naive local.')] = None,
     repeat: Annotated[dict[str, Any] | None, Field(description=REPEAT_DESCRIPTION)] = None,
@@ -56,8 +55,6 @@ async def avery_events(
     creates, renames, completes or re-notes the other. Booking a meeting must
     NOT also put an entry on the to-do list. To put a to-do on the calendar,
     give the to-do a planned date (and time) with avery_tasks -- not this tool.
-    task_id here only records which to-do this time was spent on, for hour
-    totals.
 
     delete is permanent and there is no undo. Confirm with the user before
     calling it; to clear a completed slot, prefer leaving it as history.
@@ -85,7 +82,6 @@ async def avery_events(
         end_at: Naive local end time.
         tag_ids: Category ids.
         notes: Free text.
-        task_id: Optional to-do this time was spent on.
         start: Window start for list.
         end: Window end for list.
         repeat: How the event repeats (create), or the series' new rule
@@ -118,11 +114,7 @@ async def avery_events(
     if action == "create":
         _require(start_at, "start_at", action)
         _require(end_at, "end_at", action)
-        # Avery's own EventCreate only requires a name when task_id is None --
-        # given a task_id, the event's title falls back to that task's name --
-        # so this tool must not be stricter than the API it wraps.
-        if task_id is None:
-            _require(title, "title", action)
+        _require(title, "title", action)
         body = _omit_none({
             "title": title,
             "start_at": start_at,
@@ -130,7 +122,6 @@ async def avery_events(
             "source": _SOURCE_AGENT,
             "tag_ids": tag_ids,
             "notes": notes,
-            "task_id": task_id,
             "repeat": repeat_spec,
         })
         return await client.post("/api/events", json=body)

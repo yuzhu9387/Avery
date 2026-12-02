@@ -4,7 +4,6 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.task import Priority, TaskStatus
-from app.schemas.event import EventOut
 from app.schemas.repeat import RepeatRuleOut, RepeatSpec
 
 
@@ -102,9 +101,6 @@ class TaskStats(BaseModel):
     minutes_this_week: int
     minutes_this_month: int
     minutes_all_time: int
-    event_count: int
-    upcoming: list[EventOut]
-    recent: list[EventOut]
 
 
 class TaskSeriesOut(BaseModel):

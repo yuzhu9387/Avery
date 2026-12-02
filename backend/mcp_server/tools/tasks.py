@@ -55,9 +55,8 @@ async def avery_tasks(
     """Create, read, change and archive to-dos.
 
     A Task is a thing to do; an Event is time on the calendar (avery_events).
-    They are peers: changing or finishing one never changes the other. An
-    event may record which to-do its time was spent on (its task_id), for hour
-    totals only.
+    They are separate: changing or finishing one never changes the other, and
+    an event is not linked to any to-do.
 
     To put a to-do on the calendar, give it planned_date (and planned_time
     for a slot). A to-do with no planned_date is unscheduled -- that is normal.

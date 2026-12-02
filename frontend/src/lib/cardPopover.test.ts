@@ -6,7 +6,6 @@ import { popoverRows, sourceLabel, whenLine } from './cardPopover'
 
 const item = (over: Partial<CalendarItem> = {}): CalendarItem => ({
   id: 1,
-  task_id: null,
   title: 'Team sync',
   start_at: '2026-12-01T13:00:00',
   end_at: '2026-12-01T14:00:00',
@@ -56,13 +55,11 @@ describe('sourceLabel', () => {
 describe('popoverRows', () => {
   it('hides empty rows', () => {
     expect(popoverRows(item())).toEqual(['source'])
-    expect(popoverRows(item({ tag_ids: [2], notes: 'agenda', task_id: 9 }))).toEqual([
-      'categories', 'source', 'notes', 'task',
-    ])
+    expect(popoverRows(item({ tag_ids: [2], notes: 'agenda' }))).toEqual(['categories', 'source', 'notes'])
   })
 
-  it('a task item shows no source and no task row', () => {
-    expect(popoverRows(item({ kind: 'task', taskId: 9, task_id: 9, tag_ids: [2], notes: 'x' }))).toEqual([
+  it('a task item shows no source', () => {
+    expect(popoverRows(item({ kind: 'task', taskId: 9, tag_ids: [2], notes: 'x' }))).toEqual([
       'categories', 'notes',
     ])
   })

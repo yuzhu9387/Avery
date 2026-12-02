@@ -37,12 +37,6 @@ class Event(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    # Optional: the to-do this time was spent on. A link for hour totals only —
-    # tasks and events are peers, and nothing (title, notes, done state) flows
-    # between them. See docs/superpowers/specs/2026-12-02-tasks-and-events-as-peers-design.md.
-    task_id: Mapped[int | None] = mapped_column(
-        ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True, index=True
-    )
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     start_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     end_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

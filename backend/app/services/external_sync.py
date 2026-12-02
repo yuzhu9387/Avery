@@ -90,7 +90,6 @@ async def sync_window(
             session.add(
                 Event(
                     user_id=user_id,
-                    task_id=None,
                     title=item.title,
                     start_at=datetime.fromisoformat(item.start_at),
                     end_at=datetime.fromisoformat(item.end_at),

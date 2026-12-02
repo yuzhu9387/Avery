@@ -14,7 +14,6 @@ import { RemindersRow } from '../components/RemindersRow'
 import { TagChip } from '../components/TagChip'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useTags } from '../hooks/useTags'
-import { useTasks } from '../hooks/useTasks'
 import { sourceLabel } from '../lib/cardPopover'
 import { parseLocal, resolveDayTimeRange } from '../lib/datetime'
 import { canRepeatEvent, eventSeriesEntry, specFromRule } from '../lib/repeatDraft'
@@ -61,14 +60,6 @@ export default function EventDetailPage() {
   })
   // Edits and the delete of a series occurrence ask how far they reach.
   const { ask, dialog } = useSeriesScope(inSeries, 'event')
-  // The to-dos this time could have been spent on. Peers: linking only records it.
-  const tasksQuery = useTasks({ include_archived: false, collapse_series: true })
-
-  const saveLink = useMutation({
-    mutationFn: ({ body, scope }: { body: { task_id: number | null }; scope: SeriesScope }) => updateEvent(id, body, scope),
-    onSuccess: () => invalidateCalendar(queryClient),
-  })
-
   const remove = useMutation({
     mutationFn: (scope: SeriesScope) => deleteEvent(id, scope),
     onSuccess: () => {
@@ -408,39 +399,6 @@ export default function EventDetailPage() {
       <section className="mt-6 border-t border-line pt-4">
         <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-ink-faint">Event details</h2>
         <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
-        <dt className="text-ink-faint">Time spent on</dt>
-        <dd>
-          <select
-            aria-label="Time spent on"
-            value={data.task_id ?? ''}
-            disabled={saveLink.isPending}
-            onChange={(e) => {
-              const body = { task_id: e.target.value === '' ? null : Number(e.target.value) }
-              ask({ run: (scope) => saveLink.mutate({ body, scope }) })
-            }}
-            className="max-w-full rounded-[8px] px-2 py-1 text-sm"
-            style={{ background: 'var(--surface)' }}
-          >
-            <option value="">None</option>
-            {(tasksQuery.data ?? [])
-              .filter((t) => t.status !== 'done' || t.id === data.task_id)
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-          </select>
-          {data.task_id !== null && (
-            <Link to={`/tasks/${data.task_id}`} className="ml-2 text-xs text-ink-muted hover:text-ink">
-              Open the task ›
-            </Link>
-          )}
-          {saveLink.isError && (
-            <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
-              {errorMessage(saveLink.error)}
-            </p>
-          )}
-        </dd>
           <dt className="text-ink-faint">Source</dt>
           <dd className="text-ink-muted">{sourceLabel(data.source)}</dd>
           {/* A routine occurrence's schedule belongs to its block, edited on the

@@ -68,16 +68,17 @@ async def test_event_and_task_with_same_id_both_count_and_overlap_once(client):
     assert sorted(metrics["overlaps"][0]) == sorted([event["id"], -task["id"]])
 
 
-async def test_task_stats_include_own_timed_window(client):
+async def test_task_stats_are_its_own_timed_window_only(client):
+    """Events carry no task link, so an event at another time never counts here."""
     today = date.today()
-    task = await _task(client, planned_date=today.isoformat(), planned_time="09:00:00", est_minutes=45)
+    task = await _task(client, planned_date=today.isoformat(), planned_time="00:00:00", est_minutes=45)
     await client.post("/api/events", json={
-        "title": "Work on it", "task_id": task["id"],
+        "title": "Work on it",
         "start_at": f"{today.isoformat()}T13:00:00", "end_at": f"{today.isoformat()}T14:00:00",
     })
     stats = (await client.get(f"/api/tasks/{task['id']}/stats")).json()
-    assert stats["minutes_all_time"] == 105
-    assert stats["minutes_this_week"] == 105
+    assert stats["minutes_all_time"] == 45
+    assert stats["minutes_this_week"] == 45
 
 
 # ------------------------------------------------------------------ week payload

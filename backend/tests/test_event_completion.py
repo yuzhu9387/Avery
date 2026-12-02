@@ -18,8 +18,7 @@ async def test_two_event_cards_with_one_name_carry_no_task(client):
                      end="2026-08-03T09:15:00")
     b = await _event(client, name="Standup", start="2026-08-04T09:00:00",
                      end="2026-08-04T09:15:00")
-    assert a["task_id"] is None
-    assert b["task_id"] is None
+    assert "task_id" not in a and "task_id" not in b
     assert a["title"] == b["title"] == "Standup"
 
 
@@ -50,10 +49,10 @@ async def test_completing_an_event_card_has_no_task_to_touch(client):
     """A plain event card has no task_id at all, so completing it cannot sync
     (or accidentally mint) any task."""
     event = await _event(client, name="Dentist")
-    assert event["task_id"] is None
+    assert "task_id" not in event
     completed = await client.post(f"/api/events/{event['id']}/complete")
     assert completed.status_code == 200
-    assert completed.json()["task_id"] is None
+    assert "task_id" not in completed.json()
 
     tasks = (await client.get("/api/tasks")).json()
     assert not any(t["name"] == "Dentist" for t in tasks)

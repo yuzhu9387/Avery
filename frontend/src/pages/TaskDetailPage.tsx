@@ -17,8 +17,7 @@ import { StatusBar } from '../components/StatusBar'
 import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
 import { useTags } from '../hooks/useTags'
-import { formatDate, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
-import type { AveryEvent } from '../api/types'
+import { formatDate, formatMinutes } from '../lib/datetime'
 import { needsScope, specFromRule, taskSeriesEntry } from '../lib/repeatDraft'
 
 const PRIORITIES: Priority[] = ['low', 'normal', 'high']
@@ -102,9 +101,6 @@ function TaskDetail({ taskId }: { taskId: number }) {
   }
   const toggleTag = (id: number) =>
     save({ tag_ids: task.tag_ids.includes(id) ? task.tag_ids.filter((t) => t !== id) : [...task.tag_ids, id] })
-
-  const upcoming = statsQuery.data?.upcoming ?? []
-  const recent = statsQuery.data?.recent ?? []
 
   return (
     <div className="mx-auto max-w-lg p-6">
@@ -277,16 +273,27 @@ function TaskDetail({ taskId }: { taskId: number }) {
               }}
             />
           </dd>
-
-          <dt className="text-ink-faint">Time spent</dt>
-          <dd className="text-ink-muted">
-            {statsQuery.data
-              ? `${formatMinutes(statsQuery.data.minutes_this_week)} this week · ${formatMinutes(
-                  statsQuery.data.minutes_this_month,
-                )} this month · ${formatMinutes(statsQuery.data.minutes_all_time)} all time`
-              : '—'}
-          </dd>
         </dl>
+
+        {/* Read-only numbers, set apart from the editable fields above: the task's own
+         *  planned slots that have happened (every occurrence's, when it repeats). */}
+        <div className="mt-4 border-t border-line pt-3">
+          <h3 className="mb-2 text-xs text-ink-faint">Time spent</h3>
+          <div className="grid grid-cols-3 divide-x divide-[var(--line)] rounded-[10px] border border-line text-center">
+            {(
+              [
+                ['This week', statsQuery.data?.minutes_this_week],
+                ['This month', statsQuery.data?.minutes_this_month],
+                ['All time', statsQuery.data?.minutes_all_time],
+              ] as const
+            ).map(([caption, minutes]) => (
+              <div key={caption} className="px-2 py-2">
+                <div className="text-sm font-medium text-ink">{minutes === undefined ? '—' : formatMinutes(minutes)}</div>
+                <div className="text-[11px] text-ink-faint">{caption}</div>
+              </div>
+            ))}
+          </div>
+        </div>
 
         {/* The user's own fields (from the task board), editable in place. */}
         <div className="mt-4">
@@ -308,13 +315,6 @@ function TaskDetail({ taskId }: { taskId: number }) {
           <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
             {errorMessage(tickOccurrence.error)}
           </p>
-        )}
-
-        {(upcoming.length > 0 || recent.length > 0) && (
-          <div className="mt-4 grid grid-cols-2 gap-6">
-            <EventList title="Upcoming" events={upcoming} />
-            <EventList title="Recent" events={recent} />
-          </div>
         )}
 
       </section>
@@ -341,8 +341,8 @@ function TaskDetail({ taskId }: { taskId: number }) {
 
       <Modal open={archiveOpen} onClose={() => setArchiveOpen(false)} title="Archive this task?">
         <p className="mb-4 text-sm text-ink-muted">
-          Archiving removes "{task.name}" from your task lists. Its events and history are
-          preserved — nothing on the calendar changes, and past totals stay intact.
+          Archiving removes "{task.name}" from your task lists and the calendar. The row
+          is kept, so it can be restored.
         </p>
         <div className="flex justify-end gap-2">
           <button
@@ -368,26 +368,3 @@ function TaskDetail({ taskId }: { taskId: number }) {
   )
 }
 
-function EventList({ title, events }: { title: string; events: AveryEvent[] }) {
-  return (
-    <div>
-      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-faint">{title}</h2>
-      {events.length === 0 ? (
-        <p className="text-sm text-ink-faint">None.</p>
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {events.map((event) => (
-            <li key={event.id} className="text-sm">
-              <Link
-                to={`/?week=${formatDate(mondayOf(parseLocal(event.start_at)))}&focus=${event.id}`}
-                className="text-ink hover:underline"
-              >
-                {formatDate(parseLocal(event.start_at))} · {formatTimeRange(event.start_at, event.end_at)}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}

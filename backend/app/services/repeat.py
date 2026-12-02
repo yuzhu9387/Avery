@@ -120,7 +120,6 @@ def event_template(event: Event) -> dict:
         "minutes": int((event.end_at - event.start_at).total_seconds() // 60),
         "tag_ids": list(event.tag_ids),
         "notes": event.notes,
-        "task_id": event.task_id,
         "source": str(event.source),
     }
 
@@ -156,7 +155,6 @@ def build_event(rule: RepeatRule, day: date) -> Event:
         end_at=start + timedelta(minutes=t["minutes"]),
         tag_ids=list(t.get("tag_ids") or []),
         notes=t.get("notes") or "",
-        task_id=t.get("task_id"),
         source=t.get("source") or EventSource.MANUAL,
         repeat_rule_id=rule.id,
         repeat_index_date=day,
@@ -412,7 +410,7 @@ async def _scope_targets(session: AsyncSession, row, scope: Scope) -> tuple[Repe
     return rule, rows
 
 
-EVENT_COPY_FIELDS = ("title", "notes", "tag_ids", "task_id")
+EVENT_COPY_FIELDS = ("title", "notes", "tag_ids")
 TASK_COPY_FIELDS = (
     "name", "notes", "tag_ids", "priority", "est_minutes", "custom_fields", "planned_time",
 )

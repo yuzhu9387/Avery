@@ -370,7 +370,6 @@ async def _build_occurrence(
         end += timedelta(days=1)
     return Event(
         user_id=user_id,
-        task_id=None,
         title=block.task_name,
         start_at=start,
         end_at=end,

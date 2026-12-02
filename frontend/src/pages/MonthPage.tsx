@@ -429,13 +429,9 @@ function DayPanel({
         {events.map((event) => (
           <li key={event.id} className="border-b border-line pb-2 last:border-b-0">
             <div className="text-xs text-ink-faint">{formatTimeRange(event.start_at, event.end_at)}</div>
-            {event.task_id !== null ? (
-              <Link to={`/tasks/${event.task_id}`} className="text-sm text-ink hover:underline">
-                {event.title}
-              </Link>
-            ) : (
-              <span className="text-sm text-ink">{event.title}</span>
-            )}
+            <Link to={`/events/${event.id}`} className="text-sm text-ink hover:underline">
+              {event.title}
+            </Link>
             {event.tag_ids.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {event.tag_ids.map((id) => (

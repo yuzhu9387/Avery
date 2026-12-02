@@ -134,7 +134,9 @@ async def get_task(session: AsyncSession, task_id: int, user_id: int) -> Task | 
 async def task_stats(
     session: AsyncSession, task_id: int, user_id: int, today: date | None = None
 ) -> dict | None:
-    """Hour rollups and the occurrence lists the Task detail page shows.
+    """Time spent on the task: its own planned slots that have started by the end
+    of `today` — every occurrence's, for a repeating task. (Events carry no link to
+    tasks, so they never count here.)
 
     `today` is injectable so the result is testable without patching the clock; it
     defaults to the real current date.
@@ -149,14 +151,22 @@ async def task_stats(
     month_end = date(
         anchor.year + (anchor.month == 12), (anchor.month % 12) + 1, 1
     )
-    now = datetime.combine(anchor, datetime.min.time())
-
-    rows = await event_service.list_events(session, user_id, task_id=task_id)
-    slices = [analytics.EventSlice(e.id, e.start_at, e.end_at, tuple(e.tag_ids)) for e in rows]
-    # The task's own planned slot is time spent on it too, alongside linked events.
-    own = task_window(task)
-    if own is not None:
-        slices.append(analytics.EventSlice(-task.id, own[0], own[1], tuple(task.tag_ids)))
+    if task.repeat_rule_id is not None:
+        members = list((await session.scalars(
+            select(Task).where(
+                Task.repeat_rule_id == task.repeat_rule_id,
+                Task.user_id == user_id,
+                Task.status != TaskStatus.ARCHIVED,
+            )
+        )).all())
+    else:
+        members = [task]
+    cutoff = datetime.combine(anchor + timedelta(days=1), datetime.min.time())
+    slices = []
+    for member in members:
+        window = task_window(member)
+        if window is not None and window[0] < cutoff:
+            slices.append(analytics.EventSlice(-member.id, window[0], window[1], tuple(member.tag_ids)))
 
     def minutes_within(lo: date, hi: date) -> int:
         return sum(
@@ -168,8 +178,6 @@ async def task_stats(
             for s in slices
         )
 
-    upcoming = [e for e in rows if e.start_at >= now][:10]
-    recent = [e for e in reversed(rows) if e.start_at < now][:10]
 
     return {
         "task_id": task_id,
@@ -178,9 +186,6 @@ async def task_stats(
         "minutes_all_time": sum(
             int((s.end_at - s.start_at).total_seconds() // 60) for s in slices
         ),
-        "event_count": len(rows),
-        "upcoming": upcoming,
-        "recent": recent,
     }
 
 

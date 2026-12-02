@@ -20,8 +20,6 @@ import { IconTrash } from './icons'
 import { StatusBar } from './StatusBar'
 import { TagChip } from './TagChip'
 
-const STATUS_LABEL = { todo: 'Todo', doing: 'Doing', done: 'Done', archived: 'Archived' } as const
-
 function IconButton({ label, onClick, children, danger }: {
   label: string
   onClick: () => void
@@ -67,9 +65,9 @@ export function CardPopover({ item, onClose }: { item: CalendarItem; onClose: ()
   const tagMap = useTagMap()
   const closeRef = useRef<HTMLButtonElement>(null)
   const isTask = item.kind === 'task' && item.taskId !== null
-  const linkedTaskId = isTask ? item.taskId : item.task_id
-  // The task variant's own task, or the event's linked task: from the cache when the
-  // task pages have loaded it, else one fetch. Nothing to fetch for a plain event.
+  const linkedTaskId = isTask ? item.taskId : null
+  // The task variant's own task: from the cache when the task pages have loaded it,
+  // else one fetch. Nothing to fetch for an event.
   const task = useQuery({
     queryKey: qk.task(linkedTaskId ?? -1),
     queryFn: () => getTask(linkedTaskId!),
@@ -183,14 +181,6 @@ export function CardPopover({ item, onClose }: { item: CalendarItem; onClose: ()
         {rows.includes('notes') && (
           <Row icon="≡" label="Notes">
             <p className="line-clamp-3 whitespace-pre-line text-ink-muted">{item.notes}</p>
-          </Row>
-        )}
-        {rows.includes('task') && (
-          <Row icon="✓" label="Task">
-            <Link to={`/tasks/${item.task_id}`} className="text-ink hover:underline">
-              {taskData?.name ?? 'Linked task'}
-            </Link>
-            {taskData && <span className="ml-1.5 text-xs text-ink-faint">({STATUS_LABEL[taskData.status]})</span>}
           </Row>
         )}
       </div>

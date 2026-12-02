@@ -210,17 +210,7 @@ async def test_users_cannot_see_or_touch_each_others_data(make_client):
     assert (await b.delete(f"/api/events/{event_id}")).status_code == 404
     assert (await b.post(f"/api/events/{event_id}/complete")).status_code == 404
 
-    # Cross-references are scoped too: B cannot hang an event on A's task...
-    stolen = await b.post(
-        "/api/events",
-        json={
-            "task_id": task_id,
-            "start_at": "2026-08-12T12:00:00",
-            "end_at": "2026-08-12T13:00:00",
-        },
-    )
-    assert stolen.status_code == 404
-    # ...nor tag its data with A's tag.
+    # Cross-references are scoped too: B cannot tag its data with A's tag.
     tagged = await b.post("/api/tasks", json={"name": "sneaky", "tag_ids": [tag_id]})
     assert tagged.status_code == 422
 

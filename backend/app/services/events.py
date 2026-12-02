@@ -9,12 +9,7 @@ from app.services import calendar_links, google_calendar
 from app.services import reminders as reminder_service
 from app.services import repeat as repeat_service
 from app.schemas.event import EventCreate, EventUpdate
-from app.services import tasks as task_service
 from app.services.tags import assert_tags_exist
-
-
-class TaskNotFound(Exception):
-    """Raised when create_event is given a task_id that does not exist."""
 
 
 async def list_events(
@@ -23,7 +18,6 @@ async def list_events(
     *,
     start: datetime | None = None,
     end: datetime | None = None,
-    task_id: int | None = None,
 ) -> list[Event]:
     """Returns events overlapping [start, end). Half-open so adjacent days never double-count.
 
@@ -41,8 +35,6 @@ async def list_events(
         stmt = stmt.where(Event.end_at > start)
     if end is not None:
         stmt = stmt.where(Event.start_at < end)
-    if task_id is not None:
-        stmt = stmt.where(Event.task_id == task_id)
     return list((await session.scalars(stmt)).all())
 
 
@@ -83,27 +75,17 @@ async def _detach_if_routine(session: AsyncSession, event: Event) -> None:
 
 
 async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -> Event:
-    """An event stands on its own. `task_id`, when given, only links the to-do this
-    time was spent on (validated, never modified); `task_name` is an alias for
-    `title` and mints nothing. Tasks and events are peers — see
-    docs/superpowers/specs/2026-12-02-tasks-and-events-as-peers-design.md."""
+    """An event stands on its own: it has no link to any to-do (tasks and events
+    are separate). `task_name` is kept as an alias for `title` for older callers
+    and mints nothing."""
     tag_ids = list(data.tag_ids)
     if tag_ids:
         await assert_tags_exist(session, tag_ids, user_id)
 
     title = (data.title or data.task_name or "").strip()
-    if data.task_id is not None:
-        # Scoped lookup: naming another user's task must read as "not found".
-        task = await task_service.get_task(session, data.task_id, user_id)
-        if task is None:
-            raise TaskNotFound(f"task {data.task_id} not found")
-        # Snapshot defaults, not a link: changing the task later leaves these alone.
-        title = title or task.name
-        tag_ids = tag_ids or list(task.tag_ids)
 
     event = Event(
         user_id=user_id,
-        task_id=data.task_id,
         title=title,
         start_at=data.start_at,
         end_at=data.end_at,
@@ -184,10 +166,6 @@ async def update_event(
 
     if fields.get("tag_ids"):
         await assert_tags_exist(session, fields["tag_ids"], user_id)
-    if fields.get("task_id") is not None:
-        # Only a link: validated (scoped to this user), never read or modified.
-        if await task_service.get_task(session, fields["task_id"], user_id) is None:
-            raise TaskNotFound(f"task {fields['task_id']} not found")
 
     # Push back only when a provider-owned field actually changed. Tags, notes and
     # completion are Avery's own; pushing on those would round-trip to Google for

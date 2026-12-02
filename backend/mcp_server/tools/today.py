@@ -63,7 +63,6 @@ async def avery_today(
             "title": e["title"],
             "start_at": e["start_at"],
             "end_at": e["end_at"],
-            "task_id": e["task_id"],
             "done": e["completed_at"] is not None,
         }
         for e in events

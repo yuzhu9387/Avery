@@ -7,7 +7,6 @@ from app.schemas.repeat import RepeatRuleOut, RepeatSpec
 
 
 class EventCreate(BaseModel):
-    task_id: int | None = None
     task_name: str | None = None
     title: str | None = None
     start_at: datetime
@@ -23,9 +22,8 @@ class EventCreate(BaseModel):
     def check(self) -> "EventCreate":
         # An event carries its own name. task_name is kept as an alias for title so
         # older callers keep working; it never mints or names a task.
-        # With only a task_id, the title defaults to that task's name, copied once.
         named = (self.title or "").strip() or (self.task_name or "").strip()
-        if not named and self.task_id is None:
+        if not named:
             raise ValueError("title is required")
         if self.end_at <= self.start_at:
             raise ValueError("end_at must be after start_at")
@@ -34,8 +32,6 @@ class EventCreate(BaseModel):
 
 class EventUpdate(BaseModel):
     title: str | None = None
-    # Nullable on purpose: null unlinks the to-do this time was spent on.
-    task_id: int | None = None
     start_at: datetime | None = None
     end_at: datetime | None = None
     tag_ids: list[int] | None = None
@@ -64,7 +60,6 @@ class EventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    task_id: int | None
     title: str
     start_at: datetime
     end_at: datetime

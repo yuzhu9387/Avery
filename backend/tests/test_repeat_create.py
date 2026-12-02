@@ -122,11 +122,11 @@ async def test_template_copies_tags_notes_link_and_due_offset(client, session):
     task = (await client.post("/api/tasks", json={"name": "Gym log"})).json()
     resp = await _event(
         client, TODAY, {"freq": "daily", "until": (TODAY + timedelta(days=2)).isoformat()},
-        tag_ids=[tag["id"]], notes="bring water", task_id=task["id"],
+        tag_ids=[tag["id"]], notes="bring water",
     )
     rows = await _rows(session, Event, resp.json()["repeat_rule_id"])
     assert len(rows) == 3
-    assert all(r.tag_ids == [tag["id"]] and r.notes == "bring water" and r.task_id == task["id"] for r in rows)
+    assert all(r.tag_ids == [tag["id"]] and r.notes == "bring water" for r in rows)
 
     resp = await client.post(
         "/api/tasks",

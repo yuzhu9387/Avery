@@ -242,25 +242,6 @@ async def test_agent_token_does_not_cross_users(make_client):
 # Every field of this shape that the schemas actually accept is covered below.
 
 
-async def test_event_create_cannot_attach_to_another_users_task(make_client):
-    a, b = make_client(), make_client()
-    await _signup(a, SIGNUP_A)
-    await _signup(b, SIGNUP_B)
-    a_task_id = await _create_task(a)
-
-    resp = await b.post(
-        "/api/events",
-        json={
-            "task_id": a_task_id,
-            "start_at": "2026-01-05T09:00:00",
-            "end_at": "2026-01-05T10:00:00",
-        },
-    )
-    # Naming another user's task_id must read exactly like naming one that
-    # does not exist at all -- see services/events.py's TaskNotFound comment.
-    assert resp.status_code == 404
-
-
 async def test_reminder_create_cannot_attach_to_another_users_task(make_client):
     a, b = make_client(), make_client()
     await _signup(a, SIGNUP_A)

@@ -5,22 +5,6 @@ async def _task(client, name="Work block"):
     return (await client.post("/api/tasks", json={"name": name, "tag_ids": []})).json()["id"]
 
 
-async def test_create_event_with_explicit_task(client):
-    task_id = await _task(client)
-    created = await client.post(
-        "/api/events",
-        json={
-            "task_id": task_id,
-            "start_at": "2026-08-03T09:30:00",
-            "end_at": "2026-08-03T16:30:00",
-            "tag_ids": [],
-        },
-    )
-    assert created.status_code == 201
-    assert created.json()["source"] == "manual"
-    assert created.json()["task_id"] == task_id
-
-
 async def test_create_event_by_name_mints_no_task(client):
     """A plain event (kind='event') carries its own title and stands on its own —
     it no longer mints or reuses a Task by name."""
@@ -34,7 +18,7 @@ async def test_create_event_by_name_mints_no_task(client):
         },
     )
     assert created.status_code == 201
-    assert created.json()["task_id"] is None
+    assert "task_id" not in created.json()
     assert created.json()["title"] == "Dentist"
 
     tasks = (await client.get("/api/tasks")).json()
@@ -54,7 +38,7 @@ async def test_end_before_start_rejected(client):
     bad = await client.post(
         "/api/events",
         json={
-            "task_id": task_id,
+            "title": "Work block",
             "start_at": "2026-08-05T16:00:00",
             "end_at": "2026-08-05T15:00:00",
         },
@@ -68,7 +52,7 @@ async def test_list_events_filters_by_range(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": f"{day}T09:00:00",
                 "end_at": f"{day}T10:00:00",
             },
@@ -85,7 +69,7 @@ async def test_move_event_preserves_duration(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:30:00",
             },
@@ -107,7 +91,7 @@ async def test_cross_midnight_event_stored_intact(client):
     created = await client.post(
         "/api/events",
         json={
-            "task_id": task_id,
+            "title": "Work block",
             "start_at": "2026-08-03T23:00:00",
             "end_at": "2026-08-04T07:00:00",
         },
@@ -124,7 +108,7 @@ async def test_explicit_null_on_non_nullable_field_is_422_not_500(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },
@@ -145,7 +129,7 @@ async def test_rejected_patch_leaves_no_dirty_state(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },
@@ -176,60 +160,13 @@ async def test_range_filter_excludes_exact_boundaries(client):
         ("2026-08-03T09:00:00", "2026-08-03T10:00:00"),  # inside
     ):
         await client.post(
-            "/api/events", json={"task_id": task_id, "start_at": start, "end_at": end}
+            "/api/events", json={"title": "Work block", "start_at": start, "end_at": end}
         )
 
     listed = await client.get(
         "/api/events", params={"start": "2026-08-03T09:00:00", "end": "2026-08-03T17:00:00"}
     )
     assert [e["start_at"] for e in listed.json()] == ["2026-08-03T09:00:00"]
-
-
-async def test_archiving_a_task_preserves_its_events(client):
-    """DELETE /api/tasks/{id} archives rather than hard-deletes. Events freeze the
-    minutes every ratio is computed from, so archiving must not touch them — the
-    inverse of the old (destructive) cascade behavior this test used to assert."""
-    task_id = await _task(client, "Doomed")
-    await client.post(
-        "/api/events",
-        json={
-            "task_id": task_id,
-            "start_at": "2026-08-03T09:00:00",
-            "end_at": "2026-08-03T10:00:00",
-        },
-    )
-    assert len((await client.get("/api/events")).json()) == 1
-
-    archived = await client.delete(f"/api/tasks/{task_id}")
-    assert archived.status_code == 200
-    assert archived.json()["status"] == "archived"
-
-    events = (await client.get("/api/events")).json()
-    assert len(events) == 1
-    assert events[0]["task_id"] == task_id
-
-
-async def test_db_cascade_removes_events_when_a_task_row_is_deleted(client, session):
-    """The API archives tasks rather than deleting them, so ON DELETE CASCADE is only
-    reachable at the ORM level — and the SQLite foreign_keys pragma is the only thing
-    that makes it work. Without this test the pragma is entirely unverified."""
-    from app.models import Task
-
-    task_id = await _task(client, "Doomed")
-    await client.post(
-        "/api/events",
-        json={
-            "task_id": task_id,
-            "start_at": "2026-08-03T09:00:00",
-            "end_at": "2026-08-03T10:00:00",
-        },
-    )
-    assert len((await client.get("/api/events")).json()) == 1
-
-    await session.delete(await session.get(Task, task_id))
-    await session.commit()
-
-    assert (await client.get("/api/events")).json() == []
 
 
 async def test_patching_tag_ids_to_nonempty_still_replaces_them(client):
@@ -242,7 +179,7 @@ async def test_patching_tag_ids_to_nonempty_still_replaces_them(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
                 "tag_ids": [tag_a],
@@ -254,24 +191,12 @@ async def test_patching_tag_ids_to_nonempty_still_replaces_them(client):
     assert patched.json()["tag_ids"] == [tag_b]
 
 
-async def test_create_event_with_unknown_task_id_is_404(client):
-    bad = await client.post(
-        "/api/events",
-        json={
-            "task_id": 9999,
-            "start_at": "2026-08-05T15:00:00",
-            "end_at": "2026-08-05T16:00:00",
-        },
-    )
-    assert bad.status_code == 404
-
-
 async def test_create_event_with_unknown_tag_id_is_422(client):
     task_id = await _task(client)
     bad = await client.post(
         "/api/events",
         json={
-            "task_id": task_id,
+            "title": "Work block",
             "start_at": "2026-08-05T15:00:00",
             "end_at": "2026-08-05T16:00:00",
             "tag_ids": [9999],
@@ -286,7 +211,7 @@ async def test_update_event_with_unknown_tag_id_is_422(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },
@@ -306,7 +231,7 @@ async def test_create_event_with_archived_tag_id_is_accepted(client):
     created = await client.post(
         "/api/events",
         json={
-            "task_id": task_id,
+            "title": "Work block",
             "start_at": "2026-08-05T15:00:00",
             "end_at": "2026-08-05T16:00:00",
             "tag_ids": [tag_id],
@@ -328,28 +253,12 @@ async def test_create_event_title_defaults_to_task_name(client):
     assert created.json()["title"] == "Dentist"
 
 
-async def test_create_event_title_defaults_to_the_resolved_tasks_name(client):
-    """The explicit-task_id path never supplies task_name, so title must fall
-    back further, to the task it resolved to."""
-    task_id = await _task(client, "Work block")
-    created = await client.post(
-        "/api/events",
-        json={
-            "task_id": task_id,
-            "start_at": "2026-08-03T09:30:00",
-            "end_at": "2026-08-03T16:30:00",
-        },
-    )
-    assert created.status_code == 201
-    assert created.json()["title"] == "Work block"
-
-
 async def test_create_event_title_can_be_set_explicitly(client):
     task_id = await _task(client, "Work block")
     created = await client.post(
         "/api/events",
         json={
-            "task_id": task_id,
+            "title": "Work block",
             "title": "Custom title",
             "start_at": "2026-08-03T09:30:00",
             "end_at": "2026-08-03T16:30:00",
@@ -365,7 +274,7 @@ async def test_patch_title(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },
@@ -383,7 +292,7 @@ async def test_delete_event(client):
         await client.post(
             "/api/events",
             json={
-                "task_id": task_id,
+                "title": "Work block",
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },

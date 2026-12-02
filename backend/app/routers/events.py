@@ -21,11 +21,10 @@ router = APIRouter(prefix="/api/events", tags=["events"])
 async def list_events(
     start: datetime | None = None,
     end: datetime | None = None,
-    task_id: int | None = None,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    return await service.list_events(session, user.id, start=start, end=end, task_id=task_id)
+    return await service.list_events(session, user.id, start=start, end=end)
 
 
 @router.post("", response_model=EventOut, status_code=status.HTTP_201_CREATED)
@@ -33,8 +32,6 @@ async def create_event(data: EventCreate, session: AsyncSession = Depends(get_se
     user: User = Depends(get_current_user)):
     try:
         return await service.create_event(session, data, user.id)
-    except service.TaskNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except UnknownTagIds as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}")
     except ValueError as exc:
@@ -65,8 +62,6 @@ async def update_event(
 ):
     try:
         event = await service.update_event(session, event_id, data, user.id, scope)
-    except service.TaskNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except UnknownTagIds as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"unknown tag ids: {exc}")
     except ValueError as exc:

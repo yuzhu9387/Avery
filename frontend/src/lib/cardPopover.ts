@@ -43,16 +43,14 @@ export function sourceLabel(source: EventSource): string {
   return SOURCE_LABELS[source]
 }
 
-export type PopoverRow = 'categories' | 'source' | 'notes' | 'task'
+export type PopoverRow = 'categories' | 'source' | 'notes'
 
 /** Which detail rows the popover shows, in order — only the ones with something
- *  to say. Source and the linked-task row belong to events; a task item is the
- *  task itself. */
+ *  to say. Source belongs to events. */
 export function popoverRows(item: CalendarItem): PopoverRow[] {
   const rows: PopoverRow[] = []
   if (item.tag_ids.length > 0) rows.push('categories')
   if (item.kind === 'event') rows.push('source')
   if (item.notes.trim()) rows.push('notes')
-  if (item.kind === 'event' && item.task_id !== null) rows.push('task')
   return rows
 }

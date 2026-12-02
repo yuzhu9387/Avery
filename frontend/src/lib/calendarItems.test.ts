@@ -24,7 +24,6 @@ const task = (over: Partial<Task> = {}): Task => ({
 
 const event = (over: Partial<AveryEvent> = {}): AveryEvent => ({
   id: 7,
-  task_id: null,
   title: 'Meeting',
   start_at: '2026-12-02T09:00:00',
   end_at: '2026-12-02T10:00:00',

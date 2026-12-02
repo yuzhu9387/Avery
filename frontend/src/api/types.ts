@@ -171,8 +171,6 @@ export interface TaskViewSettingsDoc {
 
 export interface AveryEvent {
   id: number
-  /** Optional: the to-do this time was spent on (hour totals only). */
-  task_id: number | null
   /** The event's own display name — always non-empty, regardless of whether it has
    *  a linked Task. */
   title: string
@@ -404,14 +402,13 @@ export interface MonthPayload {
   days: MonthDay[]
 }
 
+/** Time spent on a task: its own planned slots that have started (every
+ *  occurrence's, for a repeating task). */
 export interface TaskStats {
   task_id: number
   minutes_this_week: number
   minutes_this_month: number
   minutes_all_time: number
-  event_count: number
-  upcoming: AveryEvent[]
-  recent: AveryEvent[]
 }
 
 export interface Evaluation {
