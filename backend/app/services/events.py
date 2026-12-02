@@ -55,11 +55,34 @@ async def get_event(session: AsyncSession, event_id: int, user_id: int) -> Event
     return (await session.scalars(stmt)).first()
 
 
-def _detach_if_routine(event: Event) -> None:
+async def _record_skip(session: AsyncSession, user_id: int, block_id: int, day) -> None:
+    """Mark (block, day) as handled by the user, idempotently: applying a routine
+    change and materializing a week will not generate that occurrence again."""
+    exists = await session.scalar(
+        select(RoutineSkip.id).where(
+            RoutineSkip.user_id == user_id,
+            RoutineSkip.routine_block_id == block_id,
+            RoutineSkip.day == day,
+        )
+    )
+    if exists is None:
+        session.add(RoutineSkip(user_id=user_id, routine_block_id=block_id, day=day))
+
+
+async def _detach_if_routine(session: AsyncSession, event: Event) -> None:
     """A routine occurrence changed on its own keeps its source and block, but
-    applying a routine change must now leave it exactly as the user left it."""
-    if event.source == EventSource.ROUTINE:
-        event.routine_detached = True
+    applying a routine change must now leave it exactly as the user left it.
+
+    Call BEFORE changing the event's times. The first detachment records a skip for
+    the day the occurrence was GENERATED on, read before anything moves: that day's
+    slot now belongs to this edited occurrence, wherever it ends up. Keying on the
+    current day instead made a moved occurrence regenerate at its old day and
+    suppress its new day's own occurrence."""
+    if event.source != EventSource.ROUTINE or event.routine_detached:
+        return
+    event.routine_detached = True
+    if event.routine_block_id is not None:
+        await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
 
 
 def _append_notes(existing: str, extra: str) -> str:
@@ -227,9 +250,9 @@ async def update_event(
         await _push_back_if_external(
             session, event, title=new_title, start_at=new_start, end_at=new_end
         )
+    await _detach_if_routine(session, event)
     for key, value in fields.items():
         setattr(event, key, value)
-    _detach_if_routine(event)
     await session.commit()
     await session.refresh(event)
     return event
@@ -246,9 +269,9 @@ async def move_event(
         session, event,
         title=event.title, start_at=new_start, end_at=new_start + duration,
     )
+    await _detach_if_routine(session, event)
     event.start_at = new_start
     event.end_at = new_start + duration
-    _detach_if_routine(event)
     await session.commit()
     await session.refresh(event)
     return event
@@ -272,23 +295,17 @@ async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bo
         # Remote first: a local delete that outlives a failed remote one would just
         # come back on the next sync looking like a bug.
         await google_calendar.push_delete(session, connection, event.external_id)
-    if event.source == EventSource.ROUTINE and event.routine_block_id is not None:
+    if (
+        event.source == EventSource.ROUTINE
+        and event.routine_block_id is not None
+        and not event.routine_detached
+    ):
         # A deletion leaves nothing to read later, so record it now: applying a
-        # routine change (and materializing the week) must not bring it back.
-        day = event.start_at.date()
-        exists = await session.scalar(
-            select(RoutineSkip.id).where(
-                RoutineSkip.user_id == event.user_id,
-                RoutineSkip.routine_block_id == event.routine_block_id,
-                RoutineSkip.day == day,
-            )
-        )
-        if exists is None:
-            session.add(
-                RoutineSkip(
-                    user_id=event.user_id, routine_block_id=event.routine_block_id, day=day
-                )
-            )
+        # routine change (and materializing the week) must not bring it back. An
+        # undetached occurrence still sits on the day it was generated for. A
+        # detached one recorded its original day when it was first changed, and its
+        # current day may belong to another occurrence, so it records nothing new.
+        await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
     await session.delete(event)
     await session.commit()
     return True
@@ -314,7 +331,7 @@ async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> 
         return event
     if event.completed_at is None:
         event.completed_at = datetime.now()
-    _detach_if_routine(event)
+    await _detach_if_routine(session, event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # An archived task stays archived: completion must not un-archive it.
@@ -341,7 +358,7 @@ async def uncomplete_event(session: AsyncSession, event_id: int, user_id: int) -
         await session.refresh(event)
         return event
     event.completed_at = None
-    _detach_if_routine(event)
+    await _detach_if_routine(session, event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # Guarded on DONE rather than "not archived": reopening a card must not drag

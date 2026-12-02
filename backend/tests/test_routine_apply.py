@@ -371,3 +371,104 @@ async def test_put_blocks_apply_on_inactive_routine_is_422(client):
     other = (await client.post("/api/routines", json={"name": "Other", "is_active": False})).json()["id"]
     resp = await client.put(f"/api/routines/{other}/blocks", json={"blocks": [], "apply": {"scope": "all"}})
     assert resp.status_code == 422
+
+
+# ------------------------------------- final-review fixes (each RED first)
+
+
+async def test_a_moved_occurrence_is_not_recreated_at_its_old_day(client, session):
+    """I1: moving Wed's Gym to Thu must leave Wed without Gym after an apply, and
+    Thu's own occurrence must still be regenerated beside the moved one."""
+    from app.services.routines import replace_blocks
+
+    uid, rid, gym, rest = await _two_weeks(client)
+    wed = (await _ids(client, gym))["2026-08-05"]
+    await client.post(f"/api/events/{wed}/move", json={"start_at": "2026-08-06T19:00:00"})
+    await replace_blocks(
+        session, rid, _req(_set(gym, rest, gym=("18:00:00", "19:00:00")), "all"), uid, date(2026, 8, 12))
+    occ = await _occ(client, gym)
+    assert "2026-08-05" not in occ
+    assert sorted(occ["2026-08-06"]) == ["18:00", "19:00"]
+
+
+async def test_deleting_a_moved_occurrence_does_not_skip_its_new_day(client, session):
+    from app.services.routines import replace_blocks
+
+    uid, rid, gym, rest = await _two_weeks(client)
+    wed = (await _ids(client, gym))["2026-08-05"]
+    await client.post(f"/api/events/{wed}/move", json={"start_at": "2026-08-06T19:00:00"})
+    await client.delete(f"/api/events/{wed}")
+    await replace_blocks(
+        session, rid, _req(_set(gym, rest, gym=("18:00:00", "19:00:00")), "all"), uid, date(2026, 8, 12))
+    occ = await _occ(client, gym)
+    assert "2026-08-05" not in occ
+    assert occ["2026-08-06"] == ["18:00"]
+
+
+async def _activate_copy(client) -> tuple[int, dict[str, int]]:
+    """A new version copying the active one's blocks (it becomes active).
+    Returns (routine_id, {task_name: block_id})."""
+    v2 = (await client.post("/api/routines", json={"name": "V2", "copy_blocks_from_active": True})).json()
+    return v2["id"], {b["task_name"]: b["id"] for b in v2["blocks"]}
+
+
+async def test_a_skip_carries_to_a_new_version_with_the_same_block(client, session):
+    """I2: a copied version has new block ids; an occurrence deleted under V1 must
+    stay deleted when V2 is applied."""
+    from app.services.routines import replace_blocks
+
+    uid, _, gym, _ = await _two_weeks(client)
+    await client.delete(f"/api/events/{(await _ids(client, gym))['2026-08-05']}")
+    v2, blocks = await _activate_copy(client)
+    await replace_blocks(
+        session, v2, _req(_set(blocks["Gym"], blocks["Rest"], gym=("18:00:00", "19:00:00")), "all"),
+        uid, date(2026, 8, 12))
+    assert "2026-08-05" not in await _occ(client, blocks["Gym"])
+
+
+async def test_an_edited_occurrence_has_no_twin_after_a_version_switch(client, session):
+    from app.services.routines import replace_blocks
+
+    uid, _, gym, _ = await _two_weeks(client)
+    thu = (await _ids(client, gym))["2026-08-06"]
+    await client.patch(f"/api/events/{thu}", json={"title": "Gym (short)"})
+    v2, blocks = await _activate_copy(client)
+    await replace_blocks(
+        session, v2, _req(_set(blocks["Gym"], blocks["Rest"], gym=("18:00:00", "19:00:00")), "all"),
+        uid, date(2026, 8, 12))
+    events = (await client.get("/api/events?start=2026-08-06T00:00:00&end=2026-08-07T00:00:00")).json()
+    gym_like = [e for e in events if e["routine_block_id"] in (gym, blocks["Gym"])]
+    assert [(e["title"], e["start_at"][11:16]) for e in gym_like] == [("Gym (short)", "09:00")]
+
+
+async def test_backfill_detaches_occurrences_completed_before_this_shipped(client, session):
+    """I3: completion was recordable before detachment existed. The migration's
+    backfill must detach and skip those rows so an "Everything" apply keeps them."""
+    import importlib.util
+    from pathlib import Path
+
+    from app.services.routines import replace_blocks
+
+    uid, rid, gym, rest = await _two_weeks(client)
+    thu_id = (await _ids(client, gym))["2026-08-06"]
+    row = await session.get(Event, thu_id)
+    row.completed_at = row.start_at          # the pre-ship state: completed, not detached
+    row.routine_detached = False
+    await session.commit()
+
+    path = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "22d8b03f48f1_routine_skips_and_detached.py"
+    spec = importlib.util.spec_from_file_location("routine_skips_migration", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    await session.run_sync(lambda s: mod.backfill_completed(s.connection()))
+    await session.commit()
+    # The backfill writes through Core, bypassing the ORM; this session keeps objects
+    # across commits (expire_on_commit=False), so drop its stale copies. In production
+    # the migration runs in its own process before the app starts.
+    session.expire_all()
+
+    await replace_blocks(
+        session, rid, _req(_set(gym, rest, gym=("18:00:00", "19:00:00")), "all"), uid, date(2026, 8, 12))
+    after = (await client.get(f"/api/events/{thu_id}")).json()
+    assert after["completed_at"] is not None and after["start_at"].endswith("09:00:00")
+    assert (await _occ(client, gym))["2026-08-06"] == ["09:00"]   # kept, no 18:00 twin

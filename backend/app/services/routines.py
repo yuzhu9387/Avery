@@ -373,18 +373,46 @@ async def _build_occurrence(
     )
 
 
-async def _skips_between(
-    session: AsyncSession, user_id: int | None, start: date, end_exclusive: date
-) -> set[tuple[int, date]]:
-    """(block id, day) pairs the user deleted, for days in [start, end_exclusive)."""
+async def _skip_matcher(
+    session: AsyncSession,
+    user_id: int | None,
+    routine: Routine,
+    start: date,
+    end_exclusive: date,
+):
+    """Whether (block, day) was deleted or changed by the user, for days in
+    [start, end_exclusive). Returns a predicate `is_skipped(block, day) -> bool`.
+
+    A skip names the block it was recorded against. Within the routine being
+    generated, match on that id. A skip recorded against ANOTHER version's block
+    also matches a block here with the same task_name. Copying a version gives
+    every block a new id, and already-generated weeks hold the old version's
+    occurrences, so an id-only match let applying a new version bring back what the
+    user deleted, or twin what they edited, under the old one. The name match is
+    deliberately cross-version only: two same-named blocks in one routine (morning
+    and afternoon "Work") must not suppress each other.
+    """
+    own_ids = {block.id for block in routine.blocks}
     rows = await session.execute(
-        select(RoutineSkip.routine_block_id, RoutineSkip.day).where(
+        select(RoutineSkip.routine_block_id, RoutineSkip.day, RoutineBlock.task_name)
+        .outerjoin(RoutineBlock, RoutineBlock.id == RoutineSkip.routine_block_id)
+        .where(
             RoutineSkip.user_id == user_id,
             RoutineSkip.day >= start,
             RoutineSkip.day < end_exclusive,
         )
     )
-    return {(block_id, day) for block_id, day in rows.all()}
+    by_id: set[tuple[int, date]] = set()
+    by_foreign_name: set[tuple[str, date]] = set()
+    for block_id, day, task_name in rows.all():
+        by_id.add((block_id, day))
+        if block_id not in own_ids and task_name is not None:
+            by_foreign_name.add((task_name, day))
+
+    def is_skipped(block: RoutineBlock, day: date) -> bool:
+        return (block.id, day) in by_id or (block.task_name, day) in by_foreign_name
+
+    return is_skipped
 
 
 async def materialize_week(
@@ -417,7 +445,7 @@ async def materialize_week(
     # An occurrence the user deleted stays deleted. A skip can only exist on a day
     # that was materialized, but if every event of that day was later deleted the
     # day reads as empty again — and must not get the skipped occurrence back.
-    skips = await _skips_between(session, user_id, monday, next_monday)
+    is_skipped = await _skip_matcher(session, user_id, routine, monday, next_monday)
 
     wanted: list[tuple[date, RoutineBlock]] = []
     for offset in range(7):
@@ -425,7 +453,7 @@ async def materialize_week(
         if day in occupied:
             continue
         for block in routine.blocks:
-            if day.isoweekday() in block.days and (block.id, day) not in skips:
+            if day.isoweekday() in block.days and not is_skipped(block, day):
                 wanted.append((day, block))
 
     tag_cache: dict[str, list[int]] = {}
@@ -572,12 +600,12 @@ async def _regenerate(
         return nothing
     in_range = set(days)
 
-    skips = await _skips_between(session, user_id, days[0], days[-1] + timedelta(days=1))
-    detached = {
-        (e.routine_block_id, e.start_at.date())
-        for e in rows
-        if e.routine_detached and e.start_at.date() in in_range
-    }
+    # A detached occurrence is kept as is (never deleted), and the skip it recorded
+    # at its ORIGINAL day keeps that day from regenerating a twin. Its current day,
+    # if it was moved, still regenerates its own occurrence.
+    is_skipped = await _skip_matcher(
+        session, user_id, routine, days[0], days[-1] + timedelta(days=1)
+    )
     deleted = 0
     for event in rows:
         if event.start_at.date() in in_range and not event.routine_detached:
@@ -590,7 +618,7 @@ async def _regenerate(
         for block in routine.blocks:
             if day.isoweekday() not in block.days:
                 continue
-            if (block.id, day) in skips or (block.id, day) in detached:
+            if is_skipped(block, day):
                 continue
             session.add(await _build_occurrence(session, block, day, user_id, tag_cache))
             created += 1

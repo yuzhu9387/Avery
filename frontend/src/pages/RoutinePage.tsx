@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useBlocker, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '../api/client'
@@ -156,6 +156,23 @@ export default function RoutinePage() {
 
   const current = draft && selected && draft.routineId === selected.id ? draft.d : null
   const dirty = current !== null && isDirty(current)
+
+  // By default the page follows whichever version is active. If something outside
+  // this page (the agent, another tab) activates another version while a draft is
+  // dirty, the next refetch would switch `selected` and the sync effect above would
+  // replace the draft without asking. So pin the selection to the routine being
+  // edited for as long as the draft is dirty, and release an automatic pin once the
+  // draft is clean again (saved or discarded) so the page resumes following.
+  const autoPinned = useRef(false)
+  useEffect(() => {
+    if (dirty && selectedId === null && selected) {
+      autoPinned.current = true
+      setSelectedId(selected.id)
+    } else if (!dirty && autoPinned.current) {
+      autoPinned.current = false
+      setSelectedId(null)
+    }
+  }, [dirty, selectedId, selected])
 
   // Every action that would drop a dirty draft asks first; nothing discards silently.
   const confirmDiscard = () => !dirty || window.confirm(LEAVE_PROMPT)

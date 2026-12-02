@@ -25,6 +25,65 @@ branch_labels = None
 depends_on = None
 
 
+def backfill_completed(connection) -> None:
+    """Detach routine occurrences completed before detachment existed.
+
+    Completing a routine occurrence was possible (through the API) before this
+    revision, and a completion is a change the user made, so "apply to everything"
+    must keep it. Unlike an edit, it is inferable after the fact: completed_at is on
+    the row. Each such row is marked detached and given the skip a detachment now
+    records, for its (block, start day).
+
+    SQLAlchemy Core rather than raw SQL so the date taken from start_at is computed
+    identically on SQLite and Postgres. Exposed for tests/test_routine_apply.py.
+    """
+    events = sa.table(
+        "events",
+        sa.column("id", sa.Integer),
+        sa.column("user_id", sa.Integer),
+        sa.column("routine_block_id", sa.Integer),
+        sa.column("start_at", sa.DateTime),
+        sa.column("completed_at", sa.DateTime),
+        sa.column("source", sa.String),
+        sa.column("routine_detached", sa.Boolean),
+    )
+    skips = sa.table(
+        "routine_skips",
+        sa.column("user_id", sa.Integer),
+        sa.column("routine_block_id", sa.Integer),
+        sa.column("day", sa.Date),
+    )
+    rows = connection.execute(
+        sa.select(events.c.id, events.c.user_id, events.c.routine_block_id, events.c.start_at)
+        .where(
+            events.c.source == "routine",
+            events.c.completed_at.is_not(None),
+            events.c.routine_detached == sa.false(),
+        )
+    ).all()
+    if not rows:
+        return
+    connection.execute(
+        sa.update(events)
+        .where(events.c.id.in_([row.id for row in rows]))
+        .values(routine_detached=True)
+    )
+    existing = {
+        (row.user_id, row.routine_block_id, row.day)
+        for row in connection.execute(
+            sa.select(skips.c.user_id, skips.c.routine_block_id, skips.c.day)
+        ).all()
+    }
+    new = []
+    for row in rows:
+        key = (row.user_id, row.routine_block_id, row.start_at.date())
+        if row.routine_block_id is not None and key not in existing:
+            existing.add(key)
+            new.append({"user_id": key[0], "routine_block_id": key[1], "day": key[2]})
+    if new:
+        connection.execute(sa.insert(skips), new)
+
+
 def upgrade() -> None:
     # A local dev server runs Base.metadata.create_all at startup, so a dev SQLite
     # database can already hold routine_skips (with its index) before this runs —
@@ -53,6 +112,7 @@ def upgrade() -> None:
                 "routine_detached", sa.Boolean(), nullable=False, server_default=sa.false()
             )
         )
+    backfill_completed(op.get_bind())
 
 
 def downgrade() -> None:
