@@ -121,9 +121,11 @@ async def move_task(task_id: int, data: TaskMove, session: AsyncSession = Depend
 
 
 @router.delete("/{task_id}", response_model=TaskOut, status_code=status.HTTP_200_OK)
-async def delete_task(task_id: int, session: AsyncSession = Depends(get_session),
+async def delete_task(task_id: int, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)):
-    task = await service.archive_task(session, task_id, user.id)
+    """Archives: tasks are never hard-deleted. `scope` reaches further along a series."""
+    task = await service.archive_task(session, task_id, user.id, scope)
     if task is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
     return task

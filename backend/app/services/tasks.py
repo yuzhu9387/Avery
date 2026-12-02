@@ -294,14 +294,25 @@ async def move_task(
     return task
 
 
-async def archive_task(session: AsyncSession, task_id: int, user_id: int) -> Task | None:
+async def archive_task(
+    session: AsyncSession,
+    task_id: int,
+    user_id: int,
+    scope: repeat_service.Scope = "this",
+    today: date | None = None,
+) -> Task | None:
     """Tasks are never hard-deleted. Events freeze onto a task and carry the minutes
     every ratio is computed from, so removing the row would silently rewrite history —
     the same reason tags archive rather than delete. Idempotent.
+
+    On an occurrence of a repeating series, `scope` "following" or "all" archives
+    more of the series (see `repeat.archive_task_series`).
     """
     task = await get_task(session, task_id, user_id)
     if task is None:
         return None
+    if task.repeat_rule_id is not None and scope != "this":
+        await repeat_service.archive_task_series(session, task, scope, today or date.today())
     task.status = TaskStatus.ARCHIVED
     await session.commit()
     await session.refresh(task)

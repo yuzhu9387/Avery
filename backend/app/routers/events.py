@@ -119,10 +119,11 @@ async def uncomplete_event(event_id: int, session: AsyncSession = Depends(get_se
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_event(event_id: int, session: AsyncSession = Depends(get_session),
+async def delete_event(event_id: int, scope: Scope = "this",
+    session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user)):
     try:
-        deleted = await service.delete_event(session, event_id, user.id)
+        deleted = await service.delete_event(session, event_id, user.id, scope)
     except PushUnsupported as exc:
         # Not a gateway problem — the edit is impossible, not merely failing now.
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))

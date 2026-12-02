@@ -486,3 +486,78 @@ async def edit_task_series(session: AsyncSession, task: Task, fields: dict, scop
         template["due_offset_days"] = offset
     rule.template = template
     await session.flush()
+
+
+# ------------------------------------------------------------------ delete / archive
+
+
+def _unlink(row) -> None:
+    """Make a surviving occurrence a standalone item."""
+    row.repeat_rule_id = None
+    row.repeat_index_date = None
+    row.repeat_detached = False
+
+
+async def _delete_rule(session: AsyncSession, rule: RepeatRule) -> None:
+    for skip in (
+        await session.scalars(select(RepeatSkip).where(RepeatSkip.repeat_rule_id == rule.id))
+    ).all():
+        await session.delete(skip)
+    await session.flush()
+    await session.delete(rule)
+
+
+def _effective(scope: Scope, row, rule: RepeatRule) -> Scope:
+    if scope == "following" and row.repeat_index_date <= rule.starts_on:
+        return "all"  # nothing precedes it
+    return scope
+
+
+async def delete_event_series(session: AsyncSession, event: Event, scope: Scope) -> None:
+    """Delete `event` and, by scope, more of its series ("following" or "all"; "this"
+    is a plain delete plus a skip, handled by the events service).
+
+    - following: the series ends the day before; every non-detached occurrence from
+      this one on is deleted, and this one whatever its state.
+    - all: every non-detached occurrence (past included) and this one are deleted,
+      then the rule; detached occurrences survive as standalone events.
+    Flushes, never commits."""
+    rule = await get_rule(session, event.repeat_rule_id)
+    scope = _effective(scope, event, rule)
+    rows = await occurrences(session, rule)
+    if scope == "following":
+        at = event.repeat_index_date
+        rule.until = at - timedelta(days=1)
+        for row in rows:
+            if row.id == event.id or (not row.repeat_detached and row.repeat_index_date >= at):
+                await session.delete(row)
+        await session.flush()
+        return
+    for row in rows:
+        if row.id == event.id or not row.repeat_detached:
+            await session.delete(row)
+        else:
+            _unlink(row)
+    await session.flush()
+    await _delete_rule(session, rule)
+    await session.flush()
+
+
+async def archive_task_series(session: AsyncSession, task: Task, scope: Scope, today: date) -> None:
+    """Archive `task` and, by scope, more of its series. Tasks are never deleted; an
+    archived occurrence keeps its slot, so nothing regenerates it.
+
+    - following: the series ends the day before; this occurrence and every
+      non-detached one after it are archived.
+    - all: this occurrence and every non-detached one, past included, are archived;
+      the series ends today.
+    Flushes, never commits."""
+    rule = await get_rule(session, task.repeat_rule_id)
+    scope = _effective(scope, task, rule)
+    at = task.repeat_index_date
+    for row in await occurrences(session, rule):
+        in_scope = scope == "all" or row.repeat_index_date >= at
+        if row.id == task.id or (in_scope and not row.repeat_detached):
+            row.status = TaskStatus.ARCHIVED
+    rule.until = at - timedelta(days=1) if scope == "following" else today
+    await session.flush()

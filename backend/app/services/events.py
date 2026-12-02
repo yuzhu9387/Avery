@@ -237,10 +237,19 @@ async def move_event(
     return event
 
 
-async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bool:
+async def delete_event(
+    session: AsyncSession, event_id: int, user_id: int, scope: repeat_service.Scope = "this"
+) -> bool:
+    """On an occurrence of a repeating series, `scope` "following" or "all" deletes
+    more of the series (see `repeat.delete_event_series`); "this" deletes only this
+    row and records a skip so it is not generated again."""
     event = await get_event(session, event_id, user_id)
     if event is None:
         return False
+    if event.repeat_rule_id is not None and scope != "this":
+        await repeat_service.delete_event_series(session, event, scope)
+        await session.commit()
+        return True
     if event.source in (EventSource.GOOGLE, EventSource.LARK) and event.external_id:
         if event.source == EventSource.LARK:
             raise google_calendar.PushUnsupported(
