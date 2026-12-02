@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { qk } from '../api/keys'
 import { createReminder, deleteReminder, listReminders, updateReminder } from '../api/reminders'
 import { errorMessage } from '../api/client'
-import type { Channel, Priority, Reminder, Task } from '../api/types'
+import type { Channel, Priority, Reminder, ReminderCreate, Task } from '../api/types'
 import { Modal } from '../components/Modal'
 import { TagChip } from '../components/TagChip'
 import { StatusBar } from '../components/StatusBar'
@@ -347,7 +347,7 @@ function RemindersSection({ taskId }: { taskId: number }) {
     onSuccess: invalidate,
   })
   const create = useMutation({
-    mutationFn: (body: Partial<Reminder>) => createReminder(body),
+    mutationFn: (body: Partial<Reminder>) => createReminder(body as ReminderCreate),
     onSuccess: invalidate,
   })
 
