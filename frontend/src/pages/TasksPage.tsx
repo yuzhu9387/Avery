@@ -16,6 +16,7 @@ import { boardFields } from '../lib/taskBoard/fields'
 import { applyFilters, applyStatus } from '../lib/taskBoard/filter'
 import { sortTasks } from '../lib/taskBoard/sort'
 import { DateView } from './taskViews/DateView'
+import { GanttView } from './taskViews/GanttView'
 import { KanbanView } from './taskViews/KanbanView'
 import { ListView } from './taskViews/ListView'
 
@@ -97,6 +98,8 @@ export default function TasksPage() {
           onFilters={(filters) => onSettings({ filters })}
           onSort={(sort) => onSettings({ sort })}
           onGroupBy={(group_by) => onSettings({ group_by })}
+          gantt={active === 'gantt' ? (viewSettings as Views['gantt']) : undefined}
+          onGantt={onSettings}
         />
       </div>
 
@@ -112,7 +115,7 @@ export default function TasksPage() {
           ) : active === 'kanban' ? (
             <KanbanView {...viewProps} settings={viewSettings as Views['kanban']} />
           ) : (
-            <p className="text-sm text-ink-faint">The {active} view is coming soon.</p>
+            <GanttView {...viewProps} settings={viewSettings as Views['gantt']} />
           )}
         </>
       )}

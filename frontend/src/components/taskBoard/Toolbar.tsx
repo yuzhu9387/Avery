@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import type { FilterCondition, SortSpec, StatusFilter, ViewName } from '../../api/types'
+import type { FilterCondition, GanttViewSettings, SortSpec, StatusFilter, ViewName } from '../../api/types'
 import type { BoardContext } from '../../lib/taskBoard/derive'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import { isActiveCondition } from '../../lib/taskBoard/filter'
-import { IconFilter, IconGear, IconGroup, IconSort, IconStatus } from '../icons'
+import { IconFilter, IconGear, IconGroup, IconSliders, IconSort, IconStatus, IconTimeline } from '../icons'
 import { FilterPanel } from './FilterPanel'
 import { FieldsPanel } from './FieldsPanel'
+import { GanttSettings } from './GanttSettings'
 import { GroupMenu } from './GroupMenu'
 import { NewTaskButton } from './NewTaskButton'
 import { Popover } from './Popover'
@@ -60,7 +61,7 @@ function MenuButton({
 
 /**
  * Right-hand toolbar: status, filter, sort, group, fields, then New Task.
- * The Gantt-only Timeline toggle and settings gear are omitted until Task 18.
+ * On the Gantt view it also carries the Timeline toggle and the Gantt settings gear.
  */
 export function Toolbar({
   view,
@@ -76,6 +77,8 @@ export function Toolbar({
   onSort,
   onGroupBy,
   onFilters,
+  gantt,
+  onGantt,
 }: {
   view: ViewName
   status: StatusFilter
@@ -92,6 +95,9 @@ export function Toolbar({
   onSort: (s: SortSpec) => void
   onGroupBy: (key: string) => void
   onFilters: (filters: FilterCondition[]) => void
+  /** The Gantt view's own settings; present only on that view. */
+  gantt?: Pick<GanttViewSettings, 'color' | 'working_days_only' | 'timeline_mode'>
+  onGantt?: (patch: Partial<GanttViewSettings>) => void
 }) {
   const activeFilters = filters.filter((c) => isActiveCondition(c, fields, ctx)).length
   return (
@@ -130,6 +136,29 @@ export function Toolbar({
       <MenuButton label="Fields" icon={<IconGear />}>
         {() => <FieldsPanel fields={fields} columns={columns} onColumns={onColumns} />}
       </MenuButton>
+      {view === 'gantt' && gantt && onGantt && (
+        <>
+          <button
+            type="button"
+            aria-label="Timeline"
+            title="Timeline mode: hide the table"
+            aria-pressed={gantt.timeline_mode}
+            onClick={() => onGantt({ timeline_mode: !gantt.timeline_mode })}
+            className={`${BTN} ${gantt.timeline_mode ? 'bg-[var(--pale)] text-ink' : ''}`}
+          >
+            <IconTimeline />
+          </button>
+          <MenuButton label="Gantt settings" icon={<IconSliders />}>
+            {() => (
+              <GanttSettings
+                color={gantt.color}
+                workingDaysOnly={gantt.working_days_only}
+                onChange={onGantt}
+              />
+            )}
+          </MenuButton>
+        </>
+      )}
       <div className="ml-2">
         <NewTaskButton />
       </div>

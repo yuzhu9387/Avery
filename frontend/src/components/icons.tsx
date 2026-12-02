@@ -196,3 +196,24 @@ export function IconGrip(props: IconProps) {
     </svg>
   )
 }
+
+/** Gantt toolbar: the Timeline-mode toggle (two offset bars). */
+export function IconTimeline(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="3.5" width="7" height="3" rx="1" />
+      <rect x="6" y="9.5" width="8" height="3" rx="1" />
+    </svg>
+  )
+}
+
+/** Gantt toolbar: display settings (two sliders), distinct from the Fields gear. */
+export function IconSliders(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M2 5h12M2 11h12" />
+      <circle cx="5.5" cy="5" r="1.5" />
+      <circle cx="10.5" cy="11" r="1.5" />
+    </svg>
+  )
+}
