@@ -7,12 +7,12 @@ from app.models.report import Report
 from app.models.rule import Rule
 from app.models.tag import Tag
 from app.models.task import Priority, Task, TaskStatus
-from app.models.routine import Routine, RoutineBlock
+from app.models.routine import Routine, RoutineBlock, RoutineSkip
 from app.models.user import AuthSession, User
 
 __all__ = [
     "Tag", "Task", "TaskStatus", "Priority", "Event", "EventSource",
-    "Rule", "Routine", "RoutineBlock", "Report", "Reminder", "Channel",
+    "Rule", "Routine", "RoutineBlock", "RoutineSkip", "Report", "Reminder", "Channel",
     "User", "AuthSession", "CalendarConnection", "AgentToken",
     "Plan", "PlanItem", "PlanCheckin",
 ]

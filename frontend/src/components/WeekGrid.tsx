@@ -292,7 +292,7 @@ export function WeekGrid({
           return (
             <div
               key={i}
-              className="sticky top-0 z-40 border-b border-l border-line bg-surface px-2 py-2 text-center"
+              className="sticky top-0 z-40 flex flex-col border-b border-l border-line bg-surface px-2 py-2 text-center"
             >
               <div className="text-[11px] uppercase tracking-wide text-ink-faint">
                 {DAY_NAMES[i]}
@@ -312,7 +312,13 @@ export function WeekGrid({
                 {d.getDate()}
               </div>
               {/* Day markers (all-day externals) live in the header: pinned to the
-               *  day itself rather than to midnight, which the grid scrolls past. */}
+               *  day itself rather than to midnight, which the grid scrolls past.
+               *  Bottom-aligned (mt-auto in a flex column): today's date is a 28px
+               *  circle against 20px plain text elsewhere, so top-flowing banners sat
+               *  8px lower under today. Header cells in a grid row share one height,
+               *  so pinning to the bottom lines every day's markers up regardless of
+               *  what sits above them. */}
+              <div className="mt-auto">
               {allDayByDay[i].map((event) => (
                 <button
                   key={`allday-${event.id}`}
@@ -332,6 +338,7 @@ export function WeekGrid({
                   {event.title}
                 </button>
               ))}
+              </div>
             </div>
           )
         })}

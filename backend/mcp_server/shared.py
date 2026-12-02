@@ -24,8 +24,11 @@ mcp = FastMCP(
         "categories, routines, rules, reminders and reports, and avery_plans / "
         "avery_plan_items for goals and multi-week plans. The calendar and "
         "the to-do list are separate: booking time for something does not, by "
-        "itself, put it on the to-do list, and finishing a to-do does not, by "
-        "itself, mark any calendar slot as having happened."
+        "itself, put it on the to-do list. The one link is a task card "
+        "(an event with kind=\"task\"): it is a to-do placed on the calendar, so "
+        "its title, notes and done-state are the to-do's own — renaming or "
+        "finishing either one changes both. A plain event that merely carries a "
+        "task_id is a separate work session and is not changed by its to-do."
     ),
 )
 

@@ -1,13 +1,16 @@
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Task, Routine, RoutineBlock
+from app.models import Event, Routine, RoutineBlock, RoutineSkip, Task
 from app.models.event import EventSource
 from app.models.task import TaskStatus
 from app.schemas.routine import (
+    ApplyScope,
+    AppliedRange,
     RoutineBlockCreate,
+    RoutineBlocksReplace,
     RoutineBlockUpdate,
     RoutineCreate,
     RoutineUpdate,
@@ -340,6 +343,78 @@ async def preview_week(
     return monday, rows
 
 
+async def _build_occurrence(
+    session: AsyncSession,
+    block: RoutineBlock,
+    day: date,
+    user_id: int | None,
+    tag_cache: dict[str, list[int]],
+) -> Event:
+    """One routine occurrence of `block` on `day`, not yet added to the session.
+
+    Shared by materializing a week and by applying a routine change, so both build
+    occurrences identically: a block crossing midnight ends the next morning, and a
+    block declaring no tags inherits its same-named task's (`_resolve_inherited_tags`).
+    """
+    start = datetime.combine(day, block.start_time)
+    end = datetime.combine(day, block.end_time)
+    if end <= start:  # crosses midnight
+        end += timedelta(days=1)
+    return Event(
+        user_id=user_id,
+        task_id=None,
+        title=block.task_name,
+        start_at=start,
+        end_at=end,
+        tag_ids=list(block.tag_ids)
+        or await _resolve_inherited_tags(session, block.task_name, tag_cache, user_id),
+        source=EventSource.ROUTINE,
+        routine_block_id=block.id,
+    )
+
+
+async def _skip_matcher(
+    session: AsyncSession,
+    user_id: int | None,
+    routine: Routine,
+    start: date,
+    end_exclusive: date,
+):
+    """Whether (block, day) was deleted or changed by the user, for days in
+    [start, end_exclusive). Returns a predicate `is_skipped(block, day) -> bool`.
+
+    A skip names the block it was recorded against. Within the routine being
+    generated, match on that id. A skip recorded against ANOTHER version's block
+    also matches a block here with the same task_name. Copying a version gives
+    every block a new id, and already-generated weeks hold the old version's
+    occurrences, so an id-only match let applying a new version bring back what the
+    user deleted, or twin what they edited, under the old one. The name match is
+    deliberately cross-version only: two same-named blocks in one routine (morning
+    and afternoon "Work") must not suppress each other.
+    """
+    own_ids = {block.id for block in routine.blocks}
+    rows = await session.execute(
+        select(RoutineSkip.routine_block_id, RoutineSkip.day, RoutineBlock.task_name)
+        .outerjoin(RoutineBlock, RoutineBlock.id == RoutineSkip.routine_block_id)
+        .where(
+            RoutineSkip.user_id == user_id,
+            RoutineSkip.day >= start,
+            RoutineSkip.day < end_exclusive,
+        )
+    )
+    by_id: set[tuple[int, date]] = set()
+    by_foreign_name: set[tuple[str, date]] = set()
+    for block_id, day, task_name in rows.all():
+        by_id.add((block_id, day))
+        if block_id not in own_ids and task_name is not None:
+            by_foreign_name.add((task_name, day))
+
+    def is_skipped(block: RoutineBlock, day: date) -> bool:
+        return (block.id, day) in by_id or (block.task_name, day) in by_foreign_name
+
+    return is_skipped
+
+
 async def materialize_week(
     session: AsyncSession, any_day: date, user_id: int | None, routine: Routine | None = None
 ) -> tuple[date, list[Event], list[date]]:
@@ -367,6 +442,10 @@ async def materialize_week(
     monday, next_monday = week_bounds(any_day)
     occupied = await _days_with_events(session, monday, next_monday, user_id)
     skipped = sorted(occupied)
+    # An occurrence the user deleted stays deleted. A skip can only exist on a day
+    # that was materialized, but if every event of that day was later deleted the
+    # day reads as empty again — and must not get the skipped occurrence back.
+    is_skipped = await _skip_matcher(session, user_id, routine, monday, next_monday)
 
     wanted: list[tuple[date, RoutineBlock]] = []
     for offset in range(7):
@@ -374,27 +453,13 @@ async def materialize_week(
         if day in occupied:
             continue
         for block in routine.blocks:
-            if day.isoweekday() in block.days:
+            if day.isoweekday() in block.days and not is_skipped(block, day):
                 wanted.append((day, block))
 
     tag_cache: dict[str, list[int]] = {}
     created: list[Event] = []
     for day, block in wanted:
-        start = datetime.combine(day, block.start_time)
-        end = datetime.combine(day, block.end_time)
-        if end <= start:  # crosses midnight
-            end += timedelta(days=1)
-        event = Event(
-            user_id=user_id,
-            task_id=None,
-            title=block.task_name,
-            start_at=start,
-            end_at=end,
-            tag_ids=list(block.tag_ids)
-            or await _resolve_inherited_tags(session, block.task_name, tag_cache, user_id),
-            source=EventSource.ROUTINE,
-            routine_block_id=block.id,
-        )
+        event = await _build_occurrence(session, block, day, user_id, tag_cache)
         session.add(event)
         created.append(event)
 
@@ -402,3 +467,159 @@ async def materialize_week(
         await session.commit()
 
     return monday, created, skipped
+
+
+# ---------------------------------------------------------------------------
+# Saving a routine draft: replace the whole block set, optionally carrying the
+# change onto already-generated weeks. One transaction — see replace_blocks.
+# Spec: docs/superpowers/specs/2026-12-01-routine-draft-apply-design.md
+
+
+class BlockSetRejected(Exception):
+    """The saved block set names a block id that is unknown, belongs to another
+    routine, or appears twice. Nothing is changed."""
+
+
+class ApplyRequiresActiveRoutine(Exception):
+    """Only the active routine has occurrences on the calendar to update."""
+
+
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+async def replace_blocks(
+    session: AsyncSession,
+    routine_id: int,
+    data: RoutineBlocksReplace,
+    user_id: int,
+    today: date,
+) -> tuple[Routine, AppliedRange | None] | None:
+    """Make `data.blocks` the routine's complete block set and, if `data.apply` is
+    given, regenerate its occurrences over that range. None if the routine is not
+    this user's.
+
+    Everything is validated before anything is written, and the replacement plus the
+    regeneration commit together: a failure part-way leaves the routine AND the
+    calendar exactly as they were, never a changed routine over an unchanged week.
+    """
+    routine = await get_routine(session, routine_id, user_id)
+    if routine is None:
+        return None
+    if data.apply is not None and not routine.is_active:
+        raise ApplyRequiresActiveRoutine()
+    existing = {block.id: block for block in routine.blocks}
+    ids = [draft.id for draft in data.blocks if draft.id is not None]
+    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    unknown = sorted({i for i in ids if i not in existing})
+    if duplicated or unknown:
+        raise BlockSetRejected(
+            f"block ids not in this routine: {unknown}; repeated: {duplicated}"
+        )
+    await tag_service.assert_tags_exist(
+        session, sorted({t for draft in data.blocks for t in draft.tag_ids}), user_id
+    )
+
+    try:
+        keep = set(ids)
+        for block in list(routine.blocks):
+            if block.id not in keep:
+                routine.blocks.remove(block)  # delete-orphan cascade removes the row
+        for draft in data.blocks:
+            fields = draft.model_dump(exclude={"id"})
+            if draft.id is None:
+                routine.blocks.append(RoutineBlock(**fields))
+            else:
+                for key, value in fields.items():
+                    setattr(existing[draft.id], key, value)
+        await session.flush()  # new blocks get their ids before occurrences cite them
+        await touch_routine(session, routine.id)
+        applied = (
+            await _regenerate(session, routine, data.apply, user_id, today)
+            if data.apply is not None
+            else None
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    await session.refresh(routine)
+    return routine, applied
+
+
+async def _regenerate(
+    session: AsyncSession,
+    routine: Routine,
+    apply: ApplyScope,
+    user_id: int,
+    today: date,
+) -> AppliedRange:
+    """Replace the routine occurrences on every day of the range that lies in an
+    already-materialized week, leaving skipped and detached occurrences alone."""
+    nothing = AppliedRange(start=None, end=None, deleted=0, created=0)
+    first, last = (
+        await session.execute(
+            select(func.min(Event.start_at), func.max(Event.start_at)).where(
+                Event.user_id == user_id, Event.source == EventSource.ROUTINE
+            )
+        )
+    ).one()
+    if apply.scope == "range":
+        start, end = apply.start, apply.end
+    elif first is None:
+        return nothing
+    elif apply.scope == "all":
+        start, end = first.date(), last.date()
+    else:  # from_today
+        start, end = today, last.date()
+    if end < start:
+        return nothing
+
+    # Every routine occurrence in the weeks the range touches — a week counts as
+    # materialized if it holds any, from any routine version.
+    window_start, window_end = _monday(start), _monday(end) + timedelta(days=7)
+    rows = list(
+        (
+            await session.scalars(
+                select(Event).where(
+                    Event.user_id == user_id,
+                    Event.source == EventSource.ROUTINE,
+                    Event.start_at >= datetime.combine(window_start, datetime.min.time()),
+                    Event.start_at < datetime.combine(window_end, datetime.min.time()),
+                )
+            )
+        ).all()
+    )
+    materialized = {_monday(e.start_at.date()) for e in rows}
+    days = [
+        start + timedelta(days=offset)
+        for offset in range((end - start).days + 1)
+        if _monday(start + timedelta(days=offset)) in materialized
+    ]
+    if not days:
+        return nothing
+    in_range = set(days)
+
+    # A detached occurrence is kept as is (never deleted), and the skip it recorded
+    # at its ORIGINAL day keeps that day from regenerating a twin. Its current day,
+    # if it was moved, still regenerates its own occurrence.
+    is_skipped = await _skip_matcher(
+        session, user_id, routine, days[0], days[-1] + timedelta(days=1)
+    )
+    deleted = 0
+    for event in rows:
+        if event.start_at.date() in in_range and not event.routine_detached:
+            await session.delete(event)
+            deleted += 1
+
+    created = 0
+    tag_cache: dict[str, list[int]] = {}
+    for day in days:
+        for block in routine.blocks:
+            if day.isoweekday() not in block.days:
+                continue
+            if is_skipped(block, day):
+                continue
+            session.add(await _build_occurrence(session, block, day, user_id, tag_cache))
+            created += 1
+    return AppliedRange(start=days[0], end=days[-1], deleted=deleted, created=created)

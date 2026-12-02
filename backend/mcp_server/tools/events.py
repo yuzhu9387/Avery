@@ -33,7 +33,7 @@ def _require(value: Any, name: str, action: str) -> Any:
 async def avery_events(
     action: Annotated[str, Field(description=f"One of: {', '.join(_ACTIONS)}.")],
     event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete.")] = None,
-    title: Annotated[str | None, Field(description='What to call this slot, e.g. "Dentist appointment".')] = None,
+    title: Annotated[str | None, Field(description='What to call this slot, e.g. "Dentist appointment". On a task card this is the to-do\'s own name.')] = None,
     start_at: Annotated[str | None, Field(description='Naive local start, "YYYY-MM-DDTHH:MM:SS". No "Z", no "+HH:MM".')] = None,
     end_at: Annotated[str | None, Field(description='Naive local end, "YYYY-MM-DDTHH:MM:SS".')] = None,
     kind: Annotated[str | None, Field(description='"event" (time you spent) or "task" (a to-do with a slot and a checkbox). Defaults to "event".')] = None,
@@ -55,7 +55,10 @@ async def avery_events(
 
     kind="task" is the exception: it creates a task CARD, a to-do that also
     occupies a slot, and Avery mints the backing Task itself. Do not also call
-    avery_tasks for it.
+    avery_tasks for it. A card's title, notes and done-state ARE its to-do's:
+    update title or notes on a card and you rename or re-note the to-do on the
+    Tasks list; complete the card and the to-do is done. Times and tag_ids stay
+    with the card. A card's title must be 1-200 characters.
 
     delete is permanent and there is no undo. Confirm with the user before
     calling it; to clear a completed slot, prefer leaving it as history.

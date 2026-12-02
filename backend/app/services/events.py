@@ -3,7 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Task
+from app.models import Event, RoutineSkip, Task
 from app.models.event import EventKind, EventSource
 from app.services import calendar_links, google_calendar
 from app.models.task import TaskStatus
@@ -55,6 +55,46 @@ async def get_event(session: AsyncSession, event_id: int, user_id: int) -> Event
     return (await session.scalars(stmt)).first()
 
 
+async def _record_skip(session: AsyncSession, user_id: int, block_id: int, day) -> None:
+    """Mark (block, day) as handled by the user, idempotently: applying a routine
+    change and materializing a week will not generate that occurrence again."""
+    exists = await session.scalar(
+        select(RoutineSkip.id).where(
+            RoutineSkip.user_id == user_id,
+            RoutineSkip.routine_block_id == block_id,
+            RoutineSkip.day == day,
+        )
+    )
+    if exists is None:
+        session.add(RoutineSkip(user_id=user_id, routine_block_id=block_id, day=day))
+
+
+async def _detach_if_routine(session: AsyncSession, event: Event) -> None:
+    """A routine occurrence changed on its own keeps its source and block, but
+    applying a routine change must now leave it exactly as the user left it.
+
+    Call BEFORE changing the event's times. The first detachment records a skip for
+    the day the occurrence was GENERATED on, read before anything moves: that day's
+    slot now belongs to this edited occurrence, wherever it ends up. Keying on the
+    current day instead made a moved occurrence regenerate at its old day and
+    suppress its new day's own occurrence."""
+    if event.source != EventSource.ROUTINE or event.routine_detached:
+        return
+    event.routine_detached = True
+    if event.routine_block_id is not None:
+        await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
+
+
+def _append_notes(existing: str, extra: str) -> str:
+    """Combine notes without losing either side. The task-card migration applies
+    the same rule in SQL, so a card's notes land on its task identically either way."""
+    if not existing:
+        return extra
+    if not extra or extra == existing:
+        return existing
+    return f"{existing}\n\n{extra}"
+
+
 async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -> Event:
     tag_ids = list(data.tag_ids)
     # Validate explicit tag ids before create_by_name can commit a new Task —
@@ -95,6 +135,13 @@ async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -
     # here: the schema requires task_id or task_name, and task_id resolves to a
     # real task above.
     title = data.title or data.task_name or (task.name if task is not None else "")
+    notes = data.notes
+    if data.kind == EventKind.TASK and task is not None:
+        # A card is the task's placement; what the to-do *is* lives on the task, so
+        # the card row keeps no copy to drift. A minted task was already named from
+        # the title above; an existing task keeps its own name.
+        task.notes = _append_notes(task.notes, data.notes)
+        title, notes = "", ""
 
     event = Event(
         user_id=user_id,
@@ -106,7 +153,7 @@ async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -
         kind=data.kind,
         source=data.source,
         routine_block_id=data.routine_block_id,
-        notes=data.notes,
+        notes=notes,
     )
     session.add(event)
     await session.commit()
@@ -178,6 +225,20 @@ async def update_event(
     elif "tag_ids" in fields:
         await assert_tags_exist(session, fields["tag_ids"], user_id)
 
+    if event.is_card and event.task is not None:
+        # A card's title and notes ARE its task's: write them there, never onto the
+        # card row. Times and tags stay on the event (tags record what the logged
+        # time counted as).
+        if "title" in fields:
+            title = fields.pop("title")
+            # The title IS the task's name, so it must meet the task's own rule
+            # (TaskUpdate.name: 1-200 chars) rather than bypass it through the card.
+            if not 1 <= len(title) <= 200:
+                raise ValueError("a task card's title must be 1-200 characters")
+            event.task.name = title
+        if "notes" in fields:
+            event.task.notes = fields.pop("notes")
+
     # Push back only when a provider-owned field actually changed. Tags, notes and
     # completion are Avery's own; pushing on those would round-trip to Google for
     # nothing — and fail the whole edit if Google hiccups on an edit it never needed.
@@ -189,6 +250,7 @@ async def update_event(
         await _push_back_if_external(
             session, event, title=new_title, start_at=new_start, end_at=new_end
         )
+    await _detach_if_routine(session, event)
     for key, value in fields.items():
         setattr(event, key, value)
     await session.commit()
@@ -207,6 +269,7 @@ async def move_event(
         session, event,
         title=event.title, start_at=new_start, end_at=new_start + duration,
     )
+    await _detach_if_routine(session, event)
     event.start_at = new_start
     event.end_at = new_start + duration
     await session.commit()
@@ -232,6 +295,17 @@ async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bo
         # Remote first: a local delete that outlives a failed remote one would just
         # come back on the next sync looking like a bug.
         await google_calendar.push_delete(session, connection, event.external_id)
+    if (
+        event.source == EventSource.ROUTINE
+        and event.routine_block_id is not None
+        and not event.routine_detached
+    ):
+        # A deletion leaves nothing to read later, so record it now: applying a
+        # routine change (and materializing the week) must not bring it back. An
+        # undetached occurrence still sits on the day it was generated for. A
+        # detached one recorded its original day when it was first changed, and its
+        # current day may belong to another occurrence, so it records nothing new.
+        await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
     await session.delete(event)
     await session.commit()
     return True
@@ -242,8 +316,22 @@ async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> 
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
+    if event.is_card and event.task is not None:
+        # A card's completion IS its task's; the card row keeps no copy. Idempotent:
+        # an already-finished task keeps its original timestamp. An archived task
+        # stays archived (completion must not un-archive it) but still records when
+        # it was finished, so the card shows done rather than ignoring the click.
+        task = event.task
+        if task.completed_at is None:
+            task.completed_at = datetime.now()
+        if task.status != TaskStatus.ARCHIVED:
+            task.status = TaskStatus.DONE
+        await session.commit()
+        await session.refresh(event)
+        return event
     if event.completed_at is None:
         event.completed_at = datetime.now()
+    await _detach_if_routine(session, event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # An archived task stays archived: completion must not un-archive it.
@@ -259,7 +347,18 @@ async def uncomplete_event(session: AsyncSession, event_id: int, user_id: int) -
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
+    if event.is_card and event.task is not None:
+        # Mirror of complete_event: reopen a done task; an archived one only loses
+        # its finish stamp and stays out of the active list.
+        task = event.task
+        task.completed_at = None
+        if task.status == TaskStatus.DONE:
+            task.status = TaskStatus.TODO
+        await session.commit()
+        await session.refresh(event)
+        return event
     event.completed_at = None
+    await _detach_if_routine(session, event)
     if event.task_id is not None:
         task = await task_service.get_task(session, event.task_id, user_id)
         # Guarded on DONE rather than "not archived": reopening a card must not drag
@@ -295,7 +394,7 @@ async def roll_over(
     not_tasks = [e.id for e in events if e.kind != EventKind.TASK]
     if not_tasks:
         raise RollOverRejected(f"not task cards, will not be moved: {not_tasks}")
-    already_done = [e.id for e in events if e.completed_at is not None]
+    already_done = [e.id for e in events if e.effective_completed_at is not None]
     if already_done:
         raise RollOverRejected(f"already complete: {already_done}")
 

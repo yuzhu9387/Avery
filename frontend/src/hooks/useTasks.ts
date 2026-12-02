@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { archiveTask, createTask, getTask, getTaskStats, listTasks, updateTask } from '../api/tasks'
+import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
 import type { Task } from '../api/types'
 
@@ -25,12 +26,16 @@ export function useCreateTask() {
   })
 }
 
+/** A task card reads its title, notes and completion from its task, so renaming a
+ *  task, editing its notes or ticking it done changes what the week grid, month and
+ *  event views show. Refreshing only the task queries left those cards stale until
+ *  the 30 s staleTime passed. invalidateCalendar already covers the task queries. */
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: Partial<Task> }) => updateTask(id, body),
     onSuccess: (_data, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })
       // Ticking a plan's to-do here completes that session in its plan.
       queryClient.invalidateQueries({ queryKey: ['plans'] })

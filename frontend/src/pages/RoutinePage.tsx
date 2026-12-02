@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useBlocker, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '../api/client'
 import type { Routine, RoutineBlock, Tag } from '../api/types'
+import { ApplyScopeDialog } from '../components/ApplyScopeDialog'
 import { BlockForm } from '../components/BlockForm'
 import { InlineText } from '../components/InlineText'
 import { Modal } from '../components/Modal'
@@ -11,16 +12,18 @@ import type { ColumnKey } from '../hooks/useRoutine'
 import {
   classifyDays,
   formatDaySet,
-  useCreateBlock,
   useCreateRoutine,
-  useDeleteBlock,
   useDeleteRoutine,
+  useReplaceBlocks,
   useRoutines,
-  useUpdateBlock,
   useUpdateRoutine,
 } from '../hooks/useRoutine'
 import { useTagMap } from '../hooks/useTags'
+import type { ScopeChoice } from '../lib/applyScope'
+import { toApplyRequest } from '../lib/applyScope'
 import { formatMinutes, parseLocal } from '../lib/datetime'
+import type { BlockFields, RoutineDraft } from '../lib/routineDraft'
+import { addBlock, draftFrom, editBlock, isDirty, removeBlock, toBlocksPayload } from '../lib/routineDraft'
 
 /**
  * The five day-groups, laid out as rows rather than columns.
@@ -66,6 +69,8 @@ function formatUpdated(stamp: string): string {
   return `${day} ${hh}:${mm}`
 }
 
+const LEAVE_PROMPT = 'Discard unsaved changes to this routine?'
+
 type ModalState =
   | { mode: 'create'; initialDays: number[] }
   | { mode: 'edit'; block: RoutineBlock }
@@ -81,12 +86,14 @@ export default function RoutinePage() {
 
   const updateRoutine = useUpdateRoutine()
   const createRoutine = useCreateRoutine()
-  const createBlock = useCreateBlock()
-  const updateBlock = useUpdateBlock()
-  const deleteBlock = useDeleteBlock()
+  // Block edits are a local draft until Save; this one mutation saves the whole set
+  // (and, for the active routine, applies it to the calendar).
+  const replaceBlocks = useReplaceBlocks()
   const deleteRoutine = useDeleteRoutine()
 
   const [modal, setModal] = useState<ModalState | null>(null)
+  const [draft, setDraft] = useState<{ routineId: number; d: RoutineDraft } | null>(null)
+  const [applyOpen, setApplyOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   // `?block=<id>` arrives from an event's "Edit routine block" link. A routine event
   // does not own its own times — the block that generated it does — so that link has
@@ -135,6 +142,59 @@ export default function RoutinePage() {
     )
   }, [blockParam, versions, setSearchParams])
 
+  // The selected routine's blocks as edited locally. Rebuilt from the server whenever
+  // the selection changes or fresh data arrives — but never over unsaved edits, so a
+  // background refetch (a rename, another tab) cannot wipe a draft in progress.
+  useEffect(() => {
+    if (!selected) return
+    setDraft((prev) =>
+      prev && prev.routineId === selected.id && isDirty(prev.d)
+        ? prev
+        : { routineId: selected.id, d: draftFrom(selected.blocks) },
+    )
+  }, [selected])
+
+  const current = draft && selected && draft.routineId === selected.id ? draft.d : null
+  const dirty = current !== null && isDirty(current)
+
+  // By default the page follows whichever version is active. If something outside
+  // this page (the agent, another tab) activates another version while a draft is
+  // dirty, the next refetch would switch `selected` and the sync effect above would
+  // replace the draft without asking. So pin the selection to the routine being
+  // edited for as long as the draft is dirty, and release an automatic pin once the
+  // draft is clean again (saved or discarded) so the page resumes following.
+  const autoPinned = useRef(false)
+  useEffect(() => {
+    if (dirty && selectedId === null && selected) {
+      autoPinned.current = true
+      setSelectedId(selected.id)
+    } else if (!dirty && autoPinned.current) {
+      autoPinned.current = false
+      setSelectedId(null)
+    }
+  }, [dirty, selectedId, selected])
+
+  // Every action that would drop a dirty draft asks first; nothing discards silently.
+  const confirmDiscard = () => !dirty || window.confirm(LEAVE_PROMPT)
+
+  // Leaving the routine page (but not changing its own ?block= param) while dirty.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty && currentLocation.pathname !== nextLocation.pathname,
+  )
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (window.confirm(LEAVE_PROMPT)) blocker.proceed()
+    else blocker.reset()
+  }, [blocker])
+  // Closing or reloading the tab while dirty.
+  useEffect(() => {
+    if (!dirty) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [dirty])
+
   const grouped = useMemo(() => {
     const map: Record<ColumnKey, RoutineBlock[]> = {
       everyday: [],
@@ -143,20 +203,23 @@ export default function RoutinePage() {
       sunday: [],
       custom: [],
     }
-    for (const block of selected?.blocks ?? []) {
+    for (const block of current?.blocks ?? selected?.blocks ?? []) {
       map[classifyDays(block.days)].push(block)
     }
     for (const key of Object.keys(map) as ColumnKey[]) {
       map[key] = [...map[key]].sort((a, b) => a.start_time.localeCompare(b.start_time))
     }
     return map
-  }, [selected])
+  }, [current, selected])
 
   const closeModal = () => {
     setModal(null)
-    createBlock.reset()
-    updateBlock.reset()
     createRoutine.reset()
+  }
+
+  const updateDraft = (next: (d: RoutineDraft) => RoutineDraft) => {
+    if (!selected || !current) return
+    setDraft({ routineId: selected.id, d: next(current) })
   }
 
   const handleSubmit = (body: Partial<RoutineBlock>) => {
@@ -164,14 +227,40 @@ export default function RoutinePage() {
     if (modal.mode === 'create') {
       // Blocks land on whichever version is on screen, not on the active one: the
       // "+" the user clicked belongs to the version they are looking at.
-      createBlock.mutate({ routineId: selected.id, body }, { onSuccess: closeModal })
+      updateDraft((d) => addBlock(d, body as BlockFields, selected.id))
     } else if (modal.mode === 'edit') {
-      updateBlock.mutate({ id: modal.block.id, body }, { onSuccess: closeModal })
+      // BlockForm submits only the changed fields on edit; merge onto the block.
+      const block = modal.block
+      updateDraft((d) => editBlock(d, block.id, { ...block, ...body }))
     }
+    closeModal()
   }
 
-  const formError = (mutation: typeof createBlock | typeof updateBlock) =>
-    mutation.error instanceof ApiError ? mutation.error.detail : null
+  const saveDraft = (choice: ScopeChoice | null) => {
+    if (!selected || !current) return
+    replaceBlocks.mutate(
+      {
+        routineId: selected.id,
+        body: { blocks: toBlocksPayload(current), apply: choice ? toApplyRequest(choice) : null },
+      },
+      {
+        onSuccess: (result) => {
+          setApplyOpen(false)
+          setDraft({ routineId: result.routine.id, d: draftFrom(result.routine.blocks) })
+        },
+      },
+    )
+  }
+
+  const onSave = () => {
+    if (!selected || replaceBlocks.isPending) return
+    // Only the active routine has occurrences on the calendar to update.
+    if (selected.is_active) setApplyOpen(true)
+    else saveDraft(null)
+  }
+
+  const saveError =
+    replaceBlocks.error instanceof ApiError ? replaceBlocks.error.detail : replaceBlocks.error ? 'Could not save.' : null
 
   const handleDeleteVersion = (id: number) => {
     setDeleteError(null)
@@ -224,6 +313,33 @@ export default function RoutinePage() {
 
   return (
     <div className="p-4 sm:p-5">
+      {dirty && (
+        <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-[var(--pale)] px-3 py-2">
+          <span className="text-sm font-medium text-ink">Unsaved changes to this routine</span>
+          <span className="flex items-center gap-2">
+            {saveError && !applyOpen && (
+              <span className="text-xs text-[var(--over)]">{saveError}</span>
+            )}
+            <button
+              type="button"
+              disabled={replaceBlocks.isPending}
+              onClick={() => selected && setDraft({ routineId: selected.id, d: draftFrom(selected.blocks) })}
+              className="rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-surface disabled:opacity-50"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              disabled={replaceBlocks.isPending}
+              onClick={onSave}
+              className="rounded-[8px] bg-surface px-3 py-1.5 text-sm font-bold text-ink transition-opacity hover:opacity-80 disabled:opacity-50"
+            >
+              {replaceBlocks.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </span>
+        </div>
+      )}
+
       <Screen
         version={selected}
         grouped={grouped}
@@ -235,7 +351,7 @@ export default function RoutinePage() {
         }
         onAdd={(presetDays) => setModal({ mode: 'create', initialDays: presetDays })}
         onEdit={(block) => setModal({ mode: 'edit', block })}
-        onDelete={(block) => deleteBlock.mutate(block.id)}
+        onDelete={(block) => updateDraft((d) => removeBlock(d, block.id))}
       />
 
       <section className="mt-5">
@@ -243,7 +359,7 @@ export default function RoutinePage() {
           <h2 className="text-sm font-semibold text-ink">Versions</h2>
           <button
             type="button"
-            onClick={() => setModal({ mode: 'newRoutine' })}
+            onClick={() => confirmDiscard() && setModal({ mode: 'newRoutine' })}
             className="shrink-0 rounded-[8px] bg-[var(--pale)] px-3 py-1.5 text-xs font-medium text-ink transition-opacity hover:opacity-80"
           >
             New routine
@@ -263,10 +379,12 @@ export default function RoutinePage() {
               deleteArmed={armedDeleteId === version.id}
               deleting={deleteRoutine.isPending && deleteRoutine.variables === version.id}
               deleteError={deleteError?.id === version.id ? deleteError.message : null}
-              onSelect={() => setSelectedId(version.id)}
+              onSelect={() => confirmDiscard() && setSelectedId(version.id)}
               onRename={(name) => updateRoutine.mutate({ id: version.id, body: { name } })}
               onNote={(note) => updateRoutine.mutate({ id: version.id, body: { note } })}
-              onActivate={() => updateRoutine.mutate({ id: version.id, body: { is_active: true } })}
+              onActivate={() =>
+                confirmDiscard() && updateRoutine.mutate({ id: version.id, body: { is_active: true } })
+              }
               onArmDelete={() => {
                 setDeleteError(null)
                 setArmedDeleteId(version.id)
@@ -301,13 +419,25 @@ export default function RoutinePage() {
           <BlockForm
             block={modal.mode === 'edit' ? modal.block : undefined}
             initialDays={modal.mode === 'create' ? modal.initialDays : undefined}
-            submitting={createBlock.isPending || updateBlock.isPending}
-            error={modal.mode === 'edit' ? formError(updateBlock) : formError(createBlock)}
+            submitting={false}
+            error={null}
             onCancel={closeModal}
             onSubmit={handleSubmit}
           />
         )}
       </Modal>
+
+      {applyOpen && (
+        <ApplyScopeDialog
+          pending={replaceBlocks.isPending}
+          error={saveError}
+          onCancel={() => {
+            setApplyOpen(false)
+            replaceBlocks.reset()
+          }}
+          onConfirm={(choice) => saveDraft(choice)}
+        />
+      )}
     </div>
   )
 }

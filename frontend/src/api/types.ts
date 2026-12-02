@@ -212,6 +212,19 @@ export interface PreviewResult {
   }[]
 }
 
+/** What saving a routine with `apply` actually touched. start/end are null when
+ *  nothing already generated fell inside the requested range. */
+export interface AppliedRange {
+  start: string | null
+  end: string | null
+  deleted: number
+  created: number
+}
+
+export interface ReplaceBlocksResult {
+  routine: Routine
+  applied: AppliedRange | null
+
 export type PlanStatus = 'draft' | 'active' | 'done'
 export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
 export type ItemKind = 'session' | 'rest'

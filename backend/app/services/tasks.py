@@ -118,7 +118,13 @@ async def update_task(
     for key, value in fields.items():
         setattr(task, key, value)
     if "status" in fields:
-        task.completed_at = datetime.now() if fields["status"] == TaskStatus.DONE else None
+        if fields["status"] == TaskStatus.DONE:
+            task.completed_at = datetime.now()
+        elif fields["status"] != TaskStatus.ARCHIVED:
+            task.completed_at = None
+        # Archiving keeps the finish stamp, exactly as archive_task (DELETE) does: a
+        # task card reads its done state from it, so clearing it here made a finished
+        # card read open again the moment its task was archived by status.
     await session.commit()
     await session.refresh(task)
     return task
