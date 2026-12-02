@@ -435,3 +435,37 @@ async def test_task_custom_fields_cannot_name_another_users_field(make_client):
     created = await b.post("/api/tasks", json={"name": "x", "custom_fields": {str(field_id): "x"}})
     assert created.status_code == 422, created.text
     assert (await b.get(f"/api/tasks/{b_task}")).json()["custom_fields"] == {}
+
+
+# ------------------------------------------------------- task view settings
+
+
+async def test_view_settings_are_per_user(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    doc = (await a.get("/api/task-view-settings")).json()
+    doc["active_view"] = "gantt"
+    doc["status"] = "completed"
+    assert (await a.put("/api/task-view-settings", json=doc)).status_code == 200
+
+    got = (await b.get("/api/task-view-settings")).json()
+    assert got["active_view"] == "list" and got["status"] == "all"
+    assert (await a.get("/api/task-view-settings")).json()["active_view"] == "gantt"
+
+
+async def test_view_settings_prune_another_users_field_reference(make_client):
+    a, b = make_client(), make_client()
+    await _signup(a, SIGNUP_A)
+    await _signup(b, SIGNUP_B)
+    field_id = (await a.post("/api/task-fields", json={"name": "Stage", "type": "text"})).json()["id"]
+    ref = f"cf:{field_id}"
+    body = {"views": {"list": {"filters": [{"field": ref, "op": "empty"}],
+                               "sort": {"key": ref}, "group_by": ref, "columns": [ref, "due"]}}}
+    r = await b.put("/api/task-view-settings", json=body)
+    assert r.status_code == 200, r.text
+    lst = r.json()["views"]["list"]
+    assert lst["filters"] == [] and lst["sort"]["key"] == "custom"
+    assert lst["group_by"] == "category" and lst["columns"] == ["due"]
+    # A's own reference is untouched
+    assert (await a.put("/api/task-view-settings", json=body)).json()["views"]["list"]["group_by"] == ref
