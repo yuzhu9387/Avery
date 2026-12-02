@@ -57,6 +57,9 @@ mcp = _AveryServer(
         "finishing either one changes both. A plain event that merely carries a "
         "task_id is a separate work session and is not changed by its to-do."
     ),
+    # Avery publishes no change notifications: don't advertise any, and don't
+    # hold open subscriptions/listen streams that would never carry one.
+    subscriptions=False,
 )
 
 _KIND_EVENT = "event"

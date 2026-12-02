@@ -243,6 +243,19 @@ async def test_modern_tool_call_returns_own_data(mcp_env):
     assert "Water the plants" in tool_text(result)
 
 
+async def test_modern_offers_no_subscriptions(mcp_env):
+    """Avery publishes no change notifications, so it must not advertise them
+    or hold a subscriptions/listen stream open (an idle stream keeps a
+    pay-per-request instance busy)."""
+    token = await _agent_token(await signed_in(mcp_env))
+    caps = (await modern_rpc(mcp_env.make(), token, "server/discover")).json()["result"]["capabilities"]
+    assert not caps["tools"].get("listChanged")
+    assert "resources" not in caps or not caps["resources"].get("subscribe")
+    r = await modern_rpc(mcp_env.make(), token, "subscriptions/listen", {"notifications": {"toolsListChanged": True}})
+    assert r.headers["content-type"].startswith("application/json"), r.headers
+    assert r.json()["error"]["code"] == -32601, r.text
+
+
 @pytest.mark.parametrize("token", [None, "nope"])
 async def test_modern_bad_token_is_401_with_resource_metadata(mcp_env, token):
     r = await modern_rpc(mcp_env.make(), token, "tools/list")
