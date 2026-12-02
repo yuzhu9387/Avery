@@ -5,8 +5,10 @@ import type { Tag } from '../api/types'
 export type QuickCreateKind = 'event' | 'task'
 import type { SlotClick } from './WeekGrid'
 import { addDays, formatLocal } from '../lib/datetime'
+import { useIsNarrow } from '../hooks/useIsNarrow'
 
 const POPOVER_WIDTH = 320
+const GHOST_CLICK_MS = 400
 const DEFAULT_DURATION_MINUTES = 60
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -50,6 +52,8 @@ export function QuickCreatePopover({
   const [endMinutes, setEndMinutes] = useState(slot.minutes + DEFAULT_DURATION_MINUTES)
   const [tagId, setTagId] = useState<number | ''>('')
   const nameRef = useRef<HTMLInputElement>(null)
+  const narrow = useIsNarrow()
+  const openedAt = useRef(performance.now())
 
   useEffect(() => nameRef.current?.focus(), [])
 
@@ -85,6 +89,12 @@ export function QuickCreatePopover({
   // when the click was near the right or bottom edge.
   const left = Math.min(slot.x + 8, window.innerWidth - POPOVER_WIDTH - 16)
   const top = Math.min(slot.y - 24, window.innerHeight - 340)
+  // On a phone: a full-width card near the top, where the keyboard cannot cover it,
+  // with 16px fields (iOS zooms the page into anything smaller on focus).
+  const placement = narrow
+    ? { left: 12, right: 12, top: 12 }
+    : { left: Math.max(16, left), top: Math.max(16, top), width: POPOVER_WIDTH }
+  const field = narrow ? 'text-base' : 'text-sm'
 
   return (
     <>
@@ -92,14 +102,21 @@ export function QuickCreatePopover({
       <div
         className="fixed z-50 p-4"
         style={{
-          left: Math.max(16, left),
-          top: Math.max(16, top),
-          width: POPOVER_WIDTH,
+          ...placement,
           background: 'var(--surface-raised)',
           borderRadius: 'var(--radius)',
           boxShadow: 'var(--shadow-card)',
         }}
         onPointerDown={(e) => e.stopPropagation()}
+        onClickCapture={(e) => {
+          // A long press opens this under a finger that is still down; the tap's
+          // trailing click can land on whatever now sits there (Cancel, a toggle).
+          // Nobody means to click a panel in its first few hundred ms.
+          if (performance.now() - openedAt.current < GHOST_CLICK_MS) {
+            e.stopPropagation()
+            e.preventDefault()
+          }
+        }}
       >
         <input
           ref={nameRef}
@@ -141,7 +158,7 @@ export function QuickCreatePopover({
           </label>
         )}
 
-        <div className="mb-3 flex items-center gap-2 text-sm" hidden={kind === 'task' && untimed}>
+        <div className={`mb-3 flex items-center gap-2 ${field}`} hidden={kind === 'task' && untimed}>
           <input
             type="time"
             step={900}
@@ -163,7 +180,7 @@ export function QuickCreatePopover({
 
         <select
           value={tagId}
-          className="mb-3 w-full rounded-[8px] px-2 py-1 text-sm"
+          className={`mb-3 w-full rounded-[8px] px-2 py-1 ${field}`}
           style={{ background: 'var(--surface)' }}
           onChange={(e) => setTagId(e.target.value === '' ? '' : Number(e.target.value))}
         >

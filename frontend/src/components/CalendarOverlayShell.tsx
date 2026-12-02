@@ -62,10 +62,18 @@ export function CalendarOverlayShell() {
   // view swapped the backdrop to the week grid and threw the user out of the month.
   const view = params.get('view') === 'month' ? 'month' : 'week'
   const week = params.get('week')
-  // Closing returns to the calendar the panel was opened from, on the same week —
-  // not to a default that quietly moves the user.
+  // The first day of a 1- or 3-day view, when the panel was opened from one.
+  const date = params.get('date')
+  // Closing returns to the calendar the panel was opened from, on the same week
+  // (and days) — not to a default that quietly moves the user.
   const close = () =>
-    navigate(view === 'month' ? '/month' : week ? `/?week=${week}` : '/')
+    navigate(
+      view === 'month'
+        ? '/month'
+        : week
+          ? `/?${new URLSearchParams(date ? { week, date } : { week })}`
+          : '/',
+    )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,9 +101,11 @@ export function CalendarOverlayShell() {
         // every page opened on top of the calendar. The overlay is the modal surface,
         // so it is the thing that must be raised; lowering the grid's sticky layers
         // would put dragged cards back on top of the header they scroll under.
-        className={['absolute inset-0 z-[60] flex flex-col', railOpen ? 'left-64' : 'left-0'].join(
-          ' ',
-        )}
+        // On a phone the rail lives in a drawer, so the panel takes the whole width.
+        className={[
+          'absolute inset-0 z-[60] flex flex-col',
+          railOpen ? 'left-0 md:left-64' : 'left-0',
+        ].join(' ')}
         style={{ background: 'var(--surface)' }}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3">

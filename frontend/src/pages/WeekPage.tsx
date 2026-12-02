@@ -17,33 +17,41 @@ import { Confetti, type Burst } from '../components/Confetti'
 import { QuickCreatePopover } from '../components/QuickCreatePopover'
 import { WeekGrid, type SlotClick } from '../components/WeekGrid'
 import { CardPopover } from '../components/CardPopover'
+import { CreateFab } from '../components/CreateFab'
+import { MiniMonth } from '../components/MiniMonth'
+import { MobileDrawer, type CalendarView } from '../components/MobileDrawer'
+import { useCalendarSpan } from '../hooks/useCalendarSpan'
+import { useDays } from '../hooks/useDays'
 import { useEventDrag } from '../hooks/useEventDrag'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useGridZoom } from '../hooks/useGridZoom'
 import { useHideRoutine } from '../hooks/useHideRoutine'
+import { useIsNarrow } from '../hooks/useIsNarrow'
 import { useTagMap, useTags } from '../hooks/useTags'
 import { useTagVisibility } from '../hooks/useTagVisibility'
 import { useExternalSync } from '../hooks/useExternalSync'
 import { useIntegrations } from '../hooks/useAuth'
-import { useWeek, useWeekRatios, weekRange } from '../hooks/useWeek'
-import { addDays, formatDate, mondayOf, parseLocal } from '../lib/datetime'
+import { useWeekRatios, weekRange } from '../hooks/useWeek'
+import {
+  dayLink,
+  defaultCreateSlot,
+  rangeTitle,
+  startShowing,
+  stepStart,
+  todayStart,
+  visibleDays,
+  visibleStart,
+  type Span,
+} from '../lib/calendarRange'
+import { addDays, formatDate, formatLocal, mondayOf, parseLocal } from '../lib/datetime'
 import { minutesToPx } from '../lib/geometry'
 import { isEventVisible } from '../lib/tagVisibility'
 
 const MONTH_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ]
-
-/** The Monday of `param`, or of today when the param is missing or unparseable.
- *  Unguarded, `?week=garbage` yields an Invalid Date that propagates into every
- *  query key and time calculation on the page. */
-function weekOf(param: string | null): Date {
-  if (param) {
-    const parsed = parseLocal(param)
-    if (!Number.isNaN(parsed.getTime())) return mondayOf(parsed)
-  }
-  return mondayOf(new Date())
-}
+/** The phone's hour-label column: "10 AM" fits; 56px would cost a column a fifth. */
+const PHONE_GUTTER_PX = 44
 
 function rangeLabel(monday: Date): string {
   const end = addDays(monday, 6)
@@ -62,29 +70,47 @@ export default function WeekPage() {
   // whatever week this page happened to be showing.
   const [params, setParams] = useSearchParams()
   const weekParam = params.get('week')
+  // The first day of the 1- and 3-day views (the week view keeps `?week`).
+  const dateParam = params.get('date')
   // `?focus=<eventId>` (from a task's Upcoming list): scroll to that event and
   // flash it once, instead of opening on 7am.
   const focusParam = params.get('focus')
-  const monday = useMemo(() => weekOf(weekParam), [weekParam])
+
+  // A phone shows 1, 3 or 7 days in a full-width grid with the rail in a drawer; a
+  // wide screen is always the week, laid out exactly as before.
+  const isNarrow = useIsNarrow()
+  const [span, setSpan] = useCalendarSpan(isNarrow)
+  const todayKey = formatDate(new Date())
+  const start = useMemo(
+    () => visibleStart(span, { date: dateParam, week: weekParam, today: new Date() }),
+    // `todayKey`: a tab left open past midnight re-resolves "today".
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [span, dateParam, weekParam, todayKey],
+  )
+  const days = useMemo(() => visibleDays(start, span), [start, span])
+  const monday = useMemo(() => mondayOf(start), [start])
 
   // `replace`, not `push`: stepping through weeks with the arrows should not fill the
   // back stack with a dozen entries. Arriving here *from* the month view is a real
-  // navigation and pushes, so Back still returns to the month.
-  const setMonday = useCallback(
-    (next: Date) => {
+  // navigation and pushes, so Back still returns to the month. `week` is always
+  // written (the rail, panels and old links read it); `date` only for 1/3 days.
+  const setStart = useCallback(
+    (next: Date, forSpan: Span = span) => {
       setParams(
         (prev) => {
           prev.set('week', formatDate(mondayOf(next)))
+          if (forSpan === 7) prev.delete('date')
+          else prev.set('date', formatDate(next))
           return prev
         },
         { replace: true },
       )
     },
-    [setParams],
+    [setParams, span],
   )
   const day = formatDate(monday)
 
-  const week = useWeek(monday)
+  const week = useDays(start, span)
   // Gated on `week` resolving first — see the comment on `useWeekRatios` for why
   // firing this in parallel can cache a false "0 minutes" snapshot.
   const ratios = useWeekRatios(monday, week.isSuccess)
@@ -118,12 +144,21 @@ export default function WeekPage() {
     .filter((c) => c.connected)
 
   const [hiddenSources, setHiddenSources] = useState<string[]>([])
-  const range = weekRange(monday)
+  // What is on screen, for the external-calendar refresh: the week, or the 1-3 days
+  // (which can straddle two weeks).
+  const range =
+    span === 7
+      ? weekRange(monday)
+      : { start: formatLocal(start), end: formatLocal(addDays(start, span)) }
   useExternalSync('google', range.start, range.end, googleConnected)
   useExternalSync('lark', range.start, range.end, larkConnected)
   const { hideRoutine, toggle: toggleHideRoutine } = useHideRoutine()
   const { create, complete, uncomplete } = useEventMutations()
   const [slot, setSlot] = useState<SlotClick | null>(null)
+  // A finger's tap on empty time only proposes: "+ New" sits there until tapped.
+  const [placeholder, setPlaceholder] = useState<SlotClick | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
 
   // A callback ref (via state) rather than a plain useRef: the grid only mounts once
   // `week.isSuccess` (see the conditional render below), so on a cold load a plain
@@ -146,10 +181,20 @@ export default function WeekPage() {
   // card swaps it.
   const [popoverId, setPopoverId] = useState<number | null>(null)
   const closePopover = useCallback(() => setPopoverId(null), [])
-  const onOpen = useCallback(
-    (item: CalendarItem) => setPopoverId((current) => (current === item.id ? null : item.id)),
-    [],
-  )
+  const onOpen = useCallback((item: CalendarItem) => {
+    setPlaceholder(null)
+    setPopoverId((current) => (current === item.id ? null : item.id))
+  }, [])
+  // Every way to quick-create that is not the mouse's (placeholder, long press, "+").
+  const openCreate = useCallback((at: SlotClick) => {
+    setPlaceholder(null)
+    setPopoverId(null)
+    setSlot(at)
+  }, [])
+  const proposeAt = useCallback((at: SlotClick) => {
+    setPopoverId(null)
+    setPlaceholder(at)
+  }, [])
   const startMove = useCallback<typeof beginMove>(
     (item, origin) => {
       setPopoverId(null)
@@ -227,8 +272,28 @@ export default function WeekPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gridEl])
 
+  const tasks = useMemo(() => week.data?.tasks ?? [], [week.data])
+  const events = useMemo(
+    () => [
+      ...(week.data?.events ?? []).map(eventItem),
+      ...gridTasks(tasks, todayKey).flatMap((t) => taskItem(t) ?? []),
+    ],
+    [week.data, tasks, todayKey],
+  )
+
   useEffect(() => {
     if (!focusParam || !gridEl || !week.isSuccess) return
+    // Focus links name only the week. On 1 or 3 days the event can be loaded yet
+    // off screen (a Friday, seen from Monday): move to its day first; this effect
+    // runs again once the grid shows it.
+    const target = events.find((e) => String(e.id) === focusParam)
+    if (target && span !== 7) {
+      const next = startShowing(parseLocal(target.start_at), start, span)
+      if (next) {
+        setStart(next)
+        return
+      }
+    }
     const el = gridEl.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(focusParam)}"]`)
     scrolledOnce.current = true
     if (el) {
@@ -257,7 +322,7 @@ export default function WeekPage() {
       { replace: true },
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, gridEl, week.isSuccess])
+  }, [focusParam, gridEl, week.isSuccess, formatDate(start)])
 
   const queryClient = useQueryClient()
   const materialize = useMutation({
@@ -267,18 +332,9 @@ export default function WeekPage() {
     onSuccess: () => invalidateCalendar(queryClient),
   })
 
-  const todayKey = formatDate(new Date())
-  const tasks = useMemo(() => week.data?.tasks ?? [], [week.data])
-  const events = useMemo(
-    () => [
-      ...(week.data?.events ?? []).map(eventItem),
-      ...gridTasks(tasks, todayKey).flatMap((t) => taskItem(t) ?? []),
-    ],
-    [week.data, tasks, todayKey],
-  )
   const strip = useMemo(
-    () => stripTasksByDay(tasks, Array.from({ length: 7 }, (_, i) => formatDate(addDays(monday, i))), todayKey),
-    [tasks, monday, todayKey],
+    () => stripTasksByDay(tasks, days.map(formatDate), todayKey),
+    [tasks, days, todayKey],
   )
   const visibleEvents = useMemo(
     () =>
@@ -302,50 +358,86 @@ export default function WeekPage() {
     if (popoverId !== null && week.isSuccess && !popoverItem) setPopoverId(null)
   }, [popoverId, popoverItem, week.isSuccess])
   const isPastWeek = monday.getTime() < mondayOf(new Date()).getTime()
-  const isEmptyPastWeek = isPastWeek && week.isSuccess && (week.data?.events.length ?? 0) === 0
+  // The "Generate from routine" offer speaks for a whole week, so it only appears
+  // on the week view.
+  const isEmptyPastWeek =
+    span === 7 && isPastWeek && week.isSuccess && (week.data?.events.length ?? 0) === 0
+
+  // Picking a day in the mini calendar always LANDS on the calendar. When a panel
+  // (Tasks/Routine/Rules/Account) is open, this page is only the backdrop — silently
+  // switching days behind the panel looks like the click did nothing, so navigate to
+  // the day itself instead.
+  const pickDay = (picked: Date) =>
+    location.pathname === '/'
+      ? setStart(span === 7 ? mondayOf(picked) : picked)
+      : navigate(dayLink(picked))
+
+  // The drawer's view switch. A new span keeps the user on the same stretch of days:
+  // the week of what they were looking at, or — going down to 1 or 3 days — today if
+  // it is in that week, else its Monday.
+  const pickView = (view: CalendarView) => {
+    if (view === 'month') {
+      navigate('/month')
+      return
+    }
+    setSpan(view)
+    setStart(
+      view === 7 ? monday : visibleStart(view, { date: null, week: formatDate(monday), today: new Date() }),
+      view,
+    )
+  }
+
+  const sidebar = (variant: 'rail' | 'drawer') => (
+    <CalendarSidebar
+      variant={variant}
+      selectedWeekStart={monday}
+      selectedDate={span === 7 ? undefined : start}
+      onPickDay={pickDay}
+      ratios={ratios}
+      view="week"
+      periodLabel="This week"
+      periodStart={weekRange(monday).start}
+      periodEnd={weekRange(monday).end}
+      tags={selectableTags}
+      externalCalendars={externalCalendars}
+      hiddenSources={hiddenSources}
+      onToggleSource={(provider) =>
+        setHiddenSources((prev) =>
+          prev.includes(provider) ? prev.filter((p) => p !== provider) : [...prev, provider],
+        )
+      }
+      hidden={hidden}
+      onToggle={toggle}
+      hideRoutine={hideRoutine}
+      onToggleHideRoutine={toggleHideRoutine}
+    />
+  )
 
   return (
     <div className="flex h-full min-h-0">
-      {railOpen && (
-        <CalendarSidebar
-          selectedWeekStart={monday}
-          // Picking a day in the mini calendar always LANDS on the week view. When a
-          // panel (Tasks/Routine/Rules/Account) is open, this page is only the
-          // backdrop — silently switching the week behind the panel looks like the
-          // click did nothing, so navigate to the week itself instead.
-          onPickDay={(day) =>
-            location.pathname === '/'
-              ? setMonday(mondayOf(day))
-              : navigate(`/?week=${formatDate(mondayOf(day))}`)
-          }
-          ratios={ratios}
-          view="week"
-          periodLabel="This week"
-          periodStart={weekRange(monday).start}
-          periodEnd={weekRange(monday).end}
-          tags={selectableTags}
-          externalCalendars={externalCalendars}
-          hiddenSources={hiddenSources}
-          onToggleSource={(provider) =>
-            setHiddenSources((prev) =>
-              prev.includes(provider)
-                ? prev.filter((p) => p !== provider)
-                : [...prev, provider],
-            )
-          }
-          hidden={hidden}
-          onToggle={toggle}
-          hideRoutine={hideRoutine}
-          onToggleHideRoutine={toggleHideRoutine}
-        />
+      {!isNarrow && railOpen && sidebar('rail')}
+      {isNarrow && (
+        <MobileDrawer open={drawerOpen} onClose={closeDrawer} active={span} onPickView={pickView}>
+          {sidebar('drawer')}
+        </MobileDrawer>
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <CalendarToolbar
-          title={rangeLabel(monday)}
-          onPrev={() => setMonday(addDays(monday, -7))}
-          onNext={() => setMonday(addDays(monday, 7))}
-          onToday={() => setMonday(mondayOf(new Date()))}
+          title={isNarrow ? rangeTitle(start, span) : rangeLabel(monday)}
+          onPrev={() => setStart(stepStart(start, span, -1))}
+          onNext={() => setStart(stepStart(start, span, 1))}
+          onToday={() => setStart(todayStart(span, new Date()))}
+          onOpenMenu={() => setDrawerOpen(true)}
+          picker={(close) => (
+            <MiniMonth
+              selectedWeekStart={monday}
+              onPick={(picked) => {
+                setStart(span === 7 ? mondayOf(picked) : picked)
+                close()
+              }}
+            />
+          )}
         />
 
         {isEmptyPastWeek && (
@@ -373,7 +465,9 @@ export default function WeekPage() {
           {week.isError && <p className="p-4 text-sm text-ink-faint">Couldn't load this week.</p>}
           {week.isSuccess && (
             <WeekGrid
-              weekStart={monday}
+              weekStart={start}
+              dayCount={span}
+              gutterPx={isNarrow ? PHONE_GUTTER_PX : undefined}
               events={visibleEvents}
               tagMap={tagMap}
               onOpen={onOpen}
@@ -381,10 +475,15 @@ export default function WeekPage() {
               onDragStart={startMove}
               onEventPointerDownResize={startResize}
               onEmptyClick={setSlot}
+              onSlotPlaceholder={proposeAt}
+              onSlotLongPress={openCreate}
+              placeholder={placeholder}
+              onPlaceholderTap={() => placeholder && openCreate(placeholder)}
               draft={draft}
               scrollRef={setGridEl}
               pxPerHour={pxPerHour}
-              columnPx={columnPx}
+              // On a phone the columns share the screen; zoom changes hour height only.
+              columnPx={isNarrow ? 0 : columnPx}
               strip={strip}
               onStripToggle={toggleTask}
               onStripOpen={(task) => navigate(`/tasks/${task.id}`)}
@@ -392,6 +491,14 @@ export default function WeekPage() {
           )}
         </div>
       </div>
+      {isNarrow && !slot && !popoverItem && (
+        <CreateFab
+          onClick={() => {
+            const at = defaultCreateSlot(days, new Date())
+            openCreate({ day: at.day, minutes: at.minutes, x: 0, y: 0 })
+          }}
+        />
+      )}
       {slot && (
         <QuickCreatePopover
           slot={slot}
