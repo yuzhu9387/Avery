@@ -6,9 +6,16 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from mcp_server.shared import _check_action, _get_client, _omit_none, mcp
+from mcp_server.shared import (
+    _check_action,
+    _get_client,
+    _omit_none,
+    _require_bare_day,
+    _require_clock_time,
+    mcp,
+)
 
-_ACTIONS = ("list", "get", "create", "update", "archive", "stats")
+_ACTIONS = ("list", "get", "create", "update", "archive", "stats", "re_plan")
 
 
 def _require(value: Any, name: str, action: str) -> Any:
@@ -28,7 +35,10 @@ async def avery_tasks(
     tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags.")] = None,
     notes: Annotated[str | None, Field(description="Free text.")] = None,
     est_minutes: Annotated[int | None, Field(description="Rough size in minutes.")] = None,
-    is_floating: Annotated[bool | None, Field(description="Whether this to-do floats free of any particular day.")] = None,
+    planned_date: Annotated[str | None, Field(description='The day to do it, "YYYY-MM-DD" -- puts the to-do on the calendar that day. Separate from due_date (the deadline).')] = None,
+    planned_time: Annotated[str | None, Field(description='Optional start time on planned_date, "HH:MM" -- gives the to-do a slot of est_minutes (default 30). Needs planned_date.')] = None,
+    task_ids: Annotated[list[int] | None, Field(description='action="re_plan": which unfinished to-dos to move.')] = None,
+    to_date: Annotated[str | None, Field(description='action="re_plan": the day to move them to, "YYYY-MM-DD".')] = None,
     include_archived: Annotated[bool | None, Field(description='action="list": include archived to-dos. Defaults to false.')] = None,
 ) -> object:
     """Create, read, change and archive to-dos.
@@ -38,13 +48,18 @@ async def avery_tasks(
     event may record which to-do its time was spent on (its task_id), for hour
     totals only.
 
+    To put a to-do on the calendar, give it planned_date (and planned_time
+    for a slot). A to-do with no planned_date is unscheduled -- that is normal.
+    due_date is the deadline and never decides where it shows. re_plan moves
+    unfinished to-dos to another day, keeping their times.
+
     There is no hard delete: action="archive" is the strongest removal Avery
     offers, and it keeps the row so historical hour totals stay honest. Set
     status="done" to complete a to-do; archive is for ones that turned out not
     to matter.
 
     Args:
-        action: One of list, get, create, update, archive, stats.
+        action: One of list, get, create, update, archive, stats, re_plan.
         task_id: Which to-do, for the single-task actions.
         name: What the to-do is.
         due_date: Due day as "YYYY-MM-DD".
@@ -53,11 +68,26 @@ async def avery_tasks(
         tag_ids: Category ids.
         notes: Free text.
         est_minutes: Rough size in minutes.
-        is_floating: Whether the to-do floats free of any particular day.
+        planned_date: The day to do it.
+        planned_time: Start time on that day, "HH:MM".
+        task_ids: Which to-dos re_plan moves.
+        to_date: The day re_plan moves them to.
         include_archived: Whether list includes archived to-dos.
     """
     _check_action(action, _ACTIONS, "avery_tasks")
     client = _get_client()
+    if planned_date is not None:
+        _require_bare_day(planned_date, "planned_date")
+    if planned_time is not None:
+        planned_time = _require_clock_time(planned_time, "planned_time")
+
+    if action == "re_plan":
+        _require(task_ids, "task_ids", action)
+        _require(to_date, "to_date", action)
+        _require_bare_day(to_date, "to_date")
+        return await client.post(
+            "/api/tasks/re-plan", json={"task_ids": task_ids, "to_date": to_date}
+        )
 
     if action == "list":
         params = _omit_none({"include_archived": include_archived})
@@ -76,7 +106,8 @@ async def avery_tasks(
         body = _omit_none({
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
-            "est_minutes": est_minutes, "is_floating": is_floating,
+            "est_minutes": est_minutes,
+            "planned_date": planned_date, "planned_time": planned_time,
         })
         return await client.post("/api/tasks", json=body)
 
@@ -85,7 +116,8 @@ async def avery_tasks(
         body = _omit_none({
             "name": name, "due_date": due_date, "status": status,
             "priority": priority, "tag_ids": tag_ids, "notes": notes,
-            "est_minutes": est_minutes, "is_floating": is_floating,
+            "est_minutes": est_minutes,
+            "planned_date": planned_date, "planned_time": planned_time,
         })
         return await client.patch(f"/api/tasks/{task_id}", json=body)
 

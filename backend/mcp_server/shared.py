@@ -24,7 +24,9 @@ mcp = FastMCP(
         "categories, routines, rules, reminders and reports. Tasks and events "
         "are peers: a task is a thing to do, an event is time on the calendar. "
         "Neither creates, renames or completes the other; an event's optional "
-        "task_id only records which to-do its time was spent on."
+        "task_id only records which to-do its time was spent on. To put a to-do "
+        "on the calendar, give it a planned_date (and planned_time for a slot) "
+        "with avery_tasks."
     ),
 )
 
@@ -105,6 +107,19 @@ def _require_bare_day(value: str, field_name: str) -> str:
             f"e.g. \"2026-08-13\"."
         ) from None
     return value
+
+
+_CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?")
+
+
+def _require_clock_time(value: str, field_name: str) -> str:
+    """Accept "HH:MM" (or "HH:MM:SS") and return "HH:MM:SS" for Avery."""
+    if not _CLOCK_RE.fullmatch(value):
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid time. Use 24-hour \"HH:MM\", "
+            f"e.g. \"14:30\"."
+        )
+    return value if len(value) == 8 else f"{value}:00"
 
 
 def _require_month_key(value: str, field_name: str) -> str:

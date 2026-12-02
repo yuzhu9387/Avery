@@ -52,3 +52,59 @@ async def test_today_works_on_events_without_kind():
     result = await avery_today(date="2026-12-02")
     assert result["schedule"][0]["title"] == "Standup"
     assert "kind" not in result["schedule"][0]
+
+
+async def test_tasks_tool_plans_a_task():
+    calls = _install(lambda r: httpx.Response(201, json={"id": 3}))
+    await avery_tasks(action="create", name="Fill form", planned_date="2026-12-03", planned_time="14:30")
+    body = calls[0][3]
+    assert body["planned_date"] == "2026-12-03"
+    assert body["planned_time"] == "14:30:00"
+    assert "is_floating" not in body
+
+
+async def test_tasks_tool_rejects_a_bad_planned_time():
+    _install(lambda r: httpx.Response(201, json={}))
+    with pytest.raises(ValueError, match="planned_time"):
+        await avery_tasks(action="create", name="x", planned_date="2026-12-03", planned_time="2pm")
+
+
+async def test_tasks_tool_re_plan():
+    calls = _install(lambda r: httpx.Response(200, json=[]))
+    await avery_tasks(action="re_plan", task_ids=[1, 2], to_date="2026-12-03")
+    assert calls[0][:2] == ("POST", "/api/tasks/re-plan")
+    assert calls[0][3] == {"task_ids": [1, 2], "to_date": "2026-12-03"}
+
+
+def test_tasks_tool_has_no_is_floating_param():
+    assert "is_floating" not in inspect.signature(avery_tasks).parameters
+
+
+async def test_today_splits_today_and_overdue_by_planned_date():
+    task = lambda i, name, **kw: {
+        "id": i, "name": name, "tag_ids": [], "notes": "", "status": "todo", "due_date": None,
+        "est_minutes": None, "priority": "normal", "planned_date": None, "planned_time": None,
+        "created_at": "2026-11-01T00:00:00", "completed_at": None, **kw,
+    }
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/events":
+            return httpx.Response(200, json=[])
+        params = dict(request.url.params)
+        if params.get("planned_from") == "2026-12-02":
+            return httpx.Response(200, json=[task(1, "Form", planned_date="2026-12-02", due_date="2026-12-01")])
+        if params.get("overdue_on") == "2026-12-02":
+            return httpx.Response(200, json=[task(2, "Late", planned_date="2026-11-28")])
+        return httpx.Response(200, json=[task(1, "Form", planned_date="2026-12-02", due_date="2026-12-01"),
+                                         task(2, "Late", planned_date="2026-11-28"), task(3, "Loose")])
+
+    _install(handler)
+    result = await avery_today(date="2026-12-02")
+    assert [t["name"] for t in result["tasks_today"]] == ["Form"]
+    assert result["tasks_today"][0]["past_due"] is True
+    assert [t["name"] for t in result["overdue"]] == ["Late"]
+    assert result["overdue"][0]["planned_date"] == "2026-11-28"
+    assert len(result["open_tasks"]) == 3
+
+
+def test_instructions_describe_peers():
+    assert "planned_date" in mcp.instructions

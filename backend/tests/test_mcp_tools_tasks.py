@@ -11,7 +11,7 @@ def _task(**over) -> dict:
     base = {
         "id": 1, "name": "Renew passport", "tag_ids": [], "notes": "",
         "status": "todo", "due_date": None, "est_minutes": None,
-        "is_floating": False, "priority": "normal",
+        "priority": "normal",
     }
     base.update(over)
     return base
