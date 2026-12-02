@@ -146,10 +146,25 @@ export default function EventDetailPage() {
     const next = displayTagIds.includes(tagId)
       ? displayTagIds.filter((t) => t !== tagId)
       : [...displayTagIds, tagId]
+    // Saved on every toggle. The draft keeps the chip lit while the request is in
+    // flight and is dropped once the server copy agrees; a failed save also drops
+    // it, so the chips fall back to what is actually stored.
     setTagIdsDraft(next)
+    saveTags.mutate(
+      { tag_ids: next },
+      { onSettled: () => setTagIdsDraft((cur) => (cur === next ? null : cur)) },
+    )
   }
 
-  const saveTagsDirty = tagIdsDraft !== null
+  const commitTimes = () => {
+    if (isRoutine) return
+    const start = parseLocal(data.start_at)
+    const end = parseLocal(data.end_at)
+    const savedStart = start.getHours() * 60 + start.getMinutes()
+    const savedEnd = end.getHours() * 60 + end.getMinutes()
+    if (startMinutes === savedStart && endMinutes === savedEnd) return
+    saveTimes.mutate(resolveDayTimeRange(day, startMinutes, endMinutes))
+  }
 
   return (
     <div className="mx-auto max-w-lg p-6">
@@ -196,40 +211,42 @@ export default function EventDetailPage() {
         <dt className="text-ink-faint">Kind</dt>
         <dd className="capitalize">{data.kind}</dd>
         <dt className="text-ink-faint">When</dt>
-        <dd className="flex flex-wrap items-center gap-2">
-          <span>{day.toDateString()}</span>
+        <dd className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
+          <span>{day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>
+          {/* Times save themselves when the field loses focus — no Save button. Saving
+           *  on every keystroke would PATCH half-typed times ("01:0") mid-edit. */}
           <input
             type="time"
             step={60}
             value={toTimeInput(startMinutes)}
+            aria-label="Start time"
             className="rounded-[8px] px-2 py-1 disabled:opacity-60"
             style={{ background: 'var(--surface)' }}
             disabled={isRoutine}
-            onChange={(e) => setStartMinutes(fromTimeInput(e.target.value))}
+            onChange={(e) => {
+              if (!e.target.value) return
+              // Keep the duration, as other calendars do: moving 1–2pm to start at 3
+              // gives 3–4pm, not a 3pm-to-2am overnight event.
+              const next = fromTimeInput(e.target.value)
+              const duration = (endMinutes - startMinutes + 1440) % 1440 || 1440
+              setStartMinutes(next)
+              setEndMinutes((next + duration) % 1440)
+            }}
+            onBlur={commitTimes}
           />
           <span className="text-ink-faint">–</span>
           <input
             type="time"
             step={60}
             value={toTimeInput(endMinutes)}
+            aria-label="End time"
             className="rounded-[8px] px-2 py-1 disabled:opacity-60"
             style={{ background: 'var(--surface)' }}
             disabled={isRoutine}
-            onChange={(e) => setEndMinutes(fromTimeInput(e.target.value))}
+            onChange={(e) => e.target.value && setEndMinutes(fromTimeInput(e.target.value))}
+            onBlur={commitTimes}
           />
-          {/* No Save button for a routine occurrence: the inputs above are disabled,
-           *  so there is never anything for it to commit. */}
-          {!isRoutine && (
-            <button
-              type="button"
-              className="rounded-[8px] px-2 py-1 text-xs font-bold disabled:opacity-50"
-              style={{ background: 'var(--pale)' }}
-              disabled={saveTimes.isPending}
-              onClick={() => saveTimes.mutate(resolveDayTimeRange(day, startMinutes, endMinutes))}
-            >
-              {saveTimes.isPending ? 'Saving…' : 'Save'}
-            </button>
-          )}
+          {saveTimes.isPending && <span className="text-xs text-ink-faint">Saving…</span>}
         </dd>
         <dt className="text-ink-faint">Categories</dt>
         <dd>
@@ -252,19 +269,6 @@ export default function EventDetailPage() {
             {tagsQuery.isSuccess && (tagsQuery.data ?? []).length === 0 && (
               <span className="text-xs text-ink-faint">No tags yet.</span>
             )}
-            {saveTagsDirty && !isRoutine && (
-              <button
-                type="button"
-                className="rounded-[8px] px-2 py-1 text-xs font-bold disabled:opacity-50"
-                style={{ background: 'var(--pale)' }}
-                disabled={saveTags.isPending}
-                onClick={() =>
-                  saveTags.mutate({ tag_ids: displayTagIds }, { onSuccess: () => setTagIdsDraft(null) })
-                }
-              >
-                {saveTags.isPending ? 'Saving…' : 'Save'}
-              </button>
-            )}
           </div>
           {saveTags.isError && (
             <p className="mt-1 text-xs" style={{ color: 'var(--over)' }}>
@@ -283,7 +287,9 @@ export default function EventDetailPage() {
             rows={3}
             readOnly={isRoutine}
             aria-readonly={isRoutine}
-            className={`w-full rounded-[8px] px-2 py-1 text-sm${isRoutine ? ' cursor-default opacity-60' : ''}`}
+            aria-label="Notes"
+            placeholder={isRoutine ? '' : 'Add notes…'}
+            className={`w-full rounded-[8px] border border-line px-2.5 py-1.5 text-sm outline-none placeholder:text-ink-faint focus:border-ink-muted${isRoutine ? ' cursor-default opacity-60' : ''}`}
             style={{ background: 'var(--surface)' }}
           />
           {saveNotes.isError && (

@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
 
 import type { RoutineBlock } from '../api/types'
-import { DAY_LABELS, diffBlock } from '../hooks/useRoutine'
+import { DAY_LABELS } from '../hooks/useRoutine'
 import { useTags } from '../hooks/useTags'
+import type { BlockFields } from '../lib/routineDraft'
 import { Field } from './Field'
 import { TagChip } from './TagChip'
 
@@ -13,88 +13,99 @@ const INPUT = 'rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm t
 const toTimeInput = (t: string) => t.slice(0, 5)
 const fromTimeInput = (t: string) => (t.length === 5 ? `${t}:00` : t)
 
-/** Create and edit share one form: pass `block` to seed the fields, diff on
- *  submit, and change the label; omit it to start blank and send the full body. */
+interface FormState {
+  days: number[]
+  startTime: string
+  endTime: string
+  taskName: string
+  tagIds: number[]
+}
+
+/** The block the form state describes, or null while it can't be one yet (no
+ *  name, no day, or a zero-length span). Only a valid block reaches the draft. */
+export function toBlockFields(s: FormState): BlockFields | null {
+  if (!s.taskName.trim() || s.days.length === 0 || s.startTime === s.endTime) return null
+  return {
+    days: [...s.days].sort((a, b) => a - b),
+    start_time: fromTimeInput(s.startTime),
+    end_time: fromTimeInput(s.endTime),
+    task_name: s.taskName.trim(),
+    tag_ids: s.tagIds,
+  }
+}
+
+/**
+ * Edits one routine block live: every change that leaves a valid block goes
+ * straight into the routine's draft through `onChange` — there is no Save here.
+ * The page-level "Save" is the one place a routine is saved and applied.
+ *
+ * Seeded once from `block` (or the defaults); the parent keys it by block so a
+ * different block gets a fresh form.
+ */
 export function BlockForm({
   block,
   initialDays,
-  onSubmit,
-  onCancel,
-  submitting = false,
-  error,
+  onChange,
 }: {
   block?: RoutineBlock
-  /** Days to preselect when creating (ignored when editing) — e.g. a column's
-   *  "+" button seeds its own canonical day set instead of always Mon–Fri. */
+  /** Days to preselect when creating (ignored when editing). */
   initialDays?: number[]
-  onSubmit: (body: Partial<RoutineBlock>) => void
-  onCancel: () => void
-  submitting?: boolean
-  /** Surfaced verbatim — e.g. `ApiError.detail` from a 422 for an unknown tag id. */
-  error?: string | null
+  onChange: (fields: BlockFields) => void
 }) {
   const tagsQuery = useTags()
   const tags = tagsQuery.data ?? []
 
-  const [days, setDays] = useState<number[]>(block?.days ?? initialDays ?? [1, 2, 3, 4, 5])
-  const [startTime, setStartTime] = useState(toTimeInput(block?.start_time ?? '09:00:00'))
-  const [endTime, setEndTime] = useState(toTimeInput(block?.end_time ?? '10:00:00'))
-  const [taskName, setTaskName] = useState(block?.task_name ?? '')
-  const [tagIds, setTagIds] = useState<number[]>(block?.tag_ids ?? [])
+  const [state, setState] = useState<FormState>(() => ({
+    days: block?.days ?? initialDays ?? [1, 2, 3, 4, 5],
+    startTime: toTimeInput(block?.start_time ?? '09:00:00'),
+    endTime: toTimeInput(block?.end_time ?? '10:00:00'),
+    taskName: block?.task_name ?? '',
+    tagIds: block?.tag_ids ?? [],
+  }))
 
-  const toggleDay = (d: number) => {
-    setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]))
+  const update = (patch: Partial<FormState>) => {
+    const next = { ...state, ...patch }
+    setState(next)
+    const fields = toBlockFields(next)
+    if (fields) onChange(fields)
   }
-  const toggleTag = (id: number) => {
-    setTagIds((prev) => (prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]))
-  }
+
+  const toggleDay = (d: number) =>
+    update({ days: state.days.includes(d) ? state.days.filter((x) => x !== d) : [...state.days, d] })
+  const toggleTag = (id: number) =>
+    update({ tagIds: state.tagIds.includes(id) ? state.tagIds.filter((t) => t !== id) : [...state.tagIds, id] })
 
   // Not an error: it's how the 23:00–07:00 rest block is stored. Equality is NOT
-  // "crosses midnight" — that used to be treated as an overnight wrap and let a
-  // fumbled block submit as a full 24-hour block, silently dominating every ratio
-  // it touched. A zero-length block is never intended, so equality is rejected below.
-  const crossesMidnight = endTime < startTime
-  const isZeroLength = endTime === startTime
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!taskName.trim() || days.length === 0 || isZeroLength) return
-
-    const next = {
-      days: [...days].sort((a, b) => a - b),
-      start_time: fromTimeInput(startTime),
-      end_time: fromTimeInput(endTime),
-      task_name: taskName.trim(),
-      tag_ids: tagIds,
-    }
-
-    if (!block) {
-      onSubmit(next)
-      return
-    }
-
-    const patch = diffBlock(block, next)
-    if (Object.keys(patch).length === 0) {
-      onCancel()
-      return
-    }
-    onSubmit(patch)
-  }
+  // "crosses midnight" — a zero-length block is never intended, so it is flagged
+  // and kept out of the draft.
+  const crossesMidnight = state.endTime < state.startTime
+  const isZeroLength = state.endTime === state.startTime
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col">
+    <div className="flex flex-col">
+      <Field label="Name">
+        <input
+          type="text"
+          value={state.taskName}
+          onChange={(e) => update({ taskName: e.target.value })}
+          placeholder="What happens in this block"
+          className={INPUT}
+          autoFocus={!block}
+        />
+      </Field>
+
       <Field label="Days">
         <div className="flex gap-1">
           {DAY_LABELS.map((label, i) => {
             const d = i + 1
-            const active = days.includes(d)
+            const active = state.days.includes(d)
             return (
               <button
                 key={d}
                 type="button"
                 onClick={() => toggleDay(d)}
                 aria-pressed={active}
-                className="rounded-[8px] px-2 py-1 text-xs font-medium transition-opacity"
+                className="rounded-[8px] px-1.5 py-1 text-xs font-medium transition-opacity"
                 style={{
                   background: active ? 'var(--pale)' : 'var(--surface)',
                   border: '1px solid var(--line)',
@@ -106,25 +117,26 @@ export function BlockForm({
             )
           })}
         </div>
-        {days.length === 0 && (
+        {state.days.length === 0 && (
           <span className="text-xs text-[var(--over)]">Pick at least one day.</span>
         )}
       </Field>
 
-      <div className="flex gap-3">
-        <Field label="Start time">
+      <div className="flex items-end gap-2">
+        <Field label="Start">
           <input
             type="time"
-            value={startTime}
-            onChange={(e) => setStartTime(e.target.value)}
+            value={state.startTime}
+            onChange={(e) => e.target.value && update({ startTime: e.target.value })}
             className={INPUT}
           />
         </Field>
-        <Field label="End time">
+        <span className="mb-5 text-ink-faint">–</span>
+        <Field label="End">
           <input
             type="time"
-            value={endTime}
-            onChange={(e) => setEndTime(e.target.value)}
+            value={state.endTime}
+            onChange={(e) => e.target.value && update({ endTime: e.target.value })}
             className={INPUT}
           />
         </Field>
@@ -140,20 +152,10 @@ export function BlockForm({
         </p>
       )}
 
-      <Field label="Task name">
-        <input
-          type="text"
-          value={taskName}
-          onChange={(e) => setTaskName(e.target.value)}
-          className={INPUT}
-          autoFocus
-        />
-      </Field>
-
-      <Field label="Tags">
+      <Field label="Category">
         <div className="flex flex-wrap gap-1.5">
           {tags.map((tag) => {
-            const active = tagIds.includes(tag.id)
+            const active = state.tagIds.includes(tag.id)
             return (
               <button
                 key={tag.id}
@@ -171,25 +173,6 @@ export function BlockForm({
           )}
         </div>
       </Field>
-
-      {error && <p className="mb-3 text-xs text-[var(--over)]">{error}</p>}
-
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-[8px] px-3 py-1.5 text-sm text-ink-muted transition-colors hover:bg-[var(--pale)]/50"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={submitting || !taskName.trim() || days.length === 0 || isZeroLength}
-          className="rounded-[8px] bg-[var(--pale)] px-3 py-1.5 text-sm font-medium text-ink transition-opacity hover:opacity-80 disabled:opacity-50"
-        >
-          {submitting ? 'Saving…' : block ? 'Save' : 'Create'}
-        </button>
-      </div>
-    </form>
+    </div>
   )
 }
