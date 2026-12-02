@@ -1,12 +1,11 @@
-from datetime import date, datetime
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, RoutineSkip, Task
-from app.models.event import EventKind, EventSource
+from app.models import Event, RoutineSkip
+from app.models.event import EventSource
 from app.services import calendar_links, google_calendar
-from app.models.task import TaskStatus
 from app.schemas.event import EventCreate, EventUpdate
 from app.services import tasks as task_service
 from app.services.tags import assert_tags_exist
@@ -14,10 +13,6 @@ from app.services.tags import assert_tags_exist
 
 class TaskNotFound(Exception):
     """Raised when create_event is given a task_id that does not exist."""
-
-
-class RollOverRejected(Exception):
-    """Raised when a roll-over request names something it may not move."""
 
 
 async def list_events(
@@ -85,75 +80,35 @@ async def _detach_if_routine(session: AsyncSession, event: Event) -> None:
         await _record_skip(session, event.user_id, event.routine_block_id, event.start_at.date())
 
 
-def _append_notes(existing: str, extra: str) -> str:
-    """Combine notes without losing either side. The task-card migration applies
-    the same rule in SQL, so a card's notes land on its task identically either way."""
-    if not existing:
-        return extra
-    if not extra or extra == existing:
-        return existing
-    return f"{existing}\n\n{extra}"
-
-
 async def create_event(session: AsyncSession, data: EventCreate, user_id: int) -> Event:
+    """An event stands on its own. `task_id`, when given, only links the to-do this
+    time was spent on (validated, never modified); `task_name` is an alias for
+    `title` and mints nothing. Tasks and events are peers — see
+    docs/superpowers/specs/2026-12-02-tasks-and-events-as-peers-design.md."""
     tag_ids = list(data.tag_ids)
-    # Validate explicit tag ids before create_by_name can commit a new Task —
-    # otherwise a typo'd tag id leaves a real Task row behind even though the event
-    # creation itself 422s.
     if tag_ids:
         await assert_tags_exist(session, tag_ids, user_id)
 
-    task: Task | None = None
+    title = (data.title or data.task_name or "").strip()
     if data.task_id is not None:
-        # Either scheduling an existing to-do (kind='event') or a kind='task' card
-        # naming a task explicitly — either way, honour the caller's task as-is.
         # Scoped lookup: naming another user's task must read as "not found".
         task = await task_service.get_task(session, data.task_id, user_id)
         if task is None:
             raise TaskNotFound(f"task {data.task_id} not found")
-    elif data.kind == EventKind.TASK:
-        # A task card is 1:1 with its Task so completion can sync without two cards
-        # fighting over one status. The freshly minted Task's due date defaults to
-        # the card's own end date — a task card is a to-do with a slot, so the
-        # slot's end is naturally when it's due, rather than leaving it undated
-        # until the user sets one by hand. The schema guarantees task_name OR
-        # title is present; fall back to title so a title-only task card names
-        # its Task after the card instead of crashing on a None name.
-        task = await task_service.create_by_name(
-            session, data.task_name or data.title, tag_ids, user_id,
-            due_date=data.end_at.date(),
-        )
-    # else: a plain event (kind='event') named without a task_id mints nothing —
-    # it carries its own title and stands on its own, task stays None.
-
-    if not tag_ids and task is not None:
-        tag_ids = list(task.tag_ids)
-
-    # title falls back to the caller's task_name, then to the resolved task's own
-    # name -- the latter covers the explicit-task_id path, which never supplies
-    # task_name at all. One of data.title/task_name/task is guaranteed non-empty
-    # here: the schema requires task_id or task_name, and task_id resolves to a
-    # real task above.
-    title = data.title or data.task_name or (task.name if task is not None else "")
-    notes = data.notes
-    if data.kind == EventKind.TASK and task is not None:
-        # A card is the task's placement; what the to-do *is* lives on the task, so
-        # the card row keeps no copy to drift. A minted task was already named from
-        # the title above; an existing task keeps its own name.
-        task.notes = _append_notes(task.notes, data.notes)
-        title, notes = "", ""
+        # Snapshot defaults, not a link: changing the task later leaves these alone.
+        title = title or task.name
+        tag_ids = tag_ids or list(task.tag_ids)
 
     event = Event(
         user_id=user_id,
-        task_id=task.id if task is not None else None,
+        task_id=data.task_id,
         title=title,
         start_at=data.start_at,
         end_at=data.end_at,
         tag_ids=tag_ids,
-        kind=data.kind,
         source=data.source,
         routine_block_id=data.routine_block_id,
-        notes=notes,
+        notes=data.notes,
     )
     session.add(event)
     await session.commit()
@@ -213,31 +168,8 @@ async def update_event(
     if new_end <= new_start:
         raise ValueError("end_at must be after start_at")
 
-    if fields.get("tag_ids") == []:
-        # A task-less plain event has nothing to inherit from; [] just stays [].
-        task = (
-            await task_service.get_task(session, event.task_id, user_id)
-            if event.task_id is not None
-            else None
-        )
-        if task is not None:
-            fields["tag_ids"] = list(task.tag_ids)
-    elif "tag_ids" in fields:
+    if fields.get("tag_ids"):
         await assert_tags_exist(session, fields["tag_ids"], user_id)
-
-    if event.is_card and event.task is not None:
-        # A card's title and notes ARE its task's: write them there, never onto the
-        # card row. Times and tags stay on the event (tags record what the logged
-        # time counted as).
-        if "title" in fields:
-            title = fields.pop("title")
-            # The title IS the task's name, so it must meet the task's own rule
-            # (TaskUpdate.name: 1-200 chars) rather than bypass it through the card.
-            if not 1 <= len(title) <= 200:
-                raise ValueError("a task card's title must be 1-200 characters")
-            event.task.name = title
-        if "notes" in fields:
-            event.task.notes = fields.pop("notes")
 
     # Push back only when a provider-owned field actually changed. Tags, notes and
     # completion are Avery's own; pushing on those would round-trip to Google for
@@ -312,32 +244,14 @@ async def delete_event(session: AsyncSession, event_id: int, user_id: int) -> bo
 
 
 async def complete_event(session: AsyncSession, event_id: int, user_id: int) -> Event | None:
-    """Idempotent: an already-complete event keeps its original timestamp."""
+    """Idempotent: an already-complete event keeps its original timestamp. Touches
+    only the event — a linked task's status is its own."""
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
-    if event.is_card and event.task is not None:
-        # A card's completion IS its task's; the card row keeps no copy. Idempotent:
-        # an already-finished task keeps its original timestamp. An archived task
-        # stays archived (completion must not un-archive it) but still records when
-        # it was finished, so the card shows done rather than ignoring the click.
-        task = event.task
-        if task.completed_at is None:
-            task.completed_at = datetime.now()
-        if task.status != TaskStatus.ARCHIVED:
-            task.status = TaskStatus.DONE
-        await session.commit()
-        await session.refresh(event)
-        return event
     if event.completed_at is None:
         event.completed_at = datetime.now()
     await _detach_if_routine(session, event)
-    if event.task_id is not None:
-        task = await task_service.get_task(session, event.task_id, user_id)
-        # An archived task stays archived: completion must not un-archive it.
-        if task is not None and task.status != TaskStatus.ARCHIVED:
-            task.status = TaskStatus.DONE
-            task.completed_at = event.completed_at
     await session.commit()
     await session.refresh(event)
     return event
@@ -347,64 +261,8 @@ async def uncomplete_event(session: AsyncSession, event_id: int, user_id: int) -
     event = await get_event(session, event_id, user_id)
     if event is None:
         return None
-    if event.is_card and event.task is not None:
-        # Mirror of complete_event: reopen a done task; an archived one only loses
-        # its finish stamp and stays out of the active list.
-        task = event.task
-        task.completed_at = None
-        if task.status == TaskStatus.DONE:
-            task.status = TaskStatus.TODO
-        await session.commit()
-        await session.refresh(event)
-        return event
     event.completed_at = None
     await _detach_if_routine(session, event)
-    if event.task_id is not None:
-        task = await task_service.get_task(session, event.task_id, user_id)
-        # Guarded on DONE rather than "not archived": reopening a card must not drag
-        # an archived task back into the active list.
-        if task is not None and task.status == TaskStatus.DONE:
-            task.status = TaskStatus.TODO
-            task.completed_at = None
     await session.commit()
     await session.refresh(event)
     return event
-
-
-async def roll_over(
-    session: AsyncSession, event_ids: list[int], to_date: date, user_id: int
-) -> list[Event]:
-    """Shift whole task cards onto another date, keeping wall-clock time and duration.
-
-    All-or-nothing on purpose: every id is validated before anything moves, so a
-    request with one bad id leaves the calendar exactly as it was. Another user's
-    event id counts as unknown — it must not even be reported as "not a task card".
-    """
-    stmt = (
-        select(Event)
-        .where(Event.id.in_(event_ids), Event.user_id == user_id)
-        .order_by(Event.start_at, Event.id)
-    )
-    events = list((await session.scalars(stmt)).all())
-
-    found = {e.id for e in events}
-    missing = [i for i in event_ids if i not in found]
-    if missing:
-        raise RollOverRejected(f"unknown event ids: {missing}")
-    not_tasks = [e.id for e in events if e.kind != EventKind.TASK]
-    if not_tasks:
-        raise RollOverRejected(f"not task cards, will not be moved: {not_tasks}")
-    already_done = [e.id for e in events if e.effective_completed_at is not None]
-    if already_done:
-        raise RollOverRejected(f"already complete: {already_done}")
-
-    for event in events:
-        # A whole-day delta, so an event that runs past midnight keeps its shape.
-        delta = to_date - event.start_at.date()
-        event.start_at = event.start_at + delta
-        event.end_at = event.end_at + delta
-
-    await session.commit()
-    for event in events:
-        await session.refresh(event)
-    return events

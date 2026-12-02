@@ -21,18 +21,13 @@ mcp = FastMCP(
         "one entity and takes an `action` naming what to do with it. Start with "
         "avery_today for \"what's going on\"; use avery_events for anything with "
         "a time slot, avery_tasks for to-dos, and the remaining tools for "
-        "categories, routines, rules, reminders and reports. The calendar and "
-        "the to-do list are separate: booking time for something does not, by "
-        "itself, put it on the to-do list. The one link is a task card "
-        "(an event with kind=\"task\"): it is a to-do placed on the calendar, so "
-        "its title, notes and done-state are the to-do's own — renaming or "
-        "finishing either one changes both. A plain event that merely carries a "
-        "task_id is a separate work session and is not changed by its to-do."
+        "categories, routines, rules, reminders and reports. Tasks and events "
+        "are peers: a task is a thing to do, an event is time on the calendar. "
+        "Neither creates, renames or completes the other; an event's optional "
+        "task_id only records which to-do its time was spent on."
     ),
 )
 
-_KIND_EVENT = "event"
-_KIND_TASK = "task"
 _SOURCE_AGENT = "agent"
 _STATUS_DONE = "done"
 _OPEN_TASK_STATUSES = {"todo", "doing"}

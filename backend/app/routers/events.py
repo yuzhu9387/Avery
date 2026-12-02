@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
-from app.schemas.event import EventCreate, EventMove, EventOut, EventRollOver, EventUpdate
+from app.schemas.event import EventCreate, EventMove, EventOut, EventUpdate
 from app.services import events as service
 from app.services.calendar_links import RefreshFailed
 from app.services.google_calendar import PushFailed, PushUnsupported
@@ -39,13 +39,11 @@ async def create_event(data: EventCreate, session: AsyncSession = Depends(get_se
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
-@router.post("/roll-over", response_model=list[EventOut])
-async def roll_over(data: EventRollOver, session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user)):
-    try:
-        return await service.roll_over(session, data.event_ids, data.to_date, user.id)
-    except service.RollOverRejected as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+@router.post("/roll-over", status_code=status.HTTP_410_GONE)
+async def roll_over():
+    """Moving unfinished to-dos is a task operation now that tasks and events are
+    peers; kept as a pointer for older clients."""
+    raise HTTPException(status.HTTP_410_GONE, "moved: POST /api/tasks/re-plan")
 
 
 @router.get("/{event_id}", response_model=EventOut)

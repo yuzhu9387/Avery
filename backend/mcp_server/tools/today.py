@@ -26,9 +26,9 @@ async def avery_today(
     Returns three separate lists -- do not merge them or treat one as a
     summary of another:
 
-    - "schedule": calendar slots for the day (meetings, appointments,
-      scheduled task cards), each with its time range, kind, and whether it's
-      already marked done. This is everything on the calendar, not the to-do
+    - "schedule": calendar events for the day (meetings, appointments, work
+      sessions), each with its time range and whether it's already marked
+      done. This is everything on the calendar, not the to-do
       list.
     - "open_tasks": to-dos with status todo or doing, regardless of whether
       they have a due date or a calendar slot at all. Most to-dos have no
@@ -56,7 +56,6 @@ async def avery_today(
             "title": e["title"],
             "start_at": e["start_at"],
             "end_at": e["end_at"],
-            "kind": e["kind"],
             "task_id": e["task_id"],
             "done": e["completed_at"] is not None,
         }

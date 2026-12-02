@@ -33,16 +33,10 @@ async def avery_tasks(
 ) -> object:
     """Create, read, change and archive to-dos.
 
-    A Task is a to-do; an Event is a slot on the calendar. They are separate
-    lists. Recording a to-do here does NOT put time on the calendar. If the
-    to-do has a task card (an avery_events entry with kind="task"), that card
-    IS this to-do on the calendar: renaming it, editing its notes or marking it
-    done here shows on the card too — there is nothing to tick off twice. Plain
-    work-session events that carry its task_id are not changed.
-    To give an EXISTING to-do a slot, use avery_events with task_id set to
-    this to-do's id. Do NOT use avery_events with kind="task" for that --
-    kind="task" mints a brand-new to-do of its own, so calling it on a to-do
-    created here produces a duplicate.
+    A Task is a thing to do; an Event is time on the calendar (avery_events).
+    They are peers: changing or finishing one never changes the other. An
+    event may record which to-do its time was spent on (its task_id), for hour
+    totals only.
 
     There is no hard delete: action="archive" is the strongest removal Avery
     offers, and it keeps the row so historical hour totals stay honest. Set

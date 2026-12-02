@@ -82,13 +82,13 @@ async def test_avery_today_shapes_a_summary_from_a_mixed_payload():
                     {
                         "id": 1, "task_id": None, "title": "Standup",
                         "start_at": "2026-08-13T09:00:00", "end_at": "2026-08-13T09:15:00",
-                        "tag_ids": [], "kind": "event", "completed_at": "2026-08-13T09:16:00",
+                        "tag_ids": [], "completed_at": "2026-08-13T09:16:00",
                         "source": "manual", "routine_block_id": None, "notes": "",
                     },
                     {
                         "id": 2, "task_id": 9, "title": "Finish report",
                         "start_at": "2026-08-13T14:00:00", "end_at": "2026-08-13T15:00:00",
-                        "tag_ids": [], "kind": "task", "completed_at": None,
+                        "tag_ids": [], "completed_at": None,
                         "source": "agent", "routine_block_id": None, "notes": "",
                     },
                 ],
