@@ -14,10 +14,17 @@ from mcp_server.shared import (
     _require_naive_local,
     mcp,
 )
+from mcp_server.repeat_params import (
+    REPEAT_DESCRIPTION,
+    SCOPE_DESCRIPTION,
+    check_scope,
+    repeat_body,
+    scope_params,
+)
 
 _ACTIONS = (
     "list", "get", "create", "update", "delete",
-    "move", "complete", "uncomplete", "roll_over",
+    "move", "complete", "uncomplete", "series", "roll_over",
 )
 
 
@@ -30,7 +37,7 @@ def _require(value: Any, name: str, action: str) -> Any:
 @mcp.tool()
 async def avery_events(
     action: Annotated[str, Field(description=f"One of: {', '.join(_ACTIONS)}.")],
-    event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete.")] = None,
+    event_id: Annotated[int | None, Field(description="Which event. Required for get, update, delete, move, complete, uncomplete, series.")] = None,
     title: Annotated[str | None, Field(description='What to call this event, e.g. "Dentist appointment". With task_id and no title, the to-do\'s name is copied once.')] = None,
     start_at: Annotated[str | None, Field(description='Naive local start, "YYYY-MM-DDTHH:MM:SS". No "Z", no "+HH:MM".')] = None,
     end_at: Annotated[str | None, Field(description='Naive local end, "YYYY-MM-DDTHH:MM:SS".')] = None,
@@ -39,6 +46,8 @@ async def avery_events(
     task_id: Annotated[int | None, Field(description="Optional: the to-do this time was spent on. Links for hour totals only; does not change the to-do. Omit unless the user explicitly ties them together.")] = None,
     start: Annotated[str | None, Field(description='action="list": window start, naive local.')] = None,
     end: Annotated[str | None, Field(description='action="list": window end, naive local.')] = None,
+    repeat: Annotated[dict[str, Any] | None, Field(description=REPEAT_DESCRIPTION)] = None,
+    scope: Annotated[str | None, Field(description=SCOPE_DESCRIPTION)] = None,
 ) -> object:
     """Create, read, change, move, complete and delete calendar events.
 
@@ -53,10 +62,23 @@ async def avery_events(
     delete is permanent and there is no undo. Confirm with the user before
     calling it; to clear a completed slot, prefer leaving it as history.
 
+    Repeating events: pass `repeat` on create to make a series (each
+    occurrence is its own event, materialized 8 weeks ahead). Routine and
+    synced (Google/Lark) events cannot repeat. On an occurrence, `scope`
+    says how far update or delete reaches: "this" (default) changes only
+    that occurrence, "following" splits the series there and changes the
+    rest, "all" changes every occurrence, past ones included. A time change
+    with "following"/"all" keeps each occurrence on its own day; moving to
+    another day is "this" only. Completion is never copied. To change the
+    pattern itself (days, interval, end date), pass `repeat` on update --
+    that always applies to the whole series; {"freq": "none"} stops it from
+    this occurrence on. action="series" lists an occurrence's next 10 and
+    last 10 siblings.
+
     Args:
         action: Which operation. One of list, get, create, update, delete,
-            move, complete, uncomplete. (roll_over moved to avery_tasks
-            action="re_plan".)
+            move, complete, uncomplete, series. (roll_over moved to
+            avery_tasks action="re_plan".)
         event_id: Which event, for the single-event actions.
         title: The event's name.
         start_at: Naive local start time.
@@ -66,8 +88,14 @@ async def avery_events(
         task_id: Optional to-do this time was spent on.
         start: Window start for list.
         end: Window end for list.
+        repeat: How the event repeats (create), or the series' new rule
+            (update); {"freq": "none"} stops it.
+        scope: this | following | all, for update and delete on an
+            occurrence of a repeating series.
     """
     _check_action(action, _ACTIONS, "avery_events")
+    check_scope(scope)
+    repeat_given, repeat_spec = repeat_body(repeat)
     client = _get_client()
 
     if start_at is not None:
@@ -103,6 +131,7 @@ async def avery_events(
             "tag_ids": tag_ids,
             "notes": notes,
             "task_id": task_id,
+            "repeat": repeat_spec,
         })
         return await client.post("/api/events", json=body)
 
@@ -112,12 +141,26 @@ async def avery_events(
             "title": title, "start_at": start_at, "end_at": end_at,
             "tag_ids": tag_ids, "notes": notes,
         })
-        return await client.patch(f"/api/events/{event_id}", json=body)
+        if not repeat_given:
+            return await client.patch(
+                f"/api/events/{event_id}", json=body, params=scope_params(scope)
+            )
+        updated = None
+        if body:
+            updated = await client.patch(
+                f"/api/events/{event_id}", json=body, params=scope_params(scope)
+            )
+        change = await client.put(f"/api/events/{event_id}/repeat", json={"repeat": repeat_spec})
+        return {"event": updated, "repeat": change} if body else change
 
     if action == "delete":
         _require(event_id, "event_id", action)
-        await client.delete(f"/api/events/{event_id}")
-        return {"deleted": event_id}
+        await client.delete(f"/api/events/{event_id}", params=scope_params(scope))
+        return _omit_none({"deleted": event_id, "scope": scope})
+
+    if action == "series":
+        _require(event_id, "event_id", action)
+        return await client.get(f"/api/events/{event_id}/series")
 
     if action == "move":
         _require(event_id, "event_id", action)
