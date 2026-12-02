@@ -87,3 +87,50 @@ async def test_get_requires_task_id():
     _install(lambda r: httpx.Response(200, json=_task()))
     with pytest.raises(ValueError, match="task_id"):
         await avery_tasks(action="get")
+
+
+async def test_create_passes_custom_fields_through():
+    calls = _install(lambda r: httpx.Response(201, json=_task()))
+    await avery_tasks(action="create", name="X", custom_fields={"3": "o_ab", "4": None})
+    assert calls[0][3] == {"name": "X", "custom_fields": {"3": "o_ab", "4": None}}
+
+
+async def test_update_passes_custom_fields_through():
+    calls = _install(lambda r: httpx.Response(200, json=_task()))
+    await avery_tasks(action="update", task_id=1, custom_fields={"3": None})
+    assert calls[0][:2] == ("PATCH", "/api/tasks/1")
+    assert calls[0][3] == {"custom_fields": {"3": None}}
+
+
+async def test_custom_fields_absent_when_not_given():
+    calls = _install(lambda r: httpx.Response(200, json=_task()))
+    await avery_tasks(action="update", task_id=1, status="done")
+    assert "custom_fields" not in calls[0][3]
+
+
+async def test_fields_action_lists_visible_definitions():
+    defs = [
+        {"id": 3, "name": "Stage", "type": "select", "sort_order": 0, "hidden": False,
+         "created_at": "x", "options": [
+             {"id": "o_ab", "name": "Open", "color": "red", "hidden": False},
+             {"id": "o_cd", "name": "Old", "color": "blue", "hidden": True}]},
+        {"id": 4, "name": "Secret", "type": "text", "sort_order": 1, "hidden": True,
+         "created_at": "x", "options": []},
+        {"id": 5, "name": "Notes", "type": "text", "sort_order": 2, "hidden": False,
+         "created_at": "x", "options": []},
+    ]
+    calls = _install(lambda r: httpx.Response(200, json=defs))
+    result = await avery_tasks(action="fields")
+    assert calls[0][:2] == ("GET", "/api/task-fields")
+    assert result == [
+        {"id": 3, "name": "Stage", "type": "select",
+         "options": [{"id": "o_ab", "name": "Open"}]},
+        {"id": 5, "name": "Notes", "type": "text", "options": []},
+    ]
+
+
+async def test_fields_action_issues_no_body_and_no_params():
+    calls = _install(lambda r: httpx.Response(200, json=[]))
+    await avery_tasks(action="fields")
+    assert calls[0][2] == {}
+    assert calls[0][3] is None

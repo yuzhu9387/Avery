@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef } from 'react'
 // away mid-click. 450ms sits just under the platform default so real double-clicks
 // land inside it, at the cost of a card opening ~0.45s after a single click.
 const DOUBLE_CLICK_MS = 450
-const MOVE_TOLERANCE_PX = 6
+export const MOVE_TOLERANCE_PX = 6
 
 /** What a drag needs from the press that started it. The React synthetic event cannot
  *  be held past its handler — `currentTarget` is nulled — so the pieces are copied out. */

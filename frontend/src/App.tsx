@@ -1,7 +1,8 @@
-import { useState } from 'react'
-import { Link, Navigate, Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, Navigate, Outlet, useNavigate } from 'react-router-dom'
 
 import { useMe } from './hooks/useAuth'
+import { popStashedNext } from './lib/safeNext'
 
 /** `railOpen` rides the outlet context so a page's own left-hand chrome
  *  (CalendarSidebar's mini-month/categories aside) can collapse in lockstep with
@@ -15,6 +16,19 @@ export interface HeaderSlot {
 export default function App() {
   const [railOpen, setRailOpen] = useState(true)
   const me = useMe()
+  const navigate = useNavigate()
+  // Where a Google/Lark sign-in that started from `/login?next=…` meant to go
+  // (the provider returns to `/`). Looked at once, on the first signed-in
+  // render, and followed with a single navigation — never kept as state the
+  // render keeps redirecting on, which would blank the app if `next` is a
+  // page inside it.
+  const [checkedStash, setCheckedStash] = useState(false)
+  useEffect(() => {
+    if (!me.data || checkedStash) return
+    setCheckedStash(true)
+    const next = popStashedNext()
+    if (next) navigate(next, { replace: true })
+  }, [me.data, checkedStash, navigate])
 
   // The AuthGate. Three states, no routes involved — a swap here is simpler and more
   // robust than an auth redirect, and it means a signed-out deep link to /tasks keeps

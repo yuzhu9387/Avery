@@ -9,6 +9,7 @@ import type { Channel, Priority, Reminder, Task } from '../api/types'
 import { Modal } from '../components/Modal'
 import { TagChip } from '../components/TagChip'
 import { StatusBar } from '../components/StatusBar'
+import { TaskFieldsSection } from '../components/taskBoard/TaskFieldsSection'
 import { useArchiveTask, useTask, useTaskStats, useUpdateTask } from '../hooks/useTasks'
 import { useTags } from '../hooks/useTags'
 import { formatDate, formatLocal, formatMinutes, formatTimeRange, mondayOf, parseLocal } from '../lib/datetime'
@@ -242,6 +243,11 @@ function TaskDetail({ taskId }: { taskId: number }) {
               : '—'}
           </dd>
         </dl>
+
+        {/* The user's own fields (from the task board), editable in place. */}
+        <div className="mt-4">
+          <TaskFieldsSection task={task} />
+        </div>
 
         {(upcoming.length > 0 || recent.length > 0) && (
           <div className="mt-4 grid grid-cols-2 gap-6">

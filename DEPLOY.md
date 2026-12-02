@@ -277,6 +277,94 @@ docstring ("Lark delivery is wired in during Plan 3"). Wiring up Cloud
 Scheduler makes the sweep run on a real cadence in production; it doesn't by
 itself make the sweep do anything more than it already did.
 
+## 8. Remote MCP server (AI agents)
+
+The same service serves Avery's MCP tools at `/mcp`, with Avery as the OAuth
+authorization server, so Claude (web, desktop, iOS, Android), Claude Code,
+ChatGPT, Cursor and headless bots can connect without anything running on
+your own machine (see README → "Connect an AI agent"). It is off until you
+give it the public origin:
+
+```bash
+gcloud run services update avery --region=REGION \
+  --update-env-vars=PUBLIC_BASE_URL=https://avery.dodofamily.com
+```
+
+Use `--update-env-vars`, not `--set-env-vars`: the latter replaces every
+variable on the service. `PUBLIC_BASE_URL` is the OAuth issuer, compared
+character for character by clients — no trailing slash, and exactly the
+origin users reach (the custom domain, not the `*.run.app` URL).
+`OAUTH_REDIRECT_BASE` must be the same origin (it already is in
+production): the consent page lives at `{OAUTH_REDIRECT_BASE}/connect`.
+
+The migration (`5c1e0a7b3d92`) adds the OAuth tables and runs on start, as
+usual.
+
+Optional settings, all with working defaults:
+
+| Variable | Default | When to set it |
+|---|---|---|
+| `MCP_ALLOWED_HOSTS` | the host of `PUBLIC_BASE_URL` | the proxy rewrites `Host` (see the smoke test) |
+| `MCP_CLIENT_METADATA_HOSTS` | any public host | to accept client metadata documents only from listed hosts, e.g. `claude.ai,claude.com` |
+| `MCP_ACCESS_TOKEN_TTL_SECONDS` | `3600` | shorter on a first deploy to watch a refresh happen |
+
+Comma-separated values clash with gcloud's own separator; use its custom
+delimiter: `--update-env-vars='^;^MCP_ALLOWED_HOSTS=a.example,b.example'`.
+
+### Cloudflare in front
+
+Remote clients call `/mcp`, `/oauth/*` and `/.well-known/*` from their
+vendors' servers, not from your browser (Anthropic's range is
+`160.79.104.0/21`). Make sure no WAF, Bot Fight Mode or rate-limit rule
+challenges those paths, and that nothing redirects them to another host
+(a cross-host redirect drops the `Authorization` header). Discovery
+documents are JSON with `Cache-Control: no-store`; nothing there needs
+caching.
+
+### Smoke test
+
+```bash
+curl -s https://avery.dodofamily.com/.well-known/oauth-authorization-server
+curl -s https://avery.dodofamily.com/.well-known/oauth-protected-resource/mcp
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://avery.dodofamily.com/mcp
+```
+
+- The two documents must be JSON (not the app's HTML), with `issuer`
+  exactly `https://avery.dodofamily.com` and `resource` exactly
+  `https://avery.dodofamily.com/mcp`.
+- `POST /mcp` without a token must be `401`, with a `WWW-Authenticate`
+  header naming the resource metadata URL. A `421` means the proxy rewrites
+  `Host`: set `MCP_ALLOWED_HOSTS` to the host that arrives. A `404` means
+  `PUBLIC_BASE_URL` is not set.
+- With a token from Account → AI agents & apps, a tools listing must work:
+
+```bash
+curl -s -X POST https://avery.dodofamily.com/mcp \
+  -H "Authorization: Bearer $AVERY_TOKEN" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+`min-instances` can stay 0. A cold start runs the migrations first, so the
+first discovery request of a new connection can come close to a client's
+10-second limit; if **Connect** fails once, try again. Token refreshes never
+wait on an outside fetch.
+
+### First real connection
+
+Some client behaviour can only be checked live:
+
+1. Add the custom connector on claude.ai (README → "Connect an AI agent") and
+   approve. Claude should use the "published identity" (client ID metadata
+   document) option; if that fails, edit the connector and choose
+   **Register automatically**.
+2. The connector shows up in the iOS / Android app; a tool call there works.
+3. After an hour (or the shorter TTL you set), tools still work: the refresh
+   happened. **Account → AI agents & apps** shows Claude with a recent "last
+   used" date.
+4. Optionally, connect Claude Code (`claude mcp add --transport http …`) to
+   exercise a loopback redirect.
+
 ## Rough monthly cost
 
 For one user, light traffic:

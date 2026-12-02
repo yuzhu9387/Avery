@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, Time
+from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -43,3 +43,13 @@ class Task(Base):
         DateTime, default=datetime.now, nullable=False
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Manual order within the user's list; reordering is a modification, so it bumps
+    # updated_at like any other edit.
+    sort_order: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Values of the user's custom fields, keyed by TaskField id (as a string).
+    custom_fields: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # onupdate means every ORM write of a task row bumps this, whichever code path
+    # (PATCH, card completion, archive, reorder) made it.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )

@@ -6,7 +6,7 @@ borrowing an event (a kind="task" card). See
 docs/superpowers/specs/2026-12-02-tasks-and-events-as-peers-design.md.
 
 Revision ID: a1c4e7d2b9f0
-Revises: 22d8b03f48f1
+Revises: 5c1e0a7b3d92
 """
 
 import sqlalchemy as sa
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a1c4e7d2b9f0"
-down_revision = "22d8b03f48f1"
+down_revision = "5c1e0a7b3d92"
 branch_labels = None
 depends_on = None
 

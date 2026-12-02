@@ -145,10 +145,29 @@ def _require_configured_or_501(provider: str) -> dict:
     return spec
 
 
+# Binds a sign-in round-trip to the browser that started it (see
+# oauth_service.StateEntry.browser_nonce). Scoped to the OAuth routes: nothing
+# else needs to see it. SameSite=Lax still sends it on the top-level GET back
+# from the provider, which is the one request that must carry it.
+OAUTH_NONCE_COOKIE = "avery_oauth_nonce"
+OAUTH_NONCE_COOKIE_PATH = "/api/auth/oauth"
+
+
 @router.get("/oauth/{provider}/start")
-async def oauth_start(provider: str) -> dict:
+async def oauth_start(provider: str, request: Request, response: Response) -> dict:
     _require_configured_or_501(provider)
-    return {"authorize_url": oauth_service.build_authorize_url(provider)}
+    # Reuse the nonce this browser already holds, so two sign-in tabs opened
+    # side by side both still complete.
+    nonce = request.cookies.get(OAUTH_NONCE_COOKIE) or oauth_service.new_browser_nonce()
+    response.set_cookie(
+        OAUTH_NONCE_COOKIE,
+        nonce,
+        httponly=True,
+        samesite="lax",
+        path=OAUTH_NONCE_COOKIE_PATH,
+        max_age=oauth_service.STATE_TTL_SECONDS,
+    )
+    return {"authorize_url": oauth_service.build_authorize_url(provider, nonce)}
 
 
 @router.get("/oauth/{provider}/callback")
@@ -160,9 +179,10 @@ async def oauth_callback(
     db: AsyncSession = Depends(get_session),
 ):
     spec = _require_configured_or_501(provider)
-    purpose = oauth_service.consume_state(state)
-    if purpose is None:
+    entry = oauth_service.consume_state(state)
+    if entry is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid or expired state")
+    purpose = entry.purpose
     base = settings.oauth_redirect_base.rstrip("/")
 
     # One registered redirect_uri serves two different consents; the purpose burned
@@ -179,6 +199,15 @@ async def oauth_callback(
             # useless without an account to attach them to.
             return RedirectResponse(
                 f"{base}/login?calendar_error=signed_out",
+                status_code=status.HTTP_302_FOUND,
+            )
+        if resolved[1].id != entry.user_id:
+            # The consent was started by a different account. This is the shape of
+            # OAuth login CSRF: the callback URL was carried into this browser by
+            # someone else (see oauth_service.StateEntry). Refuse before the code is
+            # even redeemed: no tokens stored, no sign-in method attached.
+            return RedirectResponse(
+                f"{base}/account?calendar_error=wrong_account",
                 status_code=status.HTTP_302_FOUND,
             )
         try:
@@ -204,6 +233,16 @@ async def oauth_callback(
 
         return RedirectResponse(
             f"{base}/account?connected={provider}", status_code=status.HTTP_302_FOUND
+        )
+
+    if not oauth_service.state_matches_browser(
+        entry, request.cookies.get(OAUTH_NONCE_COOKIE)
+    ):
+        # A sign-in this browser never started: someone else's callback URL was
+        # carried here. Following it would sign this browser into THEIR account.
+        # Leave whatever session this browser has untouched.
+        return RedirectResponse(
+            f"{base}/login?oauth_error=wrong_browser", status_code=status.HTTP_302_FOUND
         )
 
     try:
@@ -374,7 +413,7 @@ async def authorize_calendar(provider: str, user: User = Depends(get_cookie_user
             status.HTTP_404_NOT_FOUND, f"{provider} has no calendar integration"
         )
     _require_configured_or_501(provider)
-    return {"authorize_url": oauth_service.build_calendar_authorize_url(provider)}
+    return {"authorize_url": oauth_service.build_calendar_authorize_url(provider, user.id)}
 
 
 @integrations_router.delete("/{provider}/calendar", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 
-import { archiveTask, createTask, getTask, getTaskStats, listTasks, updateTask } from '../api/tasks'
+import {
+  archiveTask,
+  createTask,
+  getTask,
+  getTaskStats,
+  listTasks,
+  moveTask,
+  updateTask,
+} from '../api/tasks'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
-import type { Task } from '../api/types'
+import type { Task, TaskPatch } from '../api/types'
 
 export function useTasks(params?: Record<string, unknown>) {
   return useQuery({ queryKey: qk.tasks(params), queryFn: () => listTasks(params) })
@@ -28,7 +36,7 @@ export function afterTaskCreated(queryClient: QueryClient): void {
 export function useCreateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: Partial<Task>) => createTask(body),
+    mutationFn: (body: Partial<Task> & { after_id?: number }) => createTask(body),
     onSuccess: () => afterTaskCreated(queryClient),
   })
 }
@@ -40,7 +48,7 @@ export function useCreateTask() {
 export function useUpdateTask() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: Partial<Task> }) => updateTask(id, body),
+    mutationFn: ({ id, body }: { id: number; body: TaskPatch }) => updateTask(id, body),
     onSuccess: (_data, { id }) => {
       invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })
@@ -61,5 +69,18 @@ export function useArchiveTask() {
       queryClient.invalidateQueries({ queryKey: ['week'] })
       queryClient.invalidateQueries({ queryKey: ['evaluate'] })
     },
+  })
+}
+
+/** A move against a neighbour that no longer exists is a 404 and changes nothing
+ *  server-side, so on error the refetch is what corrects the stale UI. */
+export function useMoveTask() {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['tasks'] })
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: { after_id?: number; before_id?: number } }) =>
+      moveTask(id, body),
+    onSuccess: refresh,
+    onError: refresh,
   })
 }

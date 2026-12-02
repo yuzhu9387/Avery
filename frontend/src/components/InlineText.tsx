@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 /**
  * A field that looks like text until you click it.
@@ -35,8 +35,16 @@ export function InlineText({
   allowEmpty?: boolean
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  // Escape blurs the input to leave it, and that blur runs `commit` synchronously,
+  // before the `setDraft(null)` has re-rendered, so `commit` still sees the typed
+  // text. This flag tells that one blur to skip the commit.
+  const cancelled = useRef(false)
 
   const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return
+    }
     if (draft === null) return
     const next = draft.trim()
     setDraft(null)
@@ -60,8 +68,11 @@ export function InlineText({
           e.preventDefault()
           e.currentTarget.blur()
         } else if (e.key === 'Escape') {
+          cancelled.current = true
           setDraft(null)
           e.currentTarget.blur()
+          // If no blur ran (nothing to blur), do not leave the flag armed.
+          cancelled.current = false
         }
       }}
       onBlur={commit}

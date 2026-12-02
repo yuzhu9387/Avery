@@ -16,6 +16,9 @@ const task = (over: Partial<Task> = {}): Task => ({
   planned_time: null,
   created_at: '2026-11-01T00:00:00',
   completed_at: null,
+  updated_at: '2026-11-01T00:00:00',
+  sort_order: 0,
+  custom_fields: {},
   ...over,
 })
 
