@@ -57,8 +57,26 @@ async def mcp_rpc(http, token, method, params=None, *, headers=None):
     return await http.post("/mcp", json=body, headers=sent)
 
 
-async def call_tool(env, token, name, arguments):
-    r = await mcp_rpc(env.make(), token, "tools/call", {"name": name, "arguments": arguments})
+MODERN = "2026-07-28"
+
+
+async def modern_rpc(http, token, method, params=None, *, headers=None):
+    """A 2026-07-28 request: no initialize handshake; the protocol version
+    rides in every request's _meta and in the MCP-Protocol-Version header."""
+    params = dict(params or {})
+    params["_meta"] = {
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    sent = {"MCP-Protocol-Version": MODERN, "Mcp-Method": method}
+    if method == "tools/call":
+        sent["Mcp-Name"] = params["name"]
+    sent.update(headers or {})
+    return await mcp_rpc(http, token, method, params, headers=sent)
+
+
+async def call_tool(env, token, name, arguments, *, rpc=mcp_rpc):
+    r = await rpc(env.make(), token, "tools/call", {"name": name, "arguments": arguments})
     assert r.status_code == 200, r.text
     return r.json()["result"]
 
@@ -188,6 +206,71 @@ async def test_cross_user_isolation_concurrent(mcp_env):
     assert stolen["isError"] is True
     assert "BOB-ONLY" not in tool_text(stolen)
     assert "not found" in tool_text(stolen).lower()
+
+
+# ------------------------------------------- the 2026-07-28 protocol era
+# Claude's first request on a connection uses this era; clients on 2025-11-25
+# and earlier keep using the initialize handshake (every test above).
+
+
+async def test_modern_discover(mcp_env):
+    token = await _agent_token(await signed_in(mcp_env))
+    r = await modern_rpc(mcp_env.make(), token, "server/discover")
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert MODERN in result["supportedVersions"]
+    assert "tools" in result["capabilities"]
+    assert "Avery is the user's personal calendar" in result["instructions"]
+
+
+async def test_modern_tools_list_matches_stdio(mcp_env):
+    token = (await connect(mcp_env, await signed_in(mcp_env)))["access_token"]
+    r = await modern_rpc(mcp_env.make(), token, "tools/list")
+    assert r.status_code == 200, r.text
+    remote = {t["name"] for t in r.json()["result"]["tools"]}
+    local = {t.name for t in await shared.mcp.list_tools()}
+    assert remote == local and len(local) >= 11
+
+
+async def test_modern_tool_call_returns_own_data(mcp_env):
+    browser = await signed_in(mcp_env)
+    await _task(browser, "Water the plants")
+    token = (await connect(mcp_env, browser))["access_token"]
+    result = await call_tool(mcp_env, token, "avery_tasks", {"action": "list"}, rpc=modern_rpc)
+    assert result.get("isError") is not True
+    assert "Water the plants" in tool_text(result)
+
+
+@pytest.mark.parametrize("token", [None, "nope"])
+async def test_modern_bad_token_is_401_with_resource_metadata(mcp_env, token):
+    r = await modern_rpc(mcp_env.make(), token, "tools/list")
+    assert r.status_code == 401
+    assert f'resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp"' in r.headers["www-authenticate"]
+
+
+async def test_modern_wrong_host_is_421_before_auth(mcp_env):
+    r = await modern_rpc(mcp_env.make(), None, "tools/list", headers={"Host": "avery-xyz.a.run.app"})
+    assert r.status_code == 421
+
+
+async def test_cross_user_isolation_both_eras_concurrent(mcp_env):
+    alice = await signed_in(mcp_env, "alice@example.com")
+    bob = await signed_in(mcp_env, "bob@example.com")
+    await _task(alice, "ALICE-ONLY")
+    await _task(bob, "BOB-ONLY")
+    tokens = {
+        "alice": (await connect(mcp_env, alice))["access_token"],
+        "bob": (await connect(mcp_env, bob, cimd=False, client_name="Bob's app",
+                              redirect_uri="https://bob.example/cb"))["access_token"],
+    }
+    calls = [(owner, rpc) for _ in range(3) for owner in ("alice", "bob") for rpc in (mcp_rpc, modern_rpc)]
+    results = await asyncio.gather(
+        *(call_tool(mcp_env, tokens[owner], "avery_tasks", {"action": "list"}, rpc=rpc) for owner, rpc in calls)
+    )
+    for (owner, rpc), result in zip(calls, results, strict=True):
+        text = tool_text(result)
+        mine, theirs = ("ALICE-ONLY", "BOB-ONLY") if owner == "alice" else ("BOB-ONLY", "ALICE-ONLY")
+        assert mine in text and theirs not in text, (owner, rpc.__name__, text)
 
 
 async def test_expired_access_token_is_401_then_refresh_works(mcp_env):
