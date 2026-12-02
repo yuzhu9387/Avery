@@ -100,7 +100,7 @@ async def _create_report(client: AsyncClient) -> int:
 async def _create_plan(client: AsyncClient) -> int:
     r = await client.post(
         "/api/plans",
-        json={"title": "A's plan", "items": [{"day": "2026-12-02", "title": "A's run"}]},
+        json={"title": "A's plan", "tasks": [{"day": "2026-12-02", "title": "A's run"}]},
     )
     assert r.status_code == 201, r.text
     return r.json()["id"]

@@ -25,7 +25,7 @@ mcp = FastMCP(
         "avery_today for \"what's going on\"; use avery_events for anything with "
         "a time slot, avery_tasks for to-dos, and the remaining tools for "
         "categories, routines, rules, reminders and reports, and avery_plans / "
-        "avery_plan_items for goals and multi-week plans. The calendar and "
+        "avery_plan_tasks for goals and multi-week plans. The calendar and "
         "the to-do list are separate: booking time for something does not, by "
         "itself, put it on the to-do list. The one link is a task card "
         "(an event with kind=\"task\"): it is a to-do placed on the calendar, so "

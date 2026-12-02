@@ -1,9 +1,10 @@
-"""Where a plan meets the calendar.
+"""Where a plan meets the to-do list and the calendar.
 
-Every task and card is created, changed and removed through the task and event
-services — never by writing rows here — so plan cards are ordinary task cards
-and whatever those services guarantee (tag checks, external push-back, the
-card-merge rules once they land) holds for them too.
+Every task and card is changed and removed through the task and event services —
+never by writing their rows here — so plan cards are ordinary task cards and
+whatever those services guarantee (tag checks, external push-back, the card-merge
+rules) holds for them too. The only columns written directly are the plan-owned
+ones the task API does not take: `plan_id`, `planned_time`, `result`.
 """
 
 from collections import defaultdict
@@ -13,13 +14,13 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Plan, PlanItem, Task
+from app.models import Event, Plan, Task
 from app.models.event import EventKind, EventSource
-from app.models.plan import ItemKind, PlanOutcome, PlanStatus
+from app.models.plan import PlanOutcome, PlanStatus
 from app.models.task import TaskStatus
 from app.schemas.event import EventCreate, EventUpdate
-from app.schemas.plan import FinishIn, ItemUpdate, ScheduleIn
-from app.schemas.task import TaskCreate, TaskUpdate
+from app.schemas.plan import FinishIn, PlanTaskUpdate, ScheduleIn
+from app.schemas.task import TaskUpdate
 from app.services import events as event_service
 from app.services import plan_progress
 from app.services import routines as routine_service
@@ -27,19 +28,20 @@ from app.services import tasks as task_service
 from app.services.plans import (
     InvalidPlan,
     PlanClosed,
-    check_item_update,
     compute_progress,
-    is_live,
+    is_archived_undone,
+    list_plan_tasks,
     load_facts,
+    require_open,
 )
 
 
 class MissingTime(Exception):
-    """Items that cannot be placed because neither they nor the plan say when."""
+    """Tasks that cannot be placed because neither they nor the request say when."""
 
-    def __init__(self, item_ids: list[int]) -> None:
-        self.item_ids = item_ids
-        super().__init__(f"items have no time: {item_ids}")
+    def __init__(self, task_ids: list[int]) -> None:
+        self.task_ids = task_ids
+        super().__init__(f"these sessions have no time — give a default time: {task_ids}")
 
 
 def _midnight(day: date) -> datetime:
@@ -89,58 +91,204 @@ async def card_of(session: AsyncSession, task_id: int, user_id: int) -> Event | 
     return (await session.scalars(stmt)).first()
 
 
-async def sync_due_date(session: AsyncSession, task: Task, card: Event, user_id: int) -> None:
-    """Nothing else moves a task's due date when its card moves, and the Tasks page
-    groups and flags overdue by it."""
-    due = card.end_at.date()
-    if task.due_date != due:
-        await task_service.update_task(session, task.id, TaskUpdate(due_date=due), user_id)
+async def _open_cards(session: AsyncSession, task: Task, user_id: int) -> list[Event]:
+    cards = await event_service.list_events(session, user_id, task_id=task.id)
+    # The card's own completion is read only as a guard: a completed card is
+    # history and is never removed or retagged, whatever its task says.
+    return [c for c in cards if c.kind == EventKind.TASK and c.completed_at is None]
 
 
-def _in_scope(item: PlanItem, plan: Plan, data: ScheduleIn) -> bool:
-    if data.item_ids is not None:
-        return item.id in data.item_ids
-    if data.phase_id is not None:
-        return plan_progress.phase_for(item.day, plan.phases) == data.phase_id
-    return True
+# ------------------------------------------------------------------ letting go
 
 
-async def schedule(
-    session: AsyncSession, plan: Plan, data: ScheduleIn, source: EventSource
-) -> int:
-    """Put the plan's unplaced sessions on the calendar. Returns cards created.
+async def let_go(session: AsyncSession, task: Task, user_id: int) -> int:
+    """Take a session off the calendar and the to-do list. Returns cards removed.
 
-    Idempotent: an item that already has a card, or whose task is done, is left
+    One rule for Skip, remove, Finish and plan delete. A done task is the record
+    that the session happened and is never touched. Otherwise its open cards are
+    deleted whatever their date — an uncompleted card is a plan, not history —
+    and it is archived. It stays linked to its plan; callers that remove it from
+    the plan clear `plan_id` themselves.
+    """
+    if task.completed_at is not None:
+        return 0
+    removed = 0
+    for card in await _open_cards(session, task, user_id):
+        await event_service.delete_event(session, card.id, user_id)
+        removed += 1
+    if task.status != TaskStatus.ARCHIVED:
+        await task_service.archive_task(session, task.id, user_id)
+    return removed
+
+
+# ------------------------------------------------------------- editing a task
+
+
+_TIME_FIELDS = frozenset({"day", "time", "minutes"})
+
+
+def _current(task: Task, key: str):
+    return {
+        "title": task.name,
+        "notes": task.notes,
+        "day": task.due_date,
+        "time": task.planned_time,
+        "minutes": task.est_minutes,
+        "result": task.result,
+        "skipped": is_archived_undone(task),
+    }[key]
+
+
+def _slot_for(task: Task, plan: Plan, card: Event, changed: set[str]) -> tuple[datetime, datetime]:
+    """Where an edited session's card goes: where it already is, with only the
+    parts the edit changed replaced. A card dragged on the calendar stays on its
+    day when only its time or length is edited.
+
+    A cleared time or length falls back to the plan's default, then to the
+    card's own.
+    """
+    day = task.due_date if "day" in changed and task.due_date else card.start_at.date()
+    start_time = card.start_at.time()
+    if "time" in changed:
+        start_time = task.planned_time or plan.default_start_time or start_time
+    minutes = int((card.end_at - card.start_at).total_seconds() // 60)
+    if "minutes" in changed:
+        minutes = task.est_minutes or plan.default_minutes or minutes
+    start = datetime.combine(day, start_time)
+    return start, start + timedelta(minutes=minutes)
+
+
+async def edit_task(
+    session: AsyncSession, task: Task, plan: Plan, data: PlanTaskUpdate, user_id: int
+) -> Task:
+    fields = data.model_dump(exclude_unset=True)
+    changed = {key for key, value in fields.items() if _current(task, key) != value}
+
+    # Everything that can refuse the edit, before anything is written.
+    if plan.status == PlanStatus.DONE and changed - {"result"}:
+        raise PlanClosed()
+    done = task.completed_at is not None
+    if done and changed & _TIME_FIELDS:
+        raise InvalidPlan("a finished session's time is fixed")
+    if done and "skipped" in changed:
+        raise InvalidPlan("a finished session cannot be skipped")
+
+    task_fields = {}
+    if "title" in changed:
+        task_fields["name"] = fields["title"]
+    if "notes" in changed:
+        task_fields["notes"] = fields["notes"]
+    if "day" in changed:
+        task_fields["due_date"] = fields["day"]
+    if "minutes" in changed:
+        task_fields["est_minutes"] = fields["minutes"]
+    if task_fields:
+        task = await task_service.update_task(session, task.id, TaskUpdate(**task_fields), user_id)
+    if "time" in changed or "result" in changed:
+        if "time" in changed:
+            task.planned_time = fields["time"]
+        if "result" in changed:
+            task.result = fields["result"]
+        await session.commit()
+        await session.refresh(task)
+
+    if changed & _TIME_FIELDS:
+        card = await card_of(session, task.id, user_id)
+        if card is not None and card.completed_at is None:
+            start, end = _slot_for(task, plan, card, changed)
+            if (start, end) != (card.start_at, card.end_at):
+                await ensure_routine(session, user_id, [start.date()])
+                card = await event_service.update_event(
+                    session, card.id, EventUpdate(start_at=start, end_at=end), user_id
+                )
+            # The Tasks page groups and flags overdue by the due date, so it
+            # follows the card the plan shows.
+            if task.due_date != card.start_at.date():
+                task = await task_service.update_task(
+                    session, task.id, TaskUpdate(due_date=card.start_at.date()), user_id
+                )
+
+    if "skipped" in changed:
+        if fields["skipped"]:
+            await let_go(session, task, user_id)
+        else:
+            await task_service.update_task(
+                session, task.id, TaskUpdate(status=TaskStatus.TODO), user_id
+            )
+    if changed:
+        plan.updated_at = datetime.now()
+        await session.commit()
+    await session.refresh(task)
+    return task
+
+
+async def remove_task(session: AsyncSession, task: Task, plan: Plan, user_id: int) -> int:
+    """Take a session out of the plan. One that happened stays on the Tasks page as
+    an ordinary completed task; one that did not is let go of first."""
+    require_open(plan)
+    removed = await let_go(session, task, user_id)
+    task.plan_id = None
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+    return removed
+
+
+async def retag(session: AsyncSession, plan: Plan, user_id: int) -> None:
+    """Carry a new category to every session that has not happened, and to its
+    open cards. Done tasks and completed cards keep theirs: they are history and
+    feed past ratios."""
+    for task in await list_plan_tasks(session, plan):
+        if task.completed_at is not None:
+            continue
+        if task.tag_ids != plan.tag_ids:
+            await task_service.update_task(
+                session, task.id, TaskUpdate(tag_ids=list(plan.tag_ids)), user_id
+            )
+        for card in await _open_cards(session, task, user_id):
+            if card.tag_ids != plan.tag_ids:
+                await event_service.update_event(
+                    session, card.id, EventUpdate(tag_ids=list(plan.tag_ids)), user_id
+                )
+
+
+# ------------------------------------------------------------------ schedule
+
+
+async def schedule(session: AsyncSession, plan: Plan, data: ScheduleIn, source: EventSource) -> int:
+    """Put sessions on the calendar. Returns cards created.
+
+    Idempotent: a session that already has a card, is done, or is skipped is left
     alone, so running it again after a failure only finishes the job.
     """
-    if plan.status == PlanStatus.DONE:
-        raise PlanClosed()
-    if data.phase_id is not None and not any(p["id"] == data.phase_id for p in plan.phases):
-        raise InvalidPlan(f"no phase {data.phase_id!r} in this plan")
-    if data.item_ids is not None:
-        foreign = sorted(set(data.item_ids) - {item.id for item in plan.items})
+    require_open(plan)
+    tasks, cards, _ = await load_facts(session, plan)
+    if data.task_ids is not None:
+        foreign = sorted(set(data.task_ids) - {task.id for task in tasks})
         if foreign:
-            raise InvalidPlan(f"items not in this plan: {foreign}")
+            raise InvalidPlan(f"tasks not in this plan: {foreign}")
 
     fields = data.model_dump(exclude_unset=True)
     default_start = fields.get("default_start_time", plan.default_start_time)
     default_minutes = fields.get("default_minutes", plan.default_minutes)
 
-    facts = await load_facts(session, plan)
     today = date.today()
-    todo = [
-        item
-        for item in plan.items
-        if item.kind == ItemKind.SESSION
-        and not item.skipped
-        and not facts[item.id].task_done
-        and facts[item.id].card_start is None
-        and _in_scope(item, plan, data)
+    eligible = [
+        task
+        for task in tasks
+        if task.completed_at is None
+        and not is_archived_undone(task)
+        and task.id not in cards
+        and task.due_date is not None
+    ]
+    if data.task_ids is not None:
+        wanted = set(data.task_ids)
+        todo = [task for task in eligible if task.id in wanted]
+    else:
         # A card in the past counts in that week's ratios as time spent, so past
         # sessions are placed only when asked for by name.
-        and (item.day >= today or data.item_ids is not None)
-    ]
-    untimed = [item.id for item in todo if (item.start_time or default_start) is None]
+        todo = [task for task in eligible if task.due_date >= today]
+    untimed = [task.id for task in todo if (task.planned_time or default_start) is None]
     if untimed:
         # Checked before anything — the defaults included — is written.
         raise MissingTime(untimed)
@@ -151,57 +299,26 @@ async def schedule(
         plan.updated_at = datetime.now()
         await session.commit()
 
-    await ensure_routine(session, plan.user_id, {item.day for item in todo})
+    await ensure_routine(session, plan.user_id, {task.due_date for task in todo})
 
     created = 0
-    for item in todo:
-        start_time = item.start_time or default_start
-        minutes = item.duration_minutes or default_minutes or plan_progress.DEFAULT_MINUTES
-        start = datetime.combine(item.day, start_time)
-        end = start + timedelta(minutes=minutes)
-
-        # The Task first, linked to the item before the card exists, so a failure
-        # in between leaves an item a re-run can see and finish — not an orphan
-        # to-do that a re-run would duplicate.
-        task = (
-            await task_service.get_task(session, item.task_id, plan.user_id)
-            if item.task_id is not None
-            else None
-        )
-        if not is_live(task):
-            if task is not None:
-                # Archived on the Tasks page without being done: release it
-                # properly first, so its old card does not stay behind next to
-                # the new one.
-                await let_go(session, item, plan.user_id)
-            task = await task_service.create_task(
-                session,
-                TaskCreate(
-                    name=item.title,
-                    notes=item.detail,
-                    tag_ids=list(plan.tag_ids),
-                    due_date=end.date(),
-                ),
-                plan.user_id,
-            )
-            item.task_id = task.id
-            await session.commit()
-
-        card = await event_service.create_event(
+    for task in todo:
+        start = datetime.combine(task.due_date, task.planned_time or default_start)
+        minutes = task.est_minutes or default_minutes or plan_progress.DEFAULT_MINUTES
+        await event_service.create_event(
             session,
             EventCreate(
                 task_id=task.id,
-                title=item.title,
+                title=task.name,
                 kind=EventKind.TASK,
                 start_at=start,
-                end_at=end,
-                tag_ids=list(plan.tag_ids),
-                notes=item.detail,
+                end_at=start + timedelta(minutes=minutes),
+                tag_ids=list(task.tag_ids),
+                notes=task.notes,
                 source=source,
             ),
             plan.user_id,
         )
-        await sync_due_date(session, task, card, plan.user_id)
         created += 1
 
     if created and plan.status == PlanStatus.DRAFT:
@@ -211,250 +328,13 @@ async def schedule(
     return created
 
 
-# ------------------------------------------------------------------ letting go
-
-
-async def let_go(session: AsyncSession, item: PlanItem, user_id: int) -> tuple[int, int]:
-    """Release an item's task. Returns (cards removed, tasks archived).
-
-    One rule for Skip, item delete, Finish and plan delete. A done task is the
-    record that the session happened and is never touched. Otherwise its open
-    cards are deleted whatever their date — an uncompleted card is a plan, not
-    history — the task is archived, and the item forgets it.
-    """
-    if item.task_id is None:
-        return 0, 0
-    task = await task_service.get_task(session, item.task_id, user_id)
-    if task is None:
-        item.task_id = None
-        await session.commit()
-        return 0, 0
-    if task.completed_at is not None:
-        return 0, 0
-
-    removed = 0
-    cards = await event_service.list_events(session, user_id, task_id=task.id)
-    for card in cards:
-        # The card's own completion is read only as a guard: a completed card
-        # is history and is never removed, whatever its task says.
-        if card.kind == EventKind.TASK and card.completed_at is None:
-            await event_service.delete_event(session, card.id, user_id)
-            removed += 1
-
-    archived = 0
-    if task.status != TaskStatus.ARCHIVED:
-        await task_service.archive_task(session, task.id, user_id)
-        archived = 1
-    item.task_id = None
-    await session.commit()
-    return removed, archived
-
-
-# ------------------------------------------------------------ keeping in step
-
-
-def _slot_for(
-    item: PlanItem, plan: Plan, card: Event, changed: set[str]
-) -> tuple[datetime, datetime]:
-    """Where an edited item's card goes: where it already is, with only the parts
-    the edit changed replaced. A card dragged or rolled over on the calendar stays
-    on its day when only its time or length is edited.
-
-    A cleared time or length falls back to the plan's default, then to the card's
-    own.
-    """
-    day = item.day if "day" in changed else card.start_at.date()
-    start_time = card.start_at.time()
-    if "start_time" in changed:
-        start_time = item.start_time or plan.default_start_time or start_time
-    minutes = int((card.end_at - card.start_at).total_seconds() // 60)
-    if "duration_minutes" in changed:
-        minutes = item.duration_minutes or plan.default_minutes or minutes
-    start = datetime.combine(day, start_time)
-    return start, start + timedelta(minutes=minutes)
-
-
-async def propagate(
-    session: AsyncSession, item: PlanItem, plan: Plan, changed: set[str], user_id: int
-) -> None:
-    """Carry an item edit to its task and card."""
-    task = (
-        await task_service.get_task(session, item.task_id, user_id)
-        if item.task_id is not None
-        else None
-    )
-    if not is_live(task):
-        return
-    card = await card_of(session, task.id, user_id)
-
-    # Only what the edit changed: notes written on the Tasks page survive a
-    # rename here. A card's title and notes are its task's, so the task is the
-    # one place to write them.
-    task_fields = {}
-    if "title" in changed:
-        task_fields["name"] = item.title
-    if "detail" in changed:
-        task_fields["notes"] = item.detail
-    if task_fields:
-        await task_service.update_task(session, task.id, TaskUpdate(**task_fields), user_id)
-
-    if not changed & _TIME_FIELDS:
-        return
-    if card is None:
-        # No card to follow, so the due date follows the item itself.
-        _, _, end = plan_progress.effective_slot(
-            plan_progress.ItemFacts(
-                id=item.id, kind=item.kind, skipped=item.skipped, day=item.day,
-                start_time=item.start_time, duration_minutes=item.duration_minutes,
-                has_live_task=True, task_done=False,
-                card_start=None, card_end=None, card_complete=False,
-            ),
-            plan.default_start_time,
-            plan.default_minutes,
-        )
-        due = end.date() if end is not None else item.day
-        if task.due_date != due:
-            await task_service.update_task(session, task.id, TaskUpdate(due_date=due), user_id)
-        return
-    start, end = _slot_for(item, plan, card, changed)
-    if (start, end) != (card.start_at, card.end_at):
-        await ensure_routine(session, user_id, [start.date()])
-        card = await event_service.update_event(
-            session, card.id, EventUpdate(start_at=start, end_at=end), user_id
-        )
-    await sync_due_date(session, task, card, user_id)
-
-
-_TIME_FIELDS = frozenset({"day", "start_time", "duration_minutes"})
-
-
-async def edit_item(
-    session: AsyncSession, item: PlanItem, data: ItemUpdate, user_id: int
-) -> PlanItem:
-    plan = await session.get(Plan, item.plan_id)
-    fields = data.model_dump(exclude_unset=True)
-    changed = {key for key, value in fields.items() if getattr(item, key) != value}
-    check_item_update(item, plan, {key: fields[key] for key in changed})
-
-    task = (
-        await task_service.get_task(session, item.task_id, user_id)
-        if item.task_id is not None
-        else None
-    )
-    done = is_live(task) and task.completed_at is not None
-    if done and changed & _TIME_FIELDS:
-        raise InvalidPlan("a finished session's time is fixed")
-    releasing = (fields.get("skipped") is True and "skipped" in changed) or (
-        fields.get("kind") == ItemKind.REST and "kind" in changed
-    )
-    if done and releasing:
-        raise InvalidPlan("a finished session cannot be skipped or turned into rest")
-
-    for key in changed:
-        setattr(item, key, fields[key])
-    plan.updated_at = datetime.now()
-    await session.commit()
-
-    if releasing:
-        await let_go(session, item, user_id)
-    elif changed:
-        await propagate(session, item, plan, changed, user_id)
-    await session.refresh(item)
-    return item
-
-
-async def remove_item(session: AsyncSession, item: PlanItem, user_id: int) -> None:
-    plan = await session.get(Plan, item.plan_id)
-    if plan.status == PlanStatus.DONE:
-        raise PlanClosed()
-    await let_go(session, item, user_id)
-    await session.delete(item)
-    plan.updated_at = datetime.now()
-    await session.commit()
-    await session.refresh(plan)
-
-
-# -------------------------------------------------------------------- shift
-
-
-def _shift_iso(value: str, days: int) -> str:
-    return (date.fromisoformat(value) + timedelta(days=days)).isoformat()
-
-
-async def shift(session: AsyncSession, plan: Plan, days: int, from_day: date) -> int:
-    """Move everything not yet done, from `from_day` on, `days` later.
-
-    Done and skipped items stay where they are: one happened, the other was
-    decided against. Cards keep their wall-clock time and length.
-    """
-    if plan.status == PlanStatus.DONE:
-        raise PlanClosed()
-    facts = await load_facts(session, plan)
-    delta = timedelta(days=days)
-
-    moving: list[tuple[PlanItem, Event | None]] = []
-    for item in plan.items:
-        fact = facts[item.id]
-        if fact.task_done or item.skipped:
-            continue
-        effective_day, _, _ = plan_progress.effective_slot(
-            fact, plan.default_start_time, plan.default_minutes
-        )
-        if effective_day < from_day:
-            continue
-        card = None
-        if fact.card_start is not None:
-            card = await card_of(session, item.task_id, plan.user_id)
-        moving.append((item, card))
-
-    await ensure_routine(
-        session, plan.user_id, {(card.start_at + delta).date() for _, card in moving if card}
-    )
-
-    for item, card in moving:
-        item.day = item.day + delta
-        if card is not None:
-            card = await event_service.update_event(
-                session,
-                card.id,
-                EventUpdate(start_at=card.start_at + delta, end_at=card.end_at + delta),
-                plan.user_id,
-            )
-            task = await task_service.get_task(session, item.task_id, plan.user_id)
-            await sync_due_date(session, task, card, plan.user_id)
-
-    # A phase that starts *on* the shift day contains it, like one that started
-    # earlier: only its end moves. Moving its start too would push it past the
-    # sessions already done in it. Phases starting after that day move whole, so
-    # with only one phase ever stretched, no two can come to overlap.
-    phases = []
-    for phase in plan.phases:
-        phase = dict(phase)
-        if date.fromisoformat(phase["start_date"]) > from_day:
-            phase["start_date"] = _shift_iso(phase["start_date"], days)
-            phase["end_date"] = _shift_iso(phase["end_date"], days)
-        elif date.fromisoformat(phase["end_date"]) >= from_day:
-            phase["end_date"] = _shift_iso(phase["end_date"], days)
-        phases.append(phase)
-    plan.phases = phases
-    if plan.start_date is not None and plan.start_date > from_day:
-        plan.start_date = plan.start_date + delta
-    if plan.end_date is not None and plan.end_date >= from_day:
-        plan.end_date = plan.end_date + delta
-    plan.updated_at = datetime.now()
-    await session.commit()
-    await session.refresh(plan)
-    return len(moving)
-
-
 # ------------------------------------------------------ finish, reopen, delete
 
 
 async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
     """Close the plan: grade its criteria, freeze its numbers, and release every
     session that did not happen so no overdue to-dos are left behind."""
-    if plan.status == PlanStatus.DONE:
-        raise PlanClosed()
+    require_open(plan)
     known = {c["id"] for c in plan.criteria}
     graded = {grade.id: grade for grade in data.criteria}
     unknown = sorted(graded.keys() - known)
@@ -468,17 +348,20 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
     if closed_on > date.today():
         raise InvalidPlan("a plan cannot be finished on a day that has not come yet")
 
-    facts = await load_facts(session, plan)
+    tasks, _, facts = await load_facts(session, plan)
     # Frozen as of the closing day, with the health it had while it ran.
     plan.closed_on = closed_on
     frozen = plan_progress.snapshot(compute_progress(plan, facts, closed_on))
     plan.closed_on = None
 
+    skipped_ids = [task.id for task in tasks if is_archived_undone(task)]
+    releasing = [
+        task for task in tasks if task.completed_at is None and not is_archived_undone(task)
+    ]
     # Let go first and close last: if this stops halfway the plan is still open,
     # and finishing it again completes the job (letting go is idempotent).
-    for item in plan.items:
-        if item.kind == ItemKind.SESSION and not facts[item.id].task_done:
-            await let_go(session, item, plan.user_id)
+    for task in releasing:
+        await let_go(session, task, plan.user_id)
 
     plan.criteria = [
         {**c, "result": graded[c["id"]].result, "actual": graded[c["id"]].actual}
@@ -488,7 +371,11 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
     ]
     plan.outcome = data.outcome
     plan.retro = data.retro
-    plan.final = frozen
+    plan.final = {
+        **frozen,
+        "skipped_ids": skipped_ids,
+        "released_ids": [task.id for task in releasing],
+    }
     plan.closed_on = closed_on
     plan.status = PlanStatus.DONE
     plan.updated_at = datetime.now()
@@ -497,10 +384,18 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
 
 
 async def reopen(session: AsyncSession, plan: Plan) -> None:
+    """Undo a finish: the sessions it released come back as to-dos (their cards
+    stay gone; Put on calendar places the ones still ahead)."""
     if plan.status != PlanStatus.DONE:
         raise InvalidPlan("only a finished plan can be reopened")
-    has_tasks = any(item.task_id is not None for item in plan.items)
-    plan.status = PlanStatus.ACTIVE if has_tasks else PlanStatus.DRAFT
+    released = set((plan.final or {}).get("released_ids", []))
+    tasks, cards, _ = await load_facts(session, plan)
+    for task in tasks:
+        if task.id in released and is_archived_undone(task):
+            await task_service.update_task(
+                session, task.id, TaskUpdate(status=TaskStatus.TODO), plan.user_id
+            )
+    plan.status = PlanStatus.ACTIVE if cards else PlanStatus.DRAFT
     plan.outcome = None
     plan.closed_on = None
     plan.final = None
@@ -511,12 +406,15 @@ async def reopen(session: AsyncSession, plan: Plan) -> None:
 
 async def delete_plan(session: AsyncSession, plan: Plan) -> tuple[int, int]:
     """Remove the plan. Open cards go, unfinished tasks are archived, and every
-    session that happened stays exactly where it is."""
+    session that happened stays exactly where it is, as an ordinary task."""
     removed = archived = 0
-    for item in list(plan.items):
-        cards, tasks = await let_go(session, item, plan.user_id)
-        removed += cards
-        archived += tasks
+    for task in await list_plan_tasks(session, plan):
+        was_archived = task.status == TaskStatus.ARCHIVED
+        removed += await let_go(session, task, plan.user_id)
+        if task.completed_at is None and not was_archived:
+            archived += 1
+        task.plan_id = None
+    await session.commit()
     await session.delete(plan)
     await session.commit()
     return removed, archived

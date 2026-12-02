@@ -1,9 +1,10 @@
-from datetime import date, datetime, time
+from datetime import date, datetime
+from datetime import time as TimeOfDay
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.plan import CheckinDecision, ItemKind, PlanOutcome, PlanStatus
+from app.models.plan import CheckinDecision, PlanOutcome, PlanStatus
 
 
 class CriterionIn(BaseModel):
@@ -24,37 +25,50 @@ class PhaseIn(BaseModel):
     end_date: date
 
 
-class ItemIn(BaseModel):
-    day: date
-    start_time: time | None = None
-    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
-    kind: ItemKind = ItemKind.SESSION
-    label: str = Field(default="", max_length=32)
-    title: str = Field(default="", max_length=200)
-    detail: str = ""
-    sort_order: int = 0
+class GoalIn(BaseModel):
+    id: str | None = None
+    text: str = Field(min_length=1, max_length=300)
+    level: Literal[1, 2, 3] = 1
 
-    @model_validator(mode="after")
-    def session_needs_a_title(self) -> "ItemIn":
-        # A rest day is just a marker; a session becomes a to-do and a to-do
-        # needs a name.
-        if self.kind == ItemKind.SESSION and not self.title.strip():
+
+class DayNoteIn(BaseModel):
+    """A line of text on a day that is not a task — "Rest day"."""
+
+    id: str | None = None
+    day: date
+    text: str = Field(min_length=1, max_length=200)
+
+
+class PlanTaskIn(BaseModel):
+    """A session to add to a plan. It becomes a task straight away."""
+
+    title: str = Field(min_length=1, max_length=200)
+    notes: str = ""
+    day: date
+    time: TimeOfDay | None = None
+    minutes: int | None = Field(default=None, ge=1, le=1440)
+
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value: str) -> str:
+        if not value.strip():
             raise ValueError("a session needs a title")
-        return self
+        return value
 
 
 class PlanCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    goal: str = ""
-    why: str = ""
+    description: str = ""
     start_date: date | None = None
     end_date: date | None = None
     tag_ids: list[int] = Field(default_factory=list)
-    default_start_time: time | None = None
+    default_start_time: TimeOfDay | None = None
     default_minutes: int | None = Field(default=None, ge=1, le=1440)
+    goals: list[GoalIn] = Field(default_factory=list)
     criteria: list[CriterionIn] = Field(default_factory=list)
     phases: list[PhaseIn] = Field(default_factory=list)
-    items: list[ItemIn] = Field(default_factory=list)
+    day_notes: list[DayNoteIn] = Field(default_factory=list)
+    tasks: list[PlanTaskIn] = Field(default_factory=list)
     # "done" logs an accomplishment that never ran as a plan in Avery.
     status: Literal["draft", "done"] = "draft"
     outcome: PlanOutcome | None = None
@@ -66,8 +80,8 @@ class PlanCreate(BaseModel):
         if self.status == "done":
             if self.outcome is None:
                 raise ValueError("a finished plan needs an outcome")
-            if self.items:
-                raise ValueError("a logged accomplishment cannot carry items")
+            if self.tasks:
+                raise ValueError("a logged accomplishment cannot carry tasks")
         elif self.outcome is not None:
             raise ValueError("only a finished plan has an outcome")
         return self
@@ -75,20 +89,23 @@ class PlanCreate(BaseModel):
 
 class PlanUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    goal: str | None = None
-    why: str | None = None
+    description: str | None = None
     start_date: date | None = None
     end_date: date | None = None
     tag_ids: list[int] | None = None
-    default_start_time: time | None = None
+    default_start_time: TimeOfDay | None = None
     default_minutes: int | None = Field(default=None, ge=1, le=1440)
+    goals: list[GoalIn] | None = None
     criteria: list[CriterionIn] | None = None
     phases: list[PhaseIn] | None = None
+    day_notes: list[DayNoteIn] | None = None
     retro: str | None = None
 
     # The four date/time defaults are omitted deliberately: their columns are
     # nullable, so explicit null is how a client clears them.
-    @field_validator("title", "goal", "why", "tag_ids", "criteria", "phases", "retro")
+    @field_validator(
+        "title", "description", "tag_ids", "goals", "criteria", "phases", "day_notes", "retro"
+    )
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -111,75 +128,86 @@ class PhaseOut(BaseModel):
     end_date: date
 
 
+class GoalOut(BaseModel):
+    id: str
+    text: str
+    level: Literal[1, 2, 3]
+
+
+class DayNoteOut(BaseModel):
+    id: str
+    day: date
+    text: str
+
+
 class PlanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     title: str
-    goal: str
-    why: str
+    description: str
     status: PlanStatus
     outcome: PlanOutcome | None
     start_date: date | None
     end_date: date | None
     closed_on: date | None
     tag_ids: list[int]
-    default_start_time: time | None
+    default_start_time: TimeOfDay | None
     default_minutes: int | None
+    goals: list[GoalOut]
     criteria: list[CriterionOut]
     phases: list[PhaseOut]
+    day_notes: list[DayNoteOut]
     retro: str
     final: dict | None
     created_at: datetime
     updated_at: datetime
-    item_count: int
+    task_count: int
     progress: "ProgressOut"
 
 
-class ItemUpdate(BaseModel):
+class PlanTaskUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = None
     day: date | None = None
-    start_time: time | None = None
-    duration_minutes: int | None = Field(default=None, ge=1, le=1440)
-    kind: ItemKind | None = None
-    label: str | None = Field(default=None, max_length=32)
-    title: str | None = Field(default=None, max_length=200)
-    detail: str | None = None
-    sort_order: int | None = None
+    time: TimeOfDay | None = None
+    minutes: int | None = Field(default=None, ge=1, le=1440)
     result: str | None = None
     skipped: bool | None = None
 
-    # `start_time` and `duration_minutes` are omitted deliberately: both columns
-    # are nullable, so explicit null is how a client clears them.
-    @field_validator(
-        "day", "kind", "label", "title", "detail", "sort_order", "result", "skipped"
-    )
+    # `time` and `minutes` are omitted deliberately: both columns are nullable,
+    # so explicit null is how a client clears them.
+    @field_validator("title", "notes", "day", "result", "skipped")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
             raise ValueError("field cannot be set to null")
         return value
 
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("a session needs a title")
+        return value
 
-class ItemOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+
+class PlanTaskOut(BaseModel):
+    """A plan session — an ordinary task — as the plan sees it."""
 
     id: int
     plan_id: int
-    day: date
-    start_time: time | None
-    duration_minutes: int | None
-    kind: ItemKind
-    label: str
     title: str
-    detail: str
+    notes: str
+    # The planned day (the task's due date); None if it was cleared elsewhere.
+    day: date | None
+    time: TimeOfDay | None
+    minutes: int | None
     result: str
-    skipped: bool
-    sort_order: int
-    task_id: int | None
-    # The first calendar card of the item's live task, if any.
+    # The task's first calendar card, if any.
     event_id: int | None
-    state: Literal["rest", "done", "skipped", "missed", "scheduled", "planned"]
-    effective_day: date
+    state: Literal["done", "skipped", "missed", "scheduled", "planned"]
+    effective_day: date | None
     effective_start: datetime | None
     effective_end: datetime | None
     completed_at: datetime | None
@@ -216,7 +244,7 @@ class CheckinOut(BaseModel):
 
 
 class PlanDetail(PlanOut):
-    items: list[ItemOut]
+    tasks: list[PlanTaskOut]
     checkins: list[CheckinOut]
 
 
@@ -244,21 +272,10 @@ PlanDetail.model_rebuild()
 
 
 class ScheduleIn(BaseModel):
-    phase_id: str | None = None
-    item_ids: list[int] | None = None
-    default_start_time: time | None = None
+    # Without a list, every eligible task from today on; with one, exactly those.
+    task_ids: list[int] | None = None
+    default_start_time: TimeOfDay | None = None
     default_minutes: int | None = Field(default=None, ge=1, le=1440)
-
-    @model_validator(mode="after")
-    def one_scope(self) -> "ScheduleIn":
-        if self.phase_id is not None and self.item_ids is not None:
-            raise ValueError("give phase_id or item_ids, not both")
-        return self
-
-
-class ShiftIn(BaseModel):
-    days: int = Field(ge=1, le=365)
-    from_day: date | None = None
 
 
 class CriterionGrade(BaseModel):

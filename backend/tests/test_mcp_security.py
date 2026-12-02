@@ -27,7 +27,7 @@ EXPECTED_TOOLS = {
     "avery_calendar",
     "avery_analytics",
     "avery_plans",
-    "avery_plan_items",
+    "avery_plan_tasks",
 }
 
 # Anything that would let a caller name an account other than the token's own,

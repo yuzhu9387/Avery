@@ -1,4 +1,5 @@
-"""Finishing, reopening and deleting a plan, and what each does to the calendar."""
+"""Finish, reopen and delete: what a plan leaves behind on the to-do list and the
+calendar, and what a finished plan still remembers."""
 
 from datetime import date, timedelta
 
@@ -9,169 +10,141 @@ def d(offset: int) -> str:
     return (TODAY + timedelta(days=offset)).isoformat()
 
 
-def _session(day: str, title: str) -> dict:
-    return {"day": day, "title": title, "start_time": "08:15:00", "duration_minutes": 60}
-
-
 async def _plan(client, **over) -> dict:
-    body = {"title": "马拉松备赛"}
+    body = {"title": "Half marathon"}
     body.update(over)
     response = await client.post("/api/plans", json=body)
     assert response.status_code == 201, response.text
     return response.json()
 
 
-async def _detail(client, plan_id: int, **params) -> dict:
-    response = await client.get(f"/api/plans/{plan_id}", params=params or None)
+async def _detail(client, plan_id: int) -> dict:
+    response = await client.get(f"/api/plans/{plan_id}")
     assert response.status_code == 200, response.text
     return response.json()
 
 
+async def _events_on(client, day: str) -> list[dict]:
+    next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    response = await client.get(
+        "/api/events", params={"start": f"{day}T00:00:00", "end": f"{next_day}T00:00:00"}
+    )
+    return [e for e in response.json() if e["start_at"].startswith(day)]
+
+
+def _run(day: str, title: str) -> dict:
+    return {"day": day, "title": title, "time": "07:00", "minutes": 45}
+
+
 async def _running_plan(client) -> tuple[dict, dict[str, dict]]:
-    """A plan with one done session, one missed and one still to come."""
+    """Four sessions on the calendar: one done, one skipped, one missed, one ahead."""
     plan = await _plan(
         client,
-        criteria=[{"text": "全程不走路完赛"}, {"text": "用时 5 小时以内"}],
-        items=[
-            _session(d(-3), "done one"),
-            _session(d(-2), "missed one"),
-            _session(d(5), "future one"),
-        ],
+        criteria=[{"text": "Finish under 2:00"}],
+        tasks=[_run(d(-3), "done"), _run(d(-2), "skipped"), _run(d(-1), "missed"), _run(d(4), "ahead")],
     )
-    ids = [i["id"] for i in (await _detail(client, plan["id"]))["items"]]
-    # Named, because a whole-plan schedule leaves past sessions off the calendar.
-    detail = (await client.post(f"/api/plans/{plan['id']}/schedule", json={"item_ids": ids})).json()
-    items = {i["title"]: i for i in detail["items"]}
-    await client.post(f"/api/events/{items['done one']['event_id']}/complete")
-    return detail, items
+    ids = [t["id"] for t in (await _detail(client, plan["id"]))["tasks"]]
+    placed = await client.post(f"/api/plans/{plan['id']}/schedule", json={"task_ids": ids})
+    tasks = {t["title"]: t for t in placed.json()["tasks"]}
+    await client.post(f"/api/events/{tasks['done']['event_id']}/complete")
+    await client.patch(f"/api/plan-tasks/{tasks['skipped']['id']}", json={"skipped": True})
+    return plan, tasks
 
 
-def _grades(plan: dict, result="met") -> list[dict]:
-    return [{"id": c["id"], "result": result, "actual": "x"} for c in plan["criteria"]]
-
-
-async def _finish(client, plan: dict, **body):
-    payload = {"outcome": "partial", "criteria": _grades(plan), "retro": "力量训练最容易漏。"}
-    payload.update(body)
-    return await client.post(f"/api/plans/{plan['id']}/finish", json=payload)
+async def _finish(client, plan: dict, **over):
+    criteria = (await _detail(client, plan["id"]))["criteria"]
+    body = {
+        "outcome": "achieved",
+        "criteria": [{"id": c["id"], "result": "met", "actual": "1:58"} for c in criteria],
+        "retro": "Start earlier next time.",
+    }
+    body.update(over)
+    return await client.post(f"/api/plans/{plan['id']}/finish", json=body)
 
 
 # -------------------------------------------------------------------- finish
 
 
-async def test_finish_grades_criteria_and_freezes_numbers(client):
-    plan, _ = await _running_plan(client)
-    grades = [
-        {"id": plan["criteria"][0]["id"], "result": "met", "actual": "没走路"},
-        {"id": plan["criteria"][1]["id"], "result": "missed", "actual": "5:12"},
-    ]
-    response = await _finish(client, plan, criteria=grades)
+async def test_finish_grades_freezes_and_releases(client):
+    plan, tasks = await _running_plan(client)
+    response = await _finish(client, plan)
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["status"] == "done"
-    assert body["outcome"] == "partial"
-    assert body["closed_on"] == d(0)
-    assert body["retro"] == "力量训练最容易漏。"
-    assert [(c["result"], c["actual"]) for c in body["criteria"]] == [
-        ("met", "没走路"), ("missed", "5:12"),
-    ]
-    assert body["final"] == {
-        "done": 1, "due": 2, "missed": 1, "skipped": 0, "total": 3,
-        "adherence": 0.5, "health": "at_risk",
-    }
-    listed = next(p for p in (await client.get("/api/plans")).json() if p["id"] == plan["id"])
-    progress = listed["progress"]
-    assert (progress["done"], progress["due"], progress["missed"], progress["adherence"]) == (
-        1, 2, 1, 0.5,
-    )
-    assert progress["health"] is None
+    detail = response.json()
+    assert detail["status"] == "done"
+    assert detail["outcome"] == "achieved"
+    assert detail["closed_on"] == d(0)
+    assert detail["criteria"][0]["result"] == "met"
+    assert detail["criteria"][0]["actual"] == "1:58"
+    assert detail["retro"] == "Start earlier next time."
+
+    final = detail["final"]
+    assert (final["done"], final["missed"], final["skipped"], final["total"]) == (1, 1, 1, 3)
+    assert final["skipped_ids"] == [tasks["skipped"]["id"]]
+    assert sorted(final["released_ids"]) == sorted([tasks["missed"]["id"], tasks["ahead"]["id"]])
+
+    # Released: off the calendar and off the to-do list.
+    assert await _events_on(client, d(-1)) == []
+    assert await _events_on(client, d(4)) == []
+    for name in ("missed", "ahead"):
+        assert (await client.get(f"/api/tasks/{tasks[name]['id']}")).json()["status"] == "archived"
+    # The session that happened is untouched.
+    assert (await client.get(f"/api/tasks/{tasks['done']['id']}")).json()["status"] == "done"
+    assert len(await _events_on(client, d(-3))) == 1
 
 
-async def test_finish_lets_go_of_every_not_done_item(client):
-    plan, items = await _running_plan(client)
+async def test_a_finished_plan_still_tells_skipped_from_missed(client):
+    plan, tasks = await _running_plan(client)
     await _finish(client, plan)
-
-    for title in ("missed one", "future one"):
-        task = (await client.get(f"/api/tasks/{items[title]['task_id']}")).json()
-        assert task["status"] == "archived"
-        assert (await client.get(f"/api/events/{items[title]['event_id']}")).status_code == 404
-
-    done_task = (await client.get(f"/api/tasks/{items['done one']['task_id']}")).json()
-    assert done_task["status"] == "done"
-    done_card = (await client.get(f"/api/events/{items['done one']['event_id']}")).json()
-    assert done_card["completed_at"] is not None
-
-    active = (await client.get("/api/tasks")).json()
-    assert {t["id"] for t in active} == {items["done one"]["task_id"]}
-
-    after = {i["title"]: i for i in (await _detail(client, plan["id"]))["items"]}
-    assert after["done one"]["state"] == "done"
-    assert after["missed one"]["state"] == "missed"
-    assert after["future one"]["task_id"] is None
+    states = {t["title"]: t["state"] for t in (await _detail(client, plan["id"]))["tasks"]}
+    assert states == {"done": "done", "skipped": "skipped", "missed": "missed", "ahead": "planned"}
 
 
-async def test_finished_numbers_do_not_move(client):
+async def test_finish_needs_every_criterion_graded_unless_dropped(client):
     plan, _ = await _running_plan(client)
-    await _finish(client, plan)
-    now = (await _detail(client, plan["id"]))["progress"]
-    later = (await _detail(client, plan["id"], today=d(40)))["progress"]
-    assert later == now
+    assert (await _finish(client, plan, criteria=[])).status_code == 422
+    dropped = await _finish(client, plan, criteria=[], outcome="dropped")
+    assert dropped.status_code == 200, dropped.text
 
 
-async def test_finish_requires_every_grade_unless_dropped(client):
+async def test_finish_refuses_a_future_day_and_a_second_finish(client):
     plan, _ = await _running_plan(client)
-    one_grade = _grades(plan)[:1]
-    assert (await _finish(client, plan, criteria=one_grade)).status_code == 422
-    assert (await _finish(client, plan, outcome="dropped", criteria=[])).status_code == 200
-
-
-async def test_finish_rejects_unknown_criterion_and_finishing_twice(client):
-    plan, _ = await _running_plan(client)
-    bad = _grades(plan) + [{"id": "nope", "result": "met"}]
-    assert (await _finish(client, plan, criteria=bad)).status_code == 422
+    assert (await _finish(client, plan, closed_on=d(2))).status_code == 422
     assert (await _finish(client, plan)).status_code == 200
     assert (await _finish(client, plan)).status_code == 409
-
-
-async def test_finish_with_no_items_and_no_criteria(client):
-    plan = await _plan(client)
-    response = await _finish(client, plan, outcome="achieved", criteria=[])
-    assert response.status_code == 200, response.text
-    assert response.json()["final"]["total"] == 0
-
-
-async def test_finish_on_a_chosen_day(client):
-    plan, _ = await _running_plan(client)
-    body = (await _finish(client, plan, closed_on=d(-1))).json()
-    assert body["closed_on"] == d(-1)
 
 
 # -------------------------------------------------------------------- reopen
 
 
-async def test_reopen(client):
-    plan, items = await _running_plan(client)
+async def test_reopen_brings_released_sessions_back_as_todos(client):
+    plan, tasks = await _running_plan(client)
     await _finish(client, plan)
     response = await client.post(f"/api/plans/{plan['id']}/reopen")
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["status"] == "active"
-    assert (body["outcome"], body["closed_on"], body["final"]) == (None, None, None)
-    assert [c["result"] for c in body["criteria"]] == ["met", "met"]
-    assert body["retro"] == "力量训练最容易漏。"
+    detail = response.json()
+    assert detail["status"] == "active"
+    assert detail["outcome"] is None and detail["final"] is None and detail["closed_on"] is None
 
-    again = (await client.post(f"/api/plans/{plan['id']}/schedule", json={})).json()
-    future = next(i for i in again["items"] if i["title"] == "future one")
-    assert future["state"] == "scheduled"
+    for name in ("missed", "ahead"):
+        assert (await client.get(f"/api/tasks/{tasks[name]['id']}")).json()["status"] == "todo"
+    # What was skipped before the finish stays skipped.
+    states = {t["title"]: t["state"] for t in detail["tasks"]}
+    assert states["skipped"] == "skipped"
+    assert states["ahead"] == "planned"
+
+    # Put on calendar places the one still ahead again.
+    placed = (await client.post(f"/api/plans/{plan['id']}/schedule", json={})).json()
+    assert {t["title"]: t["state"] for t in placed["tasks"]}["ahead"] == "scheduled"
 
 
-async def test_logged_accomplishment_reopens_as_draft(client):
-    plan = await _plan(client, status="done", outcome="achieved")
-    body = (await client.post(f"/api/plans/{plan['id']}/reopen")).json()
-    assert body["status"] == "draft"
+async def test_reopen_without_any_card_goes_back_to_draft(client):
+    plan = await _plan(client, tasks=[_run(d(3), "ahead")])
+    await client.post(f"/api/plans/{plan['id']}/finish", json={"outcome": "dropped"})
+    detail = (await client.post(f"/api/plans/{plan['id']}/reopen")).json()
+    assert detail["status"] == "draft"
 
 
-async def test_reopen_an_open_plan_is_409(client):
+async def test_only_a_finished_plan_can_be_reopened(client):
     plan = await _plan(client)
     assert (await client.post(f"/api/plans/{plan['id']}/reopen")).status_code == 409
 
@@ -179,91 +152,26 @@ async def test_reopen_an_open_plan_is_409(client):
 # -------------------------------------------------------------------- delete
 
 
-async def test_delete_plan_counts_and_leaves_history(client):
-    plan, items = await _running_plan(client)
+async def test_delete_keeps_what_happened_and_lets_go_of_the_rest(client):
+    plan, tasks = await _running_plan(client)
     response = await client.delete(f"/api/plans/{plan['id']}")
     assert response.status_code == 200, response.text
     assert response.json() == {"cards_removed": 2, "tasks_archived": 2}
     assert (await client.get(f"/api/plans/{plan['id']}")).status_code == 404
-    assert (await client.get(f"/api/tasks/{items['done one']['task_id']}")).json()["status"] == "done"
-    assert (await client.get(f"/api/events/{items['done one']['event_id']}")).status_code == 200
+
+    done = (await client.get(f"/api/tasks/{tasks['done']['id']}")).json()
+    assert done["status"] == "done"
+    assert done["plan_id"] is None
+    assert len(await _events_on(client, d(-3))) == 1
+    for name in ("skipped", "missed", "ahead"):
+        row = (await client.get(f"/api/tasks/{tasks[name]['id']}")).json()
+        assert row["status"] == "archived"
+        assert row["plan_id"] is None
+    assert await _events_on(client, d(4)) == []
 
 
-async def test_delete_and_finish_after_tasks_changed_elsewhere(client):
-    plan, items = await _running_plan(client)
-    await client.delete(f"/api/tasks/{items['future one']['task_id']}")
-    finished = await _finish(client, plan)
-    assert finished.status_code == 200, finished.text
-
-    other, other_items = await _running_plan(client)
-    await client.delete(f"/api/tasks/{other_items['future one']['task_id']}")
-    response = await client.delete(f"/api/plans/{other['id']}")
-    assert response.status_code == 200, response.text
-    # The missed one's card and task, plus the released task's leftover card.
-    assert response.json() == {"cards_removed": 2, "tasks_archived": 1}
-
-
-async def test_delete_draft_plan(client):
-    plan = await _plan(client, items=[_session(d(5), "t")])
+async def test_delete_a_draft_archives_its_todos(client):
+    plan = await _plan(client, tasks=[_run(d(3), "a"), _run(d(4), "b")])
     response = await client.delete(f"/api/plans/{plan['id']}")
-    assert response.json() == {"cards_removed": 0, "tasks_archived": 0}
-
-
-async def test_lifecycle_on_another_users_plan_is_404(make_client, client):
-    plan, _ = await _running_plan(client)
-    other = make_client()
-    signup = {"email": "plans-life-b@example.com", "password": "password-b1", "name": "B"}
-    assert (await other.post("/api/auth/signup", json=signup)).status_code == 201
-    assert (await _finish(other, plan)).status_code == 404
-    assert (await other.post(f"/api/plans/{plan['id']}/reopen")).status_code == 404
-    assert (await other.post(f"/api/plans/{plan['id']}/shift", json={"days": 7})).status_code == 404
-    assert (await other.delete(f"/api/plans/{plan['id']}")).status_code == 404
-    assert (await _detail(client, plan["id"]))["status"] == "active"
-
-
-# ------------------------------------------------------------ review fixes
-
-
-async def test_finish_refuses_a_closing_day_in_the_future(client):
-    plan, _ = await _running_plan(client)
-    response = await _finish(client, plan, closed_on=d(30))
-    assert response.status_code == 422
-    assert (await _detail(client, plan["id"]))["status"] == "active"
-
-
-async def test_logging_an_accomplishment_in_the_future_is_refused(client):
-    response = await client.post(
-        "/api/plans",
-        json={"title": "t", "status": "done", "outcome": "achieved", "closed_on": d(5)},
-    )
-    assert response.status_code == 422
-
-
-async def test_finish_closes_the_plan_only_after_letting_go(client, monkeypatch):
-    import pytest
-
-    from app.services import plan_calendar
-
-    plan, items = await _running_plan(client)
-    real_let_go = plan_calendar.let_go
-    calls = {"n": 0}
-
-    async def failing_let_go(session, item, user_id):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            raise RuntimeError("provider hiccup")
-        return await real_let_go(session, item, user_id)
-
-    monkeypatch.setattr(plan_calendar, "let_go", failing_let_go)
-    with pytest.raises(RuntimeError):
-        await _finish(client, plan)
-    # Still open, so finishing again can complete the job.
-    assert (await _detail(client, plan["id"]))["status"] == "active"
-
-    monkeypatch.setattr(plan_calendar, "let_go", real_let_go)
-    again = await _finish(client, plan)
-    assert again.status_code == 200, again.text
-    assert again.json()["final"]["done"] == 1
-    for title in ("missed one", "future one"):
-        task = (await client.get(f"/api/tasks/{items[title]['task_id']}")).json()
-        assert task["status"] == "archived"
+    assert response.json() == {"cards_removed": 0, "tasks_archived": 2}
+    assert (await client.get("/api/tasks")).json() == []

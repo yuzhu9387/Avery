@@ -13,22 +13,21 @@ from app.schemas.plan import (
     CheckinUpdate,
     DeleteOut,
     FinishIn,
-    ItemIn,
-    ItemOut,
-    ItemUpdate,
     PlanCreate,
     PlanDetail,
     PlanOut,
+    PlanTaskIn,
+    PlanTaskOut,
+    PlanTaskUpdate,
     PlanUpdate,
     ScheduleIn,
-    ShiftIn,
 )
 from app.services import plan_calendar
 from app.services import plans as service
 from app.services import tags as tag_service
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
-item_router = APIRouter(prefix="/api/plan-items", tags=["plans"])
+task_router = APIRouter(prefix="/api/plan-tasks", tags=["plans"])
 checkin_router = APIRouter(prefix="/api/plan-checkins", tags=["plans"])
 
 _CLOSED = "this plan is finished — reopen it to change its structure"
@@ -94,6 +93,8 @@ async def update_plan(
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     if plan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "plan not found")
+    if "tag_ids" in data.model_fields_set:
+        await plan_calendar.retag(session, plan, user.id)
     return await service.plan_payload(session, plan)
 
 
@@ -116,21 +117,6 @@ async def schedule_plan(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
     except plan_calendar.MissingTime as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
-    return await service.plan_payload(session, plan, detail=True)
-
-
-@router.post("/{plan_id}/shift", response_model=PlanDetail)
-async def shift_plan(
-    plan_id: int,
-    data: ShiftIn,
-    session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
-):
-    plan = await _plan_or_404(session, plan_id, user)
-    try:
-        await plan_calendar.shift(session, plan, data.days, data.from_day or date.today())
-    except service.PlanClosed:
-        raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     return await service.plan_payload(session, plan, detail=True)
 
 
@@ -176,65 +162,60 @@ async def delete_plan(
     return {"cards_removed": removed, "tasks_archived": archived}
 
 
-# ---------------------------------------------------------------------- items
+# ----------------------------------------------------------------- plan tasks
 
 
 @router.post(
-    "/{plan_id}/items", response_model=list[ItemOut], status_code=status.HTTP_201_CREATED
+    "/{plan_id}/tasks", response_model=list[PlanTaskOut], status_code=status.HTTP_201_CREATED
 )
-async def add_items(
+async def add_tasks(
     plan_id: int,
-    data: ItemIn | list[ItemIn],
+    data: PlanTaskIn | list[PlanTaskIn],
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
     plan = await _plan_or_404(session, plan_id, user)
     items = data if isinstance(data, list) else [data]
     try:
-        rows = await service.add_items(session, plan, items)
+        tasks = await service.new_tasks(session, plan, items)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
-    return await service.items_payload(session, plan, rows)
+    return await service.tasks_payload(session, plan, tasks)
 
 
-async def _one_item(session: AsyncSession, item) -> dict:
-    plan = await session.get(Plan, item.plan_id)
-    return (await service.items_payload(session, plan, [item]))[0]
+async def _plan_task_or_404(session: AsyncSession, task_id: int, user: User):
+    found = await service.get_plan_task(session, task_id, user.id)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "plan task not found")
+    return found
 
 
-async def _item_or_404(session: AsyncSession, item_id: int, user: User):
-    item = await service.get_item(session, item_id, user.id)
-    if item is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "plan item not found")
-    return item
-
-
-@item_router.patch("/{item_id}", response_model=ItemOut)
-async def update_item(
-    item_id: int,
-    data: ItemUpdate,
+@task_router.patch("/{task_id}", response_model=PlanTaskOut)
+async def update_task(
+    task_id: int,
+    data: PlanTaskUpdate,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    item = await _item_or_404(session, item_id, user)
+    task, plan = await _plan_task_or_404(session, task_id, user)
     try:
-        item = await plan_calendar.edit_item(session, item, data, user.id)
+        task = await plan_calendar.edit_task(session, task, plan, data, user.id)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     except service.InvalidPlan as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
-    return await _one_item(session, item)
+    return (await service.tasks_payload(session, plan, [task]))[0]
 
 
-@item_router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_item(
-    item_id: int,
+@task_router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task(
+    task_id: int,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    item = await _item_or_404(session, item_id, user)
+    task, plan = await _plan_task_or_404(session, task_id, user)
     try:
-        await plan_calendar.remove_item(session, item, user.id)
+        await plan_calendar.remove_task(session, task, plan, user.id)
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,7 +1,9 @@
-"""Plans: the plan row, its criteria and phases, its items and check-ins.
+"""Plans: the plan row, its goals, criteria, phases and day notes, its check-ins,
+and how its tasks read back.
 
-Nothing here touches the calendar — that is `plan_calendar`. This module owns
-what a plan *says*; `plan_progress` works out what that means today.
+A plan's sessions are ordinary tasks (`Task.plan_id`). Creating one belongs
+here; everything that moves or removes tasks and cards is `plan_calendar`.
+`plan_progress` works out what the facts mean on a given day.
 """
 
 import secrets
@@ -10,13 +12,15 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, Plan, PlanCheckin, PlanItem, Task
+from app.models import Event, Plan, PlanCheckin, Task
 from app.models.event import EventKind
-from app.models.plan import ItemKind, PlanStatus
+from app.models.plan import PlanStatus
 from app.models.task import TaskStatus
-from app.schemas.plan import CheckinIn, CheckinUpdate, ItemIn, PlanCreate, PlanUpdate
+from app.schemas.plan import CheckinIn, CheckinUpdate, PlanCreate, PlanTaskIn, PlanUpdate
+from app.schemas.task import TaskCreate
 from app.services import plan_progress
 from app.services import tags as tag_service
+from app.services import tasks as task_service
 
 
 class PlanClosed(Exception):
@@ -28,9 +32,17 @@ class InvalidPlan(ValueError):
 
 
 # Fields that change what the plan *is*, as opposed to how it is described.
-# A finished plan keeps its description editable and its structure frozen.
+# A finished plan keeps its words editable and its structure frozen.
 _STRUCTURAL_FIELDS = frozenset(
-    {"phases", "start_date", "end_date", "tag_ids", "default_start_time", "default_minutes"}
+    {
+        "phases",
+        "day_notes",
+        "start_date",
+        "end_date",
+        "tag_ids",
+        "default_start_time",
+        "default_minutes",
+    }
 )
 
 
@@ -44,10 +56,10 @@ def _new_id(taken: set[str]) -> str:
 def merge_ids(existing: list[dict], incoming: list[dict]) -> list[dict]:
     """Give every incoming entry an id, keeping the ones that name an existing entry.
 
-    A criterion's grade and a "schedule this phase" both refer to an entry by id,
-    so an edit that rewords an entry must not silently turn it into a different
-    one. An id the client made up — or one that was dropped earlier — is not
-    honoured: it gets a fresh id, never a recycled one.
+    A criterion's grade and an in-place edit both refer to an entry by id, so an
+    edit that rewords or reorders entries must not silently turn one into a
+    different one. An id the client made up — or one that was dropped earlier —
+    is not honoured: it gets a fresh id, never a recycled one.
     """
     known = {entry["id"] for entry in existing}
     taken = set(known) | {e["id"] for e in incoming if e.get("id")}
@@ -66,8 +78,8 @@ def merge_ids(existing: list[dict], incoming: list[dict]) -> list[dict]:
 
 
 def validate_phases(phases: list[dict]) -> None:
-    """Phases are date ranges that group items, so "the phase containing this day"
-    must be one phase or none."""
+    """Phases are date ranges that group sessions, so "the phase containing this
+    day" must be one phase or none."""
     spans = []
     for phase in phases:
         start = date.fromisoformat(phase["start_date"])
@@ -81,12 +93,8 @@ def validate_phases(phases: list[dict]) -> None:
             raise InvalidPlan(f"phases {prev_name!r} and {name!r} overlap")
 
 
-def _criteria_dicts(criteria) -> list[dict]:
-    return [c.model_dump() for c in criteria]
-
-
-def _phase_dicts(phases) -> list[dict]:
-    return [p.model_dump(mode="json") for p in phases]
+def _dicts(entries) -> list[dict]:
+    return [entry.model_dump(mode="json") for entry in entries]
 
 
 async def list_plans(session: AsyncSession, user_id: int) -> list[Plan]:
@@ -104,16 +112,48 @@ async def get_plan(session: AsyncSession, plan_id: int, user_id: int) -> Plan | 
     return (await session.scalars(stmt)).first()
 
 
+def require_open(plan: Plan) -> None:
+    if plan.status == PlanStatus.DONE:
+        raise PlanClosed()
+
+
+async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) -> list[Task]:
+    """Each session becomes a task at once, carrying the plan's category. No card:
+    that waits for Put on calendar."""
+    require_open(plan)
+    created: list[Task] = []
+    for item in items:
+        task = await task_service.create_task(
+            session,
+            TaskCreate(
+                name=item.title,
+                notes=item.notes,
+                tag_ids=list(plan.tag_ids),
+                due_date=item.day,
+                est_minutes=item.minutes,
+            ),
+            plan.user_id,
+        )
+        # Plan-owned columns, which the task API neither shows nor takes.
+        task.plan_id = plan.id
+        task.planned_time = item.time
+        created.append(task)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    for task in created:
+        await session.refresh(task)
+    return created
+
+
 async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> Plan:
     await tag_service.assert_tags_exist(session, data.tag_ids, user_id)
-    phases = merge_ids([], _phase_dicts(data.phases))
+    phases = merge_ids([], _dicts(data.phases))
     validate_phases(phases)
 
     plan = Plan(
         user_id=user_id,
         title=data.title,
-        goal=data.goal,
-        why=data.why,
+        description=data.description,
         status=PlanStatus.DONE if data.status == "done" else PlanStatus.DRAFT,
         outcome=data.outcome,
         start_date=data.start_date,
@@ -121,18 +161,22 @@ async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> 
         tag_ids=list(data.tag_ids),
         default_start_time=data.default_start_time,
         default_minutes=data.default_minutes,
-        criteria=merge_ids([], _criteria_dicts(data.criteria)),
+        goals=merge_ids([], _dicts(data.goals)),
+        criteria=merge_ids([], _dicts(data.criteria)),
         phases=phases,
+        day_notes=merge_ids([], _dicts(data.day_notes)),
         retro=data.retro,
     )
     if plan.status == PlanStatus.DONE:
         plan.closed_on = data.closed_on or date.today()
         if plan.closed_on > date.today():
             raise InvalidPlan("an accomplishment cannot be finished on a day that has not come yet")
-    plan.items = [PlanItem(**item.model_dump()) for item in data.items]
     session.add(plan)
     await session.commit()
     await session.refresh(plan)
+    if data.tasks:
+        await new_tasks(session, plan, data.tasks)
+        await session.refresh(plan)
     return plan
 
 
@@ -142,7 +186,12 @@ async def update_plan(
     plan = await get_plan(session, plan_id, user_id)
     if plan is None:
         return None
-    fields = data.model_dump(exclude_unset=True)
+    # Top-level fields as sent; list entries dumped whole, so a nested default
+    # (a goal sent without a level) is filled in rather than dropped.
+    fields = {key: getattr(data, key) for key in data.model_fields_set}
+    for key in ("goals", "criteria", "phases", "day_notes"):
+        if key in fields:
+            fields[key] = _dicts(fields[key])
 
     # Everything is validated against the prospective values before the row is
     # touched — a failed check must not leave a dirty object in a shared session.
@@ -151,10 +200,11 @@ async def update_plan(
     if "tag_ids" in fields:
         await tag_service.assert_tags_exist(session, fields["tag_ids"], user_id)
     if "phases" in fields:
-        fields["phases"] = merge_ids(plan.phases, _phase_dicts(data.phases))
+        fields["phases"] = merge_ids(plan.phases, fields["phases"])
         validate_phases(fields["phases"])
-    if "criteria" in fields:
-        fields["criteria"] = merge_ids(plan.criteria, _criteria_dicts(data.criteria))
+    for key in ("goals", "criteria", "day_notes"):
+        if key in fields:
+            fields[key] = merge_ids(getattr(plan, key), fields[key])
 
     for key, value in fields.items():
         setattr(plan, key, value)
@@ -164,68 +214,87 @@ async def update_plan(
     return plan
 
 
-# ------------------------------------------------------------- derived values
+# ------------------------------------------------------------------ plan tasks
 
 
-def is_live(task: Task | None) -> bool:
-    """Archiving a plan's task without ever finishing it lets go of it: the item
-    behaves as if it had none. A task finished and later archived is still the
-    record that the session happened."""
-    if task is None:
+async def list_plan_tasks(session: AsyncSession, plan: Plan) -> list[Task]:
+    stmt = (
+        select(Task)
+        .where(Task.plan_id == plan.id, Task.user_id == plan.user_id)
+        .order_by(Task.due_date, Task.planned_time, Task.id)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def get_plan_task(session: AsyncSession, task_id: int, user_id: int) -> tuple[Task, Plan] | None:
+    """A task in one of the user's plans. Another user's task, or a task in no
+    plan, is indistinguishable from no task at all."""
+    stmt = (
+        select(Task, Plan)
+        .join(Plan, Task.plan_id == Plan.id)
+        .where(Task.id == task_id, Task.user_id == user_id, Plan.user_id == user_id)
+    )
+    row = (await session.execute(stmt)).first()
+    return (row[0], row[1]) if row is not None else None
+
+
+def is_archived_undone(task: Task) -> bool:
+    return task.status == TaskStatus.ARCHIVED and task.completed_at is None
+
+
+def is_skipped(task: Task, plan: Plan) -> bool:
+    """Archived without being done reads as skipped while the plan is open — so
+    archiving a session on the Tasks page skips it. A finished plan remembers
+    which of its archived tasks were skipped and which the finish released."""
+    if not is_archived_undone(task):
         return False
-    return not (task.status == TaskStatus.ARCHIVED and task.completed_at is None)
+    if plan.status == PlanStatus.DONE and plan.final:
+        return task.id not in set(plan.final.get("released_ids", []))
+    return True
 
 
-async def load_facts(session: AsyncSession, plan: Plan) -> dict[int, plan_progress.ItemFacts]:
-    """Everything `plan_progress` needs about each item's task and card: two
-    queries for the whole plan, whatever its size.
-
-    Completion is read from the Task only, never from the card's own row — the
-    card-merge work makes the Task the single owner of it, and reading the task
-    is right both before and after that lands.
-    """
-    task_ids = {item.task_id for item in plan.items if item.task_id is not None}
-    tasks: dict[int, Task] = {}
+async def first_cards(session: AsyncSession, plan: Plan, task_ids: set[int]) -> dict[int, Event]:
+    """Each task's earliest kind="task" card, in one query."""
+    if not task_ids:
+        return {}
+    rows = await session.scalars(
+        select(Event)
+        .where(
+            Event.task_id.in_(task_ids),
+            Event.user_id == plan.user_id,
+            Event.kind == EventKind.TASK,
+        )
+        .order_by(Event.start_at, Event.id)
+    )
     cards: dict[int, Event] = {}
-    if task_ids:
-        for task in (
-            await session.scalars(
-                select(Task).where(Task.id.in_(task_ids), Task.user_id == plan.user_id)
-            )
-        ).all():
-            tasks[task.id] = task
-        card_rows = await session.scalars(
-            select(Event)
-            .where(
-                Event.task_id.in_(task_ids),
-                Event.user_id == plan.user_id,
-                Event.kind == EventKind.TASK,
-            )
-            .order_by(Event.start_at, Event.id)
-        )
-        for card in card_rows.all():
-            cards.setdefault(card.task_id, card)
+    for card in rows.all():
+        cards.setdefault(card.task_id, card)
+    return cards
 
-    facts: dict[int, plan_progress.ItemFacts] = {}
-    for item in plan.items:
-        task = tasks.get(item.task_id) if item.task_id is not None else None
-        live = is_live(task)
-        card = cards.get(task.id) if live else None
-        done = live and task.completed_at is not None
-        facts[item.id] = plan_progress.ItemFacts(
-            id=item.id,
-            kind=item.kind,
-            skipped=item.skipped,
-            day=item.day,
-            start_time=item.start_time,
-            duration_minutes=item.duration_minutes,
-            has_live_task=live,
-            task_done=done,
-            card_start=card.start_at if card else None,
-            card_end=card.end_at if card else None,
-            card_complete=done,
-        )
-    return facts
+
+def facts_for(task: Task, plan: Plan, card: Event | None) -> plan_progress.TaskFacts:
+    return plan_progress.TaskFacts(
+        id=task.id,
+        day=task.due_date,
+        planned_time=task.planned_time,
+        minutes=task.est_minutes,
+        done=task.completed_at is not None,
+        skipped=is_skipped(task, plan),
+        card_start=card.start_at if card else None,
+        card_end=card.end_at if card else None,
+    )
+
+
+async def load_facts(
+    session: AsyncSession, plan: Plan, tasks: list[Task] | None = None
+) -> tuple[list[Task], dict[int, Event], dict[int, plan_progress.TaskFacts]]:
+    """The plan's tasks, their first cards, and the facts `plan_progress` reads:
+    two queries for the whole plan, whatever its size."""
+    if tasks is None:
+        tasks = await list_plan_tasks(session, plan)
+    cards = await first_cards(session, plan, {task.id for task in tasks})
+    facts = {task.id: facts_for(task, plan, cards.get(task.id)) for task in tasks}
+    return tasks, cards, facts
 
 
 def as_of_for(plan: Plan, today: date | None) -> date:
@@ -236,31 +305,24 @@ def as_of_for(plan: Plan, today: date | None) -> date:
     return today or date.today()
 
 
-def _start_for_check_ins(plan: Plan) -> date | None:
+def _start_for_check_ins(plan: Plan, facts: dict[int, plan_progress.TaskFacts]) -> date | None:
     if plan.start_date is not None:
         return plan.start_date
-    days = [item.day for item in plan.items if item.kind == ItemKind.SESSION]
+    days = [fact.day for fact in facts.values() if fact.day is not None]
     return min(days, default=None)
 
 
 def compute_progress(
-    plan: Plan, facts: dict[int, plan_progress.ItemFacts], today: date | None
+    plan: Plan, facts: dict[int, plan_progress.TaskFacts], today: date | None
 ) -> dict:
     as_of = as_of_for(plan, today)
-    prog = plan_progress.progress(
-        list(facts.values()),
-        plan.status,
-        as_of,
-        plan.phases,
-        plan.default_start_time,
-        plan.default_minutes,
-    )
+    prog = plan_progress.progress(list(facts.values()), plan.status, as_of, plan.phases)
     prog["health"] = plan_progress.health(prog["adherence"], plan.status)
     prog["check_in_due"] = plan_progress.check_in_due(
         plan.status,
         plan.phases,
         [c.day for c in plan.checkins],
-        _start_for_check_ins(plan),
+        _start_for_check_ins(plan, facts),
         as_of,
     )
     if plan.status == PlanStatus.DONE and plan.final:
@@ -270,95 +332,42 @@ def compute_progress(
     return prog
 
 
-def item_payload(
-    item: PlanItem,
-    plan: Plan,
-    facts: dict[int, plan_progress.ItemFacts],
-    tasks_completed_at: dict[int, datetime],
-    event_ids: dict[int, int],
-    today: date | None,
+def task_payload(
+    task: Task, plan: Plan, card: Event | None, fact: plan_progress.TaskFacts, today: date | None
 ) -> dict:
-    fact = facts[item.id]
     day, start, end = plan_progress.effective_slot(
         fact, plan.default_start_time, plan.default_minutes
     )
-    live_task = item.task_id if fact.has_live_task else None
     return {
-        "id": item.id,
-        "plan_id": item.plan_id,
-        "day": item.day,
-        "start_time": item.start_time,
-        "duration_minutes": item.duration_minutes,
-        "kind": item.kind,
-        "label": item.label,
-        "title": item.title,
-        "detail": item.detail,
-        "result": item.result,
-        "skipped": item.skipped,
-        "sort_order": item.sort_order,
-        # A task archived elsewhere without being done is let go of: the item
-        # behaves, and reports, as if it had none.
-        "task_id": live_task,
-        "event_id": event_ids.get(live_task) if live_task is not None else None,
-        "state": plan_progress.item_state(
-            fact, plan.status, as_of_for(plan, today),
-            plan.default_start_time, plan.default_minutes,
-        ),
+        "id": task.id,
+        "plan_id": plan.id,
+        "title": task.name,
+        "notes": task.notes,
+        "day": task.due_date,
+        "time": task.planned_time,
+        "minutes": task.est_minutes,
+        "result": task.result,
+        "event_id": card.id if card else None,
+        "state": plan_progress.task_state(fact, plan.status, as_of_for(plan, today)),
         "effective_day": day,
         "effective_start": start,
         "effective_end": end,
-        "completed_at": tasks_completed_at.get(live_task) if live_task is not None else None,
+        "completed_at": task.completed_at,
     }
 
 
-async def _task_extras(
-    session: AsyncSession, plan: Plan
-) -> tuple[dict[int, datetime], dict[int, int]]:
-    """completed_at per task and the first card id per task, for item payloads."""
-    task_ids = {item.task_id for item in plan.items if item.task_id is not None}
-    if not task_ids:
-        return {}, {}
-    completed = {
-        task_id: completed_at
-        for task_id, completed_at in (
-            await session.execute(
-                select(Task.id, Task.completed_at).where(
-                    Task.id.in_(task_ids), Task.user_id == plan.user_id
-                )
-            )
-        ).all()
-        if completed_at is not None
-    }
-    event_ids: dict[int, int] = {}
-    for task_id, event_id in (
-        await session.execute(
-            select(Event.task_id, Event.id)
-            .where(
-                Event.task_id.in_(task_ids),
-                Event.user_id == plan.user_id,
-                Event.kind == EventKind.TASK,
-            )
-            .order_by(Event.start_at, Event.id)
-        )
-    ).all():
-        event_ids.setdefault(task_id, event_id)
-    return completed, event_ids
-
-
-async def items_payload(
-    session: AsyncSession, plan: Plan, items: list[PlanItem], today: date | None = None
+async def tasks_payload(
+    session: AsyncSession, plan: Plan, tasks: list[Task], today: date | None = None
 ) -> list[dict]:
-    facts = await load_facts(session, plan)
-    completed, event_ids = await _task_extras(session, plan)
-    return [item_payload(item, plan, facts, completed, event_ids, today) for item in items]
+    _, cards, facts = await load_facts(session, plan, tasks)
+    return [task_payload(t, plan, cards.get(t.id), facts[t.id], today) for t in tasks]
 
 
-def _plan_fields(plan: Plan) -> dict:
+def _plan_fields(plan: Plan, task_count: int) -> dict:
     return {
         "id": plan.id,
         "title": plan.title,
-        "goal": plan.goal,
-        "why": plan.why,
+        "description": plan.description,
         "status": plan.status,
         "outcome": plan.outcome,
         "start_date": plan.start_date,
@@ -367,13 +376,15 @@ def _plan_fields(plan: Plan) -> dict:
         "tag_ids": plan.tag_ids,
         "default_start_time": plan.default_start_time,
         "default_minutes": plan.default_minutes,
+        "goals": plan.goals,
         "criteria": plan.criteria,
         "phases": plan.phases,
+        "day_notes": plan.day_notes,
         "retro": plan.retro,
         "final": plan.final,
         "created_at": plan.created_at,
         "updated_at": plan.updated_at,
-        "item_count": len(plan.items),
+        "task_count": task_count,
     }
 
 
@@ -381,65 +392,25 @@ async def plan_payload(
     session: AsyncSession, plan: Plan, today: date | None = None, *, detail: bool = False
 ) -> dict:
     """The plan as the API returns it, with its progress as of `today`."""
-    facts = await load_facts(session, plan)
-    payload = {**_plan_fields(plan), "progress": compute_progress(plan, facts, today)}
+    tasks, cards, facts = await load_facts(session, plan)
+    payload = {
+        **_plan_fields(plan, len(tasks)),
+        "progress": compute_progress(plan, facts, today),
+    }
     if detail:
-        completed, event_ids = await _task_extras(session, plan)
-        payload["items"] = [
-            item_payload(item, plan, facts, completed, event_ids, today) for item in plan.items
+        payload["tasks"] = [
+            task_payload(t, plan, cards.get(t.id), facts[t.id], today) for t in tasks
         ]
         payload["checkins"] = list(plan.checkins)
     return payload
-
-
-# ---------------------------------------------------------------------- items
-
-
-def _require_open(plan: Plan) -> None:
-    if plan.status == PlanStatus.DONE:
-        raise PlanClosed()
-
-
-async def add_items(session: AsyncSession, plan: Plan, items: list[ItemIn]) -> list[PlanItem]:
-    _require_open(plan)
-    rows = [PlanItem(plan_id=plan.id, **item.model_dump()) for item in items]
-    session.add_all(rows)
-    plan.updated_at = datetime.now()
-    await session.commit()
-    for row in rows:
-        await session.refresh(row)
-    await session.refresh(plan)
-    return rows
-
-
-async def get_item(session: AsyncSession, item_id: int, user_id: int) -> PlanItem | None:
-    """Scoped through the plan: another user's item is indistinguishable from none."""
-    stmt = (
-        select(PlanItem)
-        .join(Plan, PlanItem.plan_id == Plan.id)
-        .where(PlanItem.id == item_id, Plan.user_id == user_id)
-    )
-    return (await session.scalars(stmt)).first()
-
-
-def check_item_update(item: PlanItem, plan: Plan, fields: dict) -> None:
-    """Everything that can refuse an item edit, checked before anything is written."""
-    # A finished plan is a record. The one thing still worth adding to a record
-    # is what actually happened.
-    if plan.status == PlanStatus.DONE and fields.keys() - {"result"}:
-        raise PlanClosed()
-    kind = fields.get("kind", item.kind)
-    title = fields.get("title", item.title)
-    if kind == ItemKind.SESSION and not title.strip():
-        raise InvalidPlan("a session needs a title")
 
 
 # ------------------------------------------------------------------ check-ins
 
 
 async def add_checkin(session: AsyncSession, plan: Plan, data: CheckinIn) -> PlanCheckin:
-    _require_open(plan)
-    facts = await load_facts(session, plan)
+    require_open(plan)
+    _, _, facts = await load_facts(session, plan)
     frozen = plan_progress.snapshot(compute_progress(plan, facts, None))
     checkin = PlanCheckin(
         plan_id=plan.id,

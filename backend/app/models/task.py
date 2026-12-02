@@ -1,7 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -49,3 +49,12 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
     )
+    # The plan this task is a session of. SET NULL: deleting a plan must never
+    # take a task, and the minutes its cards carry, with it.
+    plan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("plans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # When a plan session is meant to happen, used when it is put on the calendar.
+    planned_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    # What actually happened ("21:40 · avg HR 152").
+    result: Mapped[str] = mapped_column(Text, default="", nullable=False)

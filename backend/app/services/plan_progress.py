@@ -1,9 +1,9 @@
-"""What a plan's items mean as of a given day.
+"""What a plan's tasks mean as of a given day.
 
-Pure: no ORM, no clock. Callers gather the facts about each item's task and
-card (`plans.load_facts`) and pass the day they are asking about, so every rule
-here is testable on its own and a finished plan can be read "as of" the day it
-closed instead of today.
+Pure: no ORM, no clock. Callers gather the facts about each task and its card
+(`plans.load_facts`) and pass the day they are asking about, so every rule here
+is testable on its own and a finished plan can be read "as of" the day it closed
+instead of today.
 """
 
 from dataclasses import dataclass
@@ -19,94 +19,77 @@ CHECK_IN_EVERY_DAYS = 7
 
 
 @dataclass(frozen=True)
-class ItemFacts:
+class TaskFacts:
     id: int
-    kind: str
+    # The planned day (the task's due date); None if it was cleared elsewhere.
+    day: date | None
+    planned_time: time | None
+    minutes: int | None
+    done: bool
+    # Decided by the caller, which knows whether the plan is open or finished.
     skipped: bool
-    day: date
-    start_time: time | None
-    duration_minutes: int | None
-    # The item's task exists and has not been let go of (archived without ever
-    # being done). A task done and later archived is still live and still done.
-    has_live_task: bool
-    task_done: bool
-    # The earliest kind="task" card of the live task, if any.
+    # The earliest kind="task" card, if any.
     card_start: datetime | None
     card_end: datetime | None
-    card_complete: bool
 
 
 def effective_slot(
-    item: ItemFacts, default_start: time | None, default_minutes: int | None
-) -> tuple[date, datetime | None, datetime | None]:
-    """Where the item actually sits: on its card if it has one (a card dragged on
-    the calendar drags the item with it), otherwise on its planned day at its own
-    time or the plan's default."""
-    if item.card_start is not None and item.card_end is not None:
-        return item.card_start.date(), item.card_start, item.card_end
-    start_time = item.start_time or default_start
+    fact: TaskFacts, default_start: time | None = None, default_minutes: int | None = None
+) -> tuple[date | None, datetime | None, datetime | None]:
+    """Where the task actually sits: on its card if it has one (a card dragged on
+    the calendar drags the session with it), otherwise on its planned day at its
+    own time or the plan's default."""
+    if fact.card_start is not None and fact.card_end is not None:
+        return fact.card_start.date(), fact.card_start, fact.card_end
+    if fact.day is None:
+        return None, None, None
+    start_time = fact.planned_time or default_start
     if start_time is None:
-        return item.day, None, None
-    minutes = item.duration_minutes or default_minutes or DEFAULT_MINUTES
-    start = datetime.combine(item.day, start_time)
-    return item.day, start, start + timedelta(minutes=minutes)
+        return fact.day, None, None
+    minutes = fact.minutes or default_minutes or DEFAULT_MINUTES
+    start = datetime.combine(fact.day, start_time)
+    return fact.day, start, start + timedelta(minutes=minutes)
 
 
-def item_state(
-    item: ItemFacts,
-    plan_status: str,
-    as_of: date,
-    default_start: time | None,
-    default_minutes: int | None,
-) -> str:
+def task_state(fact: TaskFacts, plan_status: str, as_of: date) -> str:
     """The spec's state table, first match wins."""
-    if item.kind == "rest":
-        return "rest"
-    if item.task_done:
+    if fact.done:
         return "done"
-    if item.skipped:
+    if fact.skipped:
         return "skipped"
-    day, _, _ = effective_slot(item, default_start, default_minutes)
-    if plan_status in ("active", "done") and day < as_of:
+    day, _, _ = effective_slot(fact)
+    if plan_status in ("active", "done") and day is not None and day < as_of:
         return "missed"
-    if item.card_start is not None and not item.card_complete:
+    if fact.card_start is not None:
         return "scheduled"
     return "planned"
 
 
-def phase_for(day: date, phases: list[dict]) -> str | None:
+def phase_for(day: date | None, phases: list[dict]) -> str | None:
+    if day is None:
+        return None
     for phase in phases:
         if date.fromisoformat(phase["start_date"]) <= day <= date.fromisoformat(phase["end_date"]):
             return phase["id"]
     return None
 
 
-def progress(
-    items: list[ItemFacts],
-    plan_status: str,
-    as_of: date,
-    phases: list[dict],
-    default_start: time | None,
-    default_minutes: int | None,
-) -> dict:
-    """Counts over session items. Rest and skipped items are in no denominator;
-    skipped is reported on its own so a plan cannot look healthy by skipping."""
+def progress(facts: list[TaskFacts], plan_status: str, as_of: date, phases: list[dict]) -> dict:
+    """Counts over the plan's tasks. Skipped tasks are in no denominator; they are
+    reported on their own so a plan cannot look healthy by skipping."""
     total = done = skipped = due = done_and_due = 0
     per_phase = {phase["id"]: {"id": phase["id"], "done": 0, "total": 0} for phase in phases}
 
-    for item in items:
-        if item.kind == "rest":
-            continue
-        state = item_state(item, plan_status, as_of, default_start, default_minutes)
+    for fact in facts:
+        state = task_state(fact, plan_status, as_of)
         if state == "skipped":
             skipped += 1
             continue
         total += 1
-        day, _, _ = effective_slot(item, default_start, default_minutes)
+        day, _, _ = effective_slot(fact)
         is_done = state == "done"
         # Due is what the state already decided: done, or past its day in a plan
-        # that is on the calendar. A draft's past items are not due — counting
-        # them would report "missed" sessions the state calls "planned".
+        # that is on the calendar. A draft's past tasks are not due.
         is_due = is_done or state == "missed"
         done += is_done
         due += is_due

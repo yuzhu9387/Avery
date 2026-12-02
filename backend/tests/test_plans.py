@@ -1,214 +1,25 @@
-"""Plans: the plan itself, its criteria and phases, items and check-ins.
-
-Calendar behaviour (schedule, shift, finish) lives in test_plan_calendar.py and
-test_plan_lifecycle.py; the pure derivations in test_plan_progress.py.
-"""
+"""Plans over HTTP: the plan row, its goals, criteria, phases and day notes, its
+sessions as tasks, check-ins, accomplishments, and who may see what."""
 
 from datetime import date, timedelta
 
-SIGNUP_B = {"email": "plans-b@example.com", "password": "password-b1", "name": "User B"}
+TODAY = date.today()
 
 
-async def _tag(client, name="Fitness", color="#8FA8A2"):
+def d(offset: int) -> str:
+    return (TODAY + timedelta(days=offset)).isoformat()
+
+
+async def _tag(client, name="Fitness", color="#8FA8A2") -> int:
     return (await client.post("/api/tags", json={"name": name, "color": color})).json()["id"]
 
 
 async def _plan(client, **over) -> dict:
-    body = {"title": "马拉松备赛"}
+    body = {"title": "Half marathon"}
     body.update(over)
     response = await client.post("/api/plans", json=body)
     assert response.status_code == 201, response.text
     return response.json()
-
-
-# ------------------------------------------------------------------ plan CRUD
-
-
-async def test_create_plan_defaults(client):
-    plan = await _plan(client)
-    assert plan["title"] == "马拉松备赛"
-    assert plan["status"] == "draft"
-    assert plan["outcome"] is None
-    assert plan["criteria"] == []
-    assert plan["phases"] == []
-    assert plan["tag_ids"] == []
-    assert plan["final"] is None
-
-
-async def test_create_plan_with_criteria_and_phases_assigns_ids(client):
-    plan = await _plan(
-        client,
-        criteria=[{"text": "全程不走路完赛"}, {"text": "用时 5 小时以内"}],
-        phases=[
-            {"name": "W01", "theme": "建立基准", "start_date": "2026-12-01", "end_date": "2026-12-06"},
-            {"name": "W02", "theme": "有氧基础", "start_date": "2026-12-07", "end_date": "2026-12-13"},
-        ],
-    )
-    ids = [c["id"] for c in plan["criteria"]] + [p["id"] for p in plan["phases"]]
-    assert all(ids)
-    assert len(set(ids)) == 4
-    assert [c["result"] for c in plan["criteria"]] == [None, None]
-    assert plan["phases"][0]["theme"] == "建立基准"
-
-
-async def test_patch_criteria_keeps_ids_and_assigns_new_ones(client):
-    plan = await _plan(client, criteria=[{"text": "keep me"}, {"text": "drop me"}])
-    kept, dropped = plan["criteria"]
-    patched = await client.patch(
-        f"/api/plans/{plan['id']}",
-        json={"criteria": [{"id": kept["id"], "text": "kept, reworded"}, {"text": "brand new"}]},
-    )
-    assert patched.status_code == 200, patched.text
-    first, second = patched.json()["criteria"]
-    assert first["id"] == kept["id"]
-    assert first["text"] == "kept, reworded"
-    assert second["id"] not in (kept["id"], dropped["id"])
-
-
-async def test_overlapping_phases_rejected(client):
-    response = await client.post(
-        "/api/plans",
-        json={
-            "title": "p",
-            "phases": [
-                {"name": "W01", "start_date": "2026-12-01", "end_date": "2026-12-06"},
-                {"name": "W02", "start_date": "2026-12-06", "end_date": "2026-12-12"},
-            ],
-        },
-    )
-    assert response.status_code == 422
-
-
-async def test_phase_end_before_start_rejected(client):
-    response = await client.post(
-        "/api/plans",
-        json={
-            "title": "p",
-            "phases": [{"name": "W01", "start_date": "2026-12-06", "end_date": "2026-12-01"}],
-        },
-    )
-    assert response.status_code == 422
-
-
-async def test_title_over_200_rejected(client):
-    response = await client.post("/api/plans", json={"title": "x" * 201})
-    assert response.status_code == 422
-
-
-async def test_unknown_tag_rejected(client):
-    response = await client.post("/api/plans", json={"title": "p", "tag_ids": [9999]})
-    assert response.status_code == 422
-    assert "unknown tag ids" in response.json()["detail"]
-
-
-async def test_log_accomplishment(client):
-    logged = await client.post(
-        "/api/plans",
-        json={
-            "title": "10K 完赛",
-            "status": "done",
-            "outcome": "achieved",
-            "closed_on": "2026-11-15",
-            "retro": "周中的力量训练最容易漏。",
-            "criteria": [{"text": "完赛", "result": "met", "actual": "1:08:20"}],
-        },
-    )
-    assert logged.status_code == 201, logged.text
-    body = logged.json()
-    assert body["status"] == "done"
-    assert body["outcome"] == "achieved"
-    assert body["closed_on"] == "2026-11-15"
-    assert body["criteria"][0]["result"] == "met"
-
-
-async def test_log_accomplishment_requires_outcome(client):
-    response = await client.post("/api/plans", json={"title": "p", "status": "done"})
-    assert response.status_code == 422
-
-
-async def test_log_accomplishment_forbids_items(client):
-    response = await client.post(
-        "/api/plans",
-        json={
-            "title": "p",
-            "status": "done",
-            "outcome": "achieved",
-            "items": [{"day": "2026-11-01", "title": "a run"}],
-        },
-    )
-    assert response.status_code == 422
-
-
-async def test_outcome_without_done_rejected(client):
-    response = await client.post("/api/plans", json={"title": "p", "outcome": "achieved"})
-    assert response.status_code == 422
-
-
-async def test_patch_clears_dates_with_explicit_null(client):
-    plan = await _plan(client, start_date="2026-12-01", end_date="2027-03-28")
-    cleared = await client.patch(f"/api/plans/{plan['id']}", json={"end_date": None})
-    assert cleared.status_code == 200, cleared.text
-    assert cleared.json()["end_date"] is None
-    assert cleared.json()["start_date"] == "2026-12-01"
-
-
-async def test_patch_rejects_null_title(client):
-    plan = await _plan(client)
-    response = await client.patch(f"/api/plans/{plan['id']}", json={"title": None})
-    assert response.status_code == 422
-
-
-async def test_patch_updates_fields_and_bumps_updated_at(client):
-    tag_id = await _tag(client)
-    plan = await _plan(client)
-    patched = await client.patch(
-        f"/api/plans/{plan['id']}",
-        json={"goal": "3/28 完成第一个全马", "tag_ids": [tag_id], "default_start_time": "08:15:00"},
-    )
-    assert patched.status_code == 200, patched.text
-    body = patched.json()
-    assert body["goal"] == "3/28 完成第一个全马"
-    assert body["tag_ids"] == [tag_id]
-    assert body["default_start_time"] == "08:15:00"
-    assert body["updated_at"] >= plan["updated_at"]
-
-
-async def test_done_plan_refuses_structural_patch(client):
-    plan = await _plan(client, status="done", outcome="achieved", closed_on="2026-11-15")
-    structural = await client.patch(
-        f"/api/plans/{plan['id']}",
-        json={"phases": [{"name": "W01", "start_date": "2026-11-01", "end_date": "2026-11-07"}]},
-    )
-    assert structural.status_code == 409
-    retro = await client.patch(f"/api/plans/{plan['id']}", json={"retro": "下次早点开始。"})
-    assert retro.status_code == 200
-    assert retro.json()["retro"] == "下次早点开始。"
-
-
-async def test_list_plans_newest_first(client):
-    first = await _plan(client, title="first")
-    second = await _plan(client, title="second")
-    listed = (await client.get("/api/plans")).json()
-    assert [p["id"] for p in listed] == [second["id"], first["id"]]
-
-
-async def test_get_unknown_plan_is_404(client):
-    assert (await client.get("/api/plans/9999")).status_code == 404
-
-
-async def test_another_users_plan_is_invisible(make_client, client):
-    plan = await _plan(client)
-    other = make_client()
-    assert (await other.post("/api/auth/signup", json=SIGNUP_B)).status_code == 201
-    assert (await other.get(f"/api/plans/{plan['id']}")).status_code == 404
-    assert (
-        await other.patch(f"/api/plans/{plan['id']}", json={"title": "hijacked"})
-    ).status_code == 404
-    assert (await other.get("/api/plans")).json() == []
-    assert (await client.get(f"/api/plans/{plan['id']}")).json()["title"] == "马拉松备赛"
-
-
-# ---------------------------------------------------------------------- items
 
 
 async def _detail(client, plan_id: int) -> dict:
@@ -217,300 +28,332 @@ async def _detail(client, plan_id: int) -> dict:
     return response.json()
 
 
-async def test_create_plan_with_inline_items(client):
+# ------------------------------------------------------------------- create
+
+
+async def test_create_a_whole_plan_in_one_call(client):
+    tag_id = await _tag(client)
     plan = await _plan(
         client,
-        items=[
-            {"day": "2026-12-01", "label": "力量", "title": "力量 A", "sort_order": 1},
-            {"day": "2026-12-01", "label": "训练跑", "title": "轻松跑 3 km", "sort_order": 0},
-            {"day": "2026-11-30", "kind": "rest"},
+        description="First half marathon, under two hours.",
+        start_date=d(0),
+        end_date=d(60),
+        tag_ids=[tag_id],
+        goals=[{"text": "Sub-2:00 half", "level": 1}, {"text": "Run 3× a week", "level": 2}],
+        criteria=[{"text": "Finish under 2:00:00"}],
+        phases=[{"name": "Base", "start_date": d(0), "end_date": d(13)}],
+        day_notes=[{"day": d(1), "text": "Rest day"}],
+        tasks=[
+            {"title": "Easy run 8 km", "notes": "Conversational pace", "day": d(2), "time": "06:30", "minutes": 56},
+            {"title": "Long run 14 km", "day": d(5)},
         ],
     )
-    assert plan["item_count"] == 3
+    assert plan["status"] == "draft"
+    assert plan["description"] == "First half marathon, under two hours."
+    assert [g["level"] for g in plan["goals"]] == [1, 2]
+    assert all(g["id"] for g in plan["goals"])
+    assert plan["day_notes"][0]["text"] == "Rest day"
+    assert plan["task_count"] == 2
+    assert "goal" not in plan and "why" not in plan
+
     detail = await _detail(client, plan["id"])
-    assert [(i["day"], i["title"]) for i in detail["items"]] == [
-        ("2026-11-30", ""),
-        ("2026-12-01", "轻松跑 3 km"),
-        ("2026-12-01", "力量 A"),
-    ]
-    assert detail["items"][0]["kind"] == "rest"
-    assert detail["items"][1]["task_id"] is None
-    assert detail["checkins"] == []
+    first = detail["tasks"][0]
+    assert first["title"] == "Easy run 8 km"
+    assert first["notes"] == "Conversational pace"
+    assert first["day"] == d(2)
+    assert first["time"] == "06:30:00"
+    assert first["minutes"] == 56
+    assert first["state"] == "planned"
+    assert first["event_id"] is None
 
 
-async def test_add_items_accepts_one_or_a_list(client):
-    plan = await _plan(client)
-    one = await client.post(
-        f"/api/plans/{plan['id']}/items", json={"day": "2026-12-02", "title": "3K 基准测试"}
-    )
-    assert one.status_code == 201, one.text
-    assert [i["title"] for i in one.json()] == ["3K 基准测试"]
-    many = await client.post(
-        f"/api/plans/{plan['id']}/items",
-        json=[{"day": "2026-12-03", "title": "力量 B"}, {"day": "2026-12-04", "title": "轻松跑"}],
-    )
-    assert many.status_code == 201, many.text
-    assert len(many.json()) == 2
-    assert len((await _detail(client, plan["id"]))["items"]) == 3
+async def test_sessions_are_real_tasks_with_the_plan_category(client):
+    tag_id = await _tag(client)
+    plan = await _plan(client, tag_ids=[tag_id], tasks=[{"title": "Easy run", "day": d(2), "minutes": 40}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+
+    task = (await client.get(f"/api/tasks/{task_id}")).json()
+    assert task["name"] == "Easy run"
+    assert task["tag_ids"] == [tag_id]
+    assert task["due_date"] == d(2)
+    assert task["est_minutes"] == 40
+    assert task["plan_id"] == plan["id"]
+    assert task["status"] == "todo"
+
+    # Nothing on the calendar yet.
+    events = (await client.get("/api/events", params={"start": f"{d(2)}T00:00:00", "end": f"{d(3)}T00:00:00"})).json()
+    assert [e for e in events if e.get("task_id") == task_id] == []
 
 
-async def test_session_requires_title_rest_does_not(client):
-    plan = await _plan(client)
-    untitled = await client.post(f"/api/plans/{plan['id']}/items", json={"day": "2026-12-02"})
-    assert untitled.status_code == 422
-    rest = await client.post(
-        f"/api/plans/{plan['id']}/items", json={"day": "2026-12-05", "kind": "rest"}
-    )
-    assert rest.status_code == 201
-
-
-async def test_label_over_32_rejected(client):
-    plan = await _plan(client)
-    response = await client.post(
-        f"/api/plans/{plan['id']}/items",
-        json={"day": "2026-12-02", "title": "t", "label": "x" * 33},
-    )
+async def test_a_session_needs_a_title(client):
+    response = await client.post("/api/plans", json={"title": "p", "tasks": [{"title": "  ", "day": d(1)}]})
     assert response.status_code == 422
 
 
-async def test_item_outside_plan_dates_and_phases_is_accepted(client):
-    plan = await _plan(
-        client,
-        start_date="2026-12-01",
-        end_date="2026-12-31",
-        phases=[{"name": "W01", "start_date": "2026-12-01", "end_date": "2026-12-06"}],
-    )
+async def test_a_goal_level_is_one_to_three(client):
+    response = await client.post("/api/plans", json={"title": "p", "goals": [{"text": "x", "level": 4}]})
+    assert response.status_code == 422
+
+
+async def test_unknown_category_is_refused(client):
+    response = await client.post("/api/plans", json={"title": "p", "tag_ids": [999]})
+    assert response.status_code == 422
+
+
+async def test_overlapping_phases_are_refused(client):
     response = await client.post(
-        f"/api/plans/{plan['id']}/items", json={"day": "2027-02-14", "title": "加练"}
-    )
-    assert response.status_code == 201
-
-
-async def test_patch_item_fields_and_result(client):
-    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "3K 基准测试"}])
-    item_id = (await _detail(client, plan["id"]))["items"][0]["id"]
-    patched = await client.patch(
-        f"/api/plan-items/{item_id}",
+        "/api/plans",
         json={
-            "title": "3K 测试",
-            "label": "测试跑",
-            "start_time": "08:15:00",
-            "duration_minutes": 45,
-            "result": "21:40 · 平均心率 152",
+            "title": "p",
+            "phases": [
+                {"name": "A", "start_date": d(0), "end_date": d(6)},
+                {"name": "B", "start_date": d(6), "end_date": d(10)},
+            ],
         },
     )
-    assert patched.status_code == 200, patched.text
-    body = patched.json()
-    assert body["title"] == "3K 测试"
-    assert body["label"] == "测试跑"
-    assert body["start_time"] == "08:15:00"
-    assert body["duration_minutes"] == 45
-    assert body["result"] == "21:40 · 平均心率 152"
-
-
-async def test_patch_item_clears_time_with_null(client):
-    plan = await _plan(
-        client, items=[{"day": "2026-12-02", "title": "t", "start_time": "08:15:00"}]
-    )
-    item_id = (await _detail(client, plan["id"]))["items"][0]["id"]
-    cleared = await client.patch(f"/api/plan-items/{item_id}", json={"start_time": None})
-    assert cleared.status_code == 200, cleared.text
-    assert cleared.json()["start_time"] is None
-    nulled_title = await client.patch(f"/api/plan-items/{item_id}", json={"title": None})
-    assert nulled_title.status_code == 422
-
-
-async def test_patch_item_cannot_blank_a_sessions_title(client):
-    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "t"}])
-    item_id = (await _detail(client, plan["id"]))["items"][0]["id"]
-    response = await client.patch(f"/api/plan-items/{item_id}", json={"title": "  "})
     assert response.status_code == 422
 
 
-async def test_delete_item(client):
-    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "t"}])
-    item_id = (await _detail(client, plan["id"]))["items"][0]["id"]
-    deleted = await client.delete(f"/api/plan-items/{item_id}")
-    assert deleted.status_code == 204
-    assert (await _detail(client, plan["id"]))["items"] == []
-    assert (await client.delete(f"/api/plan-items/{item_id}")).status_code == 404
+# ------------------------------------------------------------------- update
 
 
-# ------------------------------------------------------------------ check-ins
+async def test_goal_ids_survive_a_reorder_and_a_reword(client):
+    plan = await _plan(client, goals=[{"text": "A", "level": 1}, {"text": "B", "level": 2}])
+    a, b = plan["goals"]
+    response = await client.patch(
+        f"/api/plans/{plan['id']}",
+        json={"goals": [{**b, "level": 3}, {**a, "text": "A, reworded"}, {"text": "C"}]},
+    )
+    assert response.status_code == 200, response.text
+    goals = response.json()["goals"]
+    assert [g["id"] for g in goals[:2]] == [b["id"], a["id"]]
+    assert goals[0]["level"] == 3
+    assert goals[1]["text"] == "A, reworded"
+    assert goals[2]["id"] not in (a["id"], b["id"])
+    assert goals[2]["level"] == 1
 
 
-async def test_checkin_crud(client):
+async def test_a_made_up_goal_id_gets_a_fresh_one(client):
     plan = await _plan(client)
-    created = await client.post(
-        f"/api/plans/{plan['id']}/checkins",
-        json={"note": "这周两次都完成了。", "decision": "continue"},
-    )
-    assert created.status_code == 201, created.text
-    checkin = created.json()
-    assert checkin["decision"] == "continue"
-    assert checkin["day"] == date.today().isoformat()
+    goals = (
+        await client.patch(f"/api/plans/{plan['id']}", json={"goals": [{"id": "deadbeef", "text": "x"}]})
+    ).json()["goals"]
+    assert goals[0]["id"] != "deadbeef"
 
-    patched = await client.patch(
-        f"/api/plan-checkins/{checkin['id']}", json={"note": "改一下。", "decision": "adjust"}
-    )
-    assert patched.status_code == 200, patched.text
-    assert patched.json()["note"] == "改一下。"
-    assert patched.json()["decision"] == "adjust"
 
-    listed = (await _detail(client, plan["id"]))["checkins"]
-    assert [c["id"] for c in listed] == [checkin["id"]]
+async def test_day_notes_are_edited_as_a_list(client):
+    plan = await _plan(client, day_notes=[{"day": d(1), "text": "Rest day"}])
+    note = plan["day_notes"][0]
+    response = await client.patch(
+        f"/api/plans/{plan['id']}",
+        json={"day_notes": [{**note, "text": "Rest, stretch"}, {"day": d(8), "text": "Rest day"}]},
+    )
+    notes = response.json()["day_notes"]
+    assert notes[0]["id"] == note["id"]
+    assert notes[0]["text"] == "Rest, stretch"
+    assert notes[1]["day"] == d(8)
+
+
+async def test_update_description_and_title(client):
+    plan = await _plan(client)
+    response = await client.patch(
+        f"/api/plans/{plan['id']}", json={"title": "Half marathon 2027", "description": "Under 2h."}
+    )
+    assert response.json()["title"] == "Half marathon 2027"
+    assert response.json()["description"] == "Under 2h."
+
+
+async def test_null_title_is_refused(client):
+    plan = await _plan(client)
+    assert (await client.patch(f"/api/plans/{plan['id']}", json={"title": None})).status_code == 422
+    assert (await client.patch(f"/api/plans/{plan['id']}", json={"goals": None})).status_code == 422
+
+
+# ---------------------------------------------------------------- plan tasks
+
+
+async def test_add_one_or_many_tasks(client):
+    plan = await _plan(client)
+    one = await client.post(f"/api/plans/{plan['id']}/tasks", json={"title": "Easy run", "day": d(1)})
+    assert one.status_code == 201, one.text
+    assert one.json()[0]["title"] == "Easy run"
+
+    many = await client.post(
+        f"/api/plans/{plan['id']}/tasks",
+        json=[{"title": "Tempo", "day": d(3), "time": "07:00"}, {"title": "Long", "day": d(6)}],
+    )
+    assert [t["title"] for t in many.json()] == ["Tempo", "Long"]
+    assert (await _detail(client, plan["id"]))["task_count"] == 3
+
+
+async def test_edit_title_notes_and_result(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    response = await client.patch(
+        f"/api/plan-tasks/{task_id}", json={"title": "Easy run 8 km", "notes": "6:20/km", "result": "52:10"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["title"], body["notes"], body["result"]) == ("Easy run 8 km", "6:20/km", "52:10")
+    task = (await client.get(f"/api/tasks/{task_id}")).json()
+    assert (task["name"], task["notes"]) == ("Easy run 8 km", "6:20/km")
+
+
+async def test_edit_refuses_a_blank_or_null_title(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"title": "  "})).status_code == 422
+    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"title": None})).status_code == 422
+    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"day": None})).status_code == 422
+
+
+async def test_time_and_minutes_can_be_cleared(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1), "time": "06:30", "minutes": 40}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    body = (await client.patch(f"/api/plan-tasks/{task_id}", json={"time": None, "minutes": None})).json()
+    assert body["time"] is None
+    assert body["minutes"] is None
+
+
+async def test_a_task_in_no_plan_is_not_a_plan_task(client):
+    task_id = (await client.post("/api/tasks", json={"name": "Groceries"})).json()["id"]
+    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"title": "x"})).status_code == 404
+    assert (await client.delete(f"/api/plan-tasks/{task_id}")).status_code == 404
+
+
+async def test_archiving_on_the_tasks_page_skips_the_session(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    assert (await client.delete(f"/api/tasks/{task_id}")).status_code in (200, 204)
+    detail = await _detail(client, plan["id"])
+    assert detail["tasks"][0]["state"] == "skipped"
+    assert detail["progress"]["skipped"] == 1
+    assert detail["progress"]["total"] == 0
+
+
+async def test_completing_on_the_tasks_page_marks_it_done(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(-1)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    await client.patch(f"/api/tasks/{task_id}", json={"status": "done"})
+    detail = await _detail(client, plan["id"])
+    assert detail["tasks"][0]["state"] == "done"
+    assert detail["tasks"][0]["completed_at"] is not None
+    assert detail["progress"]["done"] == 1
+
+
+async def test_a_cleared_due_date_reads_as_undated(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(-3)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+    await client.patch(f"/api/tasks/{task_id}", json={"due_date": None})
+    task = (await _detail(client, plan["id"]))["tasks"][0]
+    assert task["day"] is None
+    assert task["effective_day"] is None
+    assert task["state"] == "planned"
+
+
+# ----------------------------------------------------------- accomplishments
+
+
+async def test_log_an_accomplishment(client):
+    plan = await _plan(
+        client, status="done", outcome="achieved", closed_on=d(-30), description="Ran it.",
+        goals=[{"text": "Finish", "level": 1}],
+    )
+    assert plan["status"] == "done"
+    assert plan["closed_on"] == d(-30)
+
+
+async def test_an_accomplishment_cannot_carry_tasks(client):
+    response = await client.post(
+        "/api/plans",
+        json={"title": "p", "status": "done", "outcome": "achieved", "tasks": [{"title": "x", "day": d(1)}]},
+    )
+    assert response.status_code == 422
+
+
+async def test_an_accomplishment_cannot_close_in_the_future(client):
+    response = await client.post(
+        "/api/plans", json={"title": "p", "status": "done", "outcome": "achieved", "closed_on": d(3)}
+    )
+    assert response.status_code == 422
+
+
+async def test_a_finished_plan_keeps_its_structure_but_not_its_words(client):
+    tag_id = await _tag(client)
+    plan = await _plan(client, status="done", outcome="achieved", goals=[{"text": "Finish"}])
+    pid = plan["id"]
+    assert (await client.patch(f"/api/plans/{pid}", json={"day_notes": [{"day": d(1), "text": "x"}]})).status_code == 409
+    assert (await client.patch(f"/api/plans/{pid}", json={"tag_ids": [tag_id]})).status_code == 409
+    assert (await client.patch(f"/api/plans/{pid}", json={"start_date": d(-9)})).status_code == 409
+    words = await client.patch(
+        f"/api/plans/{pid}", json={"goals": [{"text": "Finished", "level": 2}], "description": "d", "retro": "r"}
+    )
+    assert words.status_code == 200, words.text
+    assert (await client.post(f"/api/plans/{pid}/tasks", json={"title": "x", "day": d(1)})).status_code == 409
+
+
+# ------------------------------------------------------------------- list
+
+
+async def test_list_has_progress_and_newest_first(client):
+    first = await _plan(client, title="First")
+    second = await _plan(client, title="Second", tasks=[{"title": "x", "day": d(1)}])
+    plans = (await client.get("/api/plans")).json()
+    assert [p["id"] for p in plans] == [second["id"], first["id"]]
+    assert plans[0]["progress"]["total"] == 1
+    assert "tasks" not in plans[0]
+
+
+# --------------------------------------------------------------- check-ins
+
+
+async def test_check_in_freezes_the_numbers(client):
+    plan = await _plan(client, tasks=[{"title": "x", "day": d(1)}])
+    response = await client.post(
+        f"/api/plans/{plan['id']}/checkins", json={"note": "Good week.", "decision": "continue"}
+    )
+    assert response.status_code == 201, response.text
+    checkin = response.json()
+    assert checkin["snapshot"]["total"] == 1
+
+    edited = await client.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "Better than I thought."})
+    assert edited.json()["note"] == "Better than I thought."
+    assert (await _detail(client, plan["id"]))["checkins"][0]["note"] == "Better than I thought."
 
     assert (await client.delete(f"/api/plan-checkins/{checkin['id']}")).status_code == 204
     assert (await _detail(client, plan["id"]))["checkins"] == []
 
 
-async def test_checkins_are_newest_first(client):
+async def test_shift_is_no_longer_a_decision(client):
     plan = await _plan(client)
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
-    older = await client.post(
-        f"/api/plans/{plan['id']}/checkins", json={"decision": "continue", "day": yesterday}
-    )
-    newer = await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "adjust"})
-    listed = (await _detail(client, plan["id"]))["checkins"]
-    assert [c["id"] for c in listed] == [newer.json()["id"], older.json()["id"]]
-
-
-async def test_checkin_rejects_unknown_decision(client):
-    plan = await _plan(client)
-    response = await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "pause"})
+    response = await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "shift"})
     assert response.status_code == 422
 
 
-async def test_done_plan_refuses_item_and_checkin_changes_but_accepts_result(client, session):
-    # A logged accomplishment has no items, so put one on the row directly: this
-    # is the state a real plan is in after Finish.
-    from app.models import PlanItem
-
-    plan = await _plan(client, status="done", outcome="achieved", closed_on="2026-11-15")
-    item = PlanItem(plan_id=plan["id"], day=date(2026, 11, 1), title="跑了")
-    session.add(item)
-    await session.commit()
-
-    added = await client.post(
-        f"/api/plans/{plan['id']}/items", json={"day": "2026-11-02", "title": "x"}
-    )
-    assert added.status_code == 409
-    retitled = await client.patch(f"/api/plan-items/{item.id}", json={"title": "y"})
-    assert retitled.status_code == 409
-    assert (await client.delete(f"/api/plan-items/{item.id}")).status_code == 409
-    checked_in = await client.post(
-        f"/api/plans/{plan['id']}/checkins", json={"decision": "continue"}
-    )
-    assert checked_in.status_code == 409
-    result = await client.patch(f"/api/plan-items/{item.id}", json={"result": "58:20"})
-    assert result.status_code == 200
-    assert result.json()["result"] == "58:20"
-
-
-async def test_another_users_items_and_checkins_are_invisible(make_client, client):
-    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "t"}])
-    item_id = (await _detail(client, plan["id"]))["items"][0]["id"]
-    checkin_id = (
-        await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "continue"})
-    ).json()["id"]
-
-    other = make_client()
-    assert (await other.post("/api/auth/signup", json=SIGNUP_B)).status_code == 201
-    assert (
-        await other.post(f"/api/plans/{plan['id']}/items", json={"day": "2026-12-03", "title": "x"})
-    ).status_code == 404
-    assert (
-        await other.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "drop"})
-    ).status_code == 404
-    assert (
-        await other.patch(f"/api/plan-items/{item_id}", json={"title": "hijacked"})
-    ).status_code == 404
-    assert (await other.delete(f"/api/plan-items/{item_id}")).status_code == 404
-    assert (
-        await other.patch(f"/api/plan-checkins/{checkin_id}", json={"note": "hijacked"})
-    ).status_code == 404
-    assert (await other.delete(f"/api/plan-checkins/{checkin_id}")).status_code == 404
-
-    detail = await _detail(client, plan["id"])
-    assert detail["items"][0]["title"] == "t"
-    assert len(detail["checkins"]) == 1
-
-
-# ------------------------------------------------------------ derived values
-
-
-async def test_detail_reports_state_and_progress_with_injected_today(client):
-    plan = await _plan(
-        client,
-        items=[
-            {"day": "2026-12-02", "title": "3K 基准测试"},
-            {"day": "2026-12-05", "kind": "rest"},
-        ],
-    )
-    response = await client.get(f"/api/plans/{plan['id']}", params={"today": "2026-12-20"})
-    assert response.status_code == 200, response.text
-    detail = response.json()
-    session_item, rest_item = sorted(detail["items"], key=lambda i: i["kind"] != "session")
-    # A draft is not on the calendar, so nothing in it can be missed yet.
-    assert session_item["state"] == "planned"
-    assert session_item["effective_day"] == "2026-12-02"
-    assert session_item["effective_start"] is None
-    assert session_item["event_id"] is None
-    assert session_item["completed_at"] is None
-    assert rest_item["state"] == "rest"
-    progress = detail["progress"]
-    assert (progress["total"], progress["due"], progress["done"]) == (1, 0, 0)
-    assert progress["health"] is None
-    assert progress["check_in_due"] is False
-
-
-async def test_effective_slot_uses_the_plans_default_time(client):
-    plan = await _plan(
-        client,
-        default_start_time="07:30:00",
-        default_minutes=45,
-        items=[{"day": "2026-12-02", "title": "轻松跑"}],
-    )
-    item = (await _detail(client, plan["id"]))["items"][0]
-    assert item["effective_start"] == "2026-12-02T07:30:00"
-    assert item["effective_end"] == "2026-12-02T08:15:00"
-
-
-async def test_list_carries_progress_and_current_phase(client):
-    await _plan(
-        client,
-        phases=[{"name": "W01", "start_date": "2026-12-01", "end_date": "2026-12-06"}],
-        items=[{"day": "2026-12-02", "title": "t"}],
-    )
-    listed = (await client.get("/api/plans", params={"today": "2026-12-03"})).json()
-    progress = listed[0]["progress"]
-    assert progress["total"] == 1
-    assert progress["current_phase_id"] == listed[0]["phases"][0]["id"]
-    assert progress["phases"] == [{"id": listed[0]["phases"][0]["id"], "done": 0, "total": 1}]
-
-
-async def test_item_responses_carry_state(client):
+async def test_shift_route_is_gone(client):
     plan = await _plan(client)
-    added = await client.post(
-        f"/api/plans/{plan['id']}/items", json={"day": "2026-12-02", "title": "t"}
-    )
-    assert added.json()[0]["state"] == "planned"
-    patched = await client.patch(
-        f"/api/plan-items/{added.json()[0]['id']}", json={"skipped": True}
-    )
-    assert patched.json()["state"] == "skipped"
+    response = await client.post(f"/api/plans/{plan['id']}/shift", json={"days": 7})
+    assert response.status_code in (404, 405)
 
 
-async def test_checkin_freezes_a_snapshot(client):
-    plan = await _plan(client, items=[{"day": "2026-12-02", "title": "t"}])
-    checkin = (
-        await client.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "continue"})
-    ).json()
-    assert set(checkin["snapshot"]) == {
-        "done", "due", "missed", "skipped", "total", "adherence", "health",
-    }
-    assert checkin["snapshot"]["total"] == 1
+# --------------------------------------------------------------- isolation
 
-    await client.post(f"/api/plans/{plan['id']}/items", json={"day": "2026-12-03", "title": "u"})
-    again = (await _detail(client, plan["id"]))["checkins"][0]
-    assert again["snapshot"] == checkin["snapshot"]
+
+async def test_another_users_plan_task_is_a_404(make_client):
+    from tests.test_cross_user_isolation import SIGNUP_A, SIGNUP_B, _signup  # noqa: PLC0415
+
+    alice = make_client()
+    bob = make_client()
+    await _signup(alice, SIGNUP_A)
+    await _signup(bob, SIGNUP_B)
+
+    plan = await _plan(alice, tasks=[{"title": "Alice's run", "day": d(1)}])
+    task_id = (await _detail(alice, plan["id"]))["tasks"][0]["id"]
+    checkin = (await alice.post(f"/api/plans/{plan['id']}/checkins", json={"decision": "continue"})).json()
+
+    assert (await bob.patch(f"/api/plan-tasks/{task_id}", json={"title": "hijacked"})).status_code == 404
+    assert (await bob.delete(f"/api/plan-tasks/{task_id}")).status_code == 404
+    assert (await bob.post(f"/api/plans/{plan['id']}/tasks", json={"title": "x", "day": d(1)})).status_code == 404
+    assert (await bob.post(f"/api/plans/{plan['id']}/schedule", json={})).status_code == 404
+    assert (await bob.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "x"})).status_code == 404
+    assert (await alice.get(f"/api/tasks/{task_id}")).json()["name"] == "Alice's run"

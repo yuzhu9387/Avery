@@ -75,6 +75,8 @@ class TaskOut(BaseModel):
     updated_at: datetime
     sort_order: float
     custom_fields: dict[str, Any]
+    # Set for a session of a plan; managed through the plan, never here.
+    plan_id: int | None = None
 
 
 class TaskStats(BaseModel):
