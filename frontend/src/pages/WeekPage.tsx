@@ -38,12 +38,13 @@ import {
   rangeTitle,
   startShowing,
   stepStart,
+  syncWindow,
   todayStart,
   visibleDays,
   visibleStart,
   type Span,
 } from '../lib/calendarRange'
-import { addDays, formatDate, formatLocal, mondayOf, parseLocal } from '../lib/datetime'
+import { addDays, formatDate, mondayOf, parseLocal } from '../lib/datetime'
 import { minutesToPx } from '../lib/geometry'
 import { isEventVisible } from '../lib/tagVisibility'
 
@@ -144,12 +145,9 @@ export default function WeekPage() {
     .filter((c) => c.connected)
 
   const [hiddenSources, setHiddenSources] = useState<string[]>([])
-  // What is on screen, for the external-calendar refresh: the week, or the 1-3 days
-  // (which can straddle two weeks).
-  const range =
-    span === 7
-      ? weekRange(monday)
-      : { start: formatLocal(start), end: formatLocal(addDays(start, span)) }
+  // The external-calendar refresh covers whole weeks (see syncWindow), so a 1- or
+  // 3-day view stepping through one week syncs once, not on every ‹ ›.
+  const range = syncWindow(start, span)
   useExternalSync('google', range.start, range.end, googleConnected)
   useExternalSync('lark', range.start, range.end, larkConnected)
   const { hideRoutine, toggle: toggleHideRoutine } = useHideRoutine()
@@ -461,7 +459,12 @@ export default function WeekPage() {
           </div>
         )}
 
-        <div className="min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1">
+          {/* The grid keeps the last range on screen while a newly reached one loads
+              (useDays), so say that it is loading rather than let it read as empty. */}
+          {!week.isError && week.data && !week.isSuccess && (
+            <div role="status" aria-label="Loading" className="loading-bar pointer-events-none absolute inset-x-0 top-0 z-[45] h-0.5" />
+          )}
           {week.isLoading && <p className="p-4 text-sm text-ink-faint">Loading week…</p>}
           {week.isError && <p className="p-4 text-sm text-ink-faint">Couldn't load this week.</p>}
           {/* Drawn from the previous range's data while a new one loads, so the grid

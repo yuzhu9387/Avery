@@ -15,26 +15,34 @@ import { invalidateCalendar } from '../api/invalidate'
  * ("not connected" / "consent revoked") is an ordinary state and is swallowed —
  * the calendar simply shows nothing external.
  */
+/** How long the visible window must stay put before it is synced. */
+const SETTLE_MS = 400
+
 export function useExternalSync(provider: 'google' | 'lark', start: string, end: string, enabled: boolean) {
   const queryClient = useQueryClient()
 
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    syncExternalCalendar(provider, start, end)
-      .then((result) => {
-        if (cancelled) return
-        // Refresh only when something actually changed server-side; a no-op sync
-        // otherwise forces a refetch of every calendar query each week switch.
-        if (result.created || result.updated || result.pruned) {
-          invalidateCalendar(queryClient)
-        }
-      })
-      .catch(() => {
-        // Not connected, revoked, offline — all states the views already render.
-      })
+    // Waits a beat before syncing: paging quickly through several weeks then syncs
+    // only the one the user stops on, not every window flicked past.
+    const timer = window.setTimeout(() => {
+      syncExternalCalendar(provider, start, end)
+        .then((result) => {
+          if (cancelled) return
+          // Refresh only when something actually changed server-side; a no-op sync
+          // otherwise forces a refetch of every calendar query each week switch.
+          if (result.created || result.updated || result.pruned) {
+            invalidateCalendar(queryClient)
+          }
+        })
+        .catch(() => {
+          // Not connected, revoked, offline — all states the views already render.
+        })
+    }, SETTLE_MS)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [provider, start, end, enabled, queryClient])
 }

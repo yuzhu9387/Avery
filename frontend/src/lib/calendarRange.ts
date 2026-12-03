@@ -121,3 +121,17 @@ export function mergeWeekPayloads(
   }
   return { events: [...events.values()], tasks: [...tasks.values()] }
 }
+
+/**
+ * The window to mirror from Google / Lark for what is on screen: the whole week (or
+ * weeks) the visible days fall in, never just the days. Stepping a 1- or 3-day view
+ * through one week then keeps the same window, so it syncs once per week reached
+ * rather than on every ‹ ›. A 3-day view straddling a Sunday covers both weeks.
+ * `end` is exclusive (the Monday after), as `weekRange` has it.
+ */
+export function syncWindow(start: Date, span: Span): { start: string; end: string } {
+  const first = mondayOf(start)
+  const lastDay = addDays(startOfDay(start), span - 1)
+  const end = addDays(mondayOf(lastDay), 7)
+  return { start: `${formatDate(first)}T00:00:00`, end: `${formatDate(end)}T00:00:00` }
+}

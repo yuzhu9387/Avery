@@ -9,6 +9,7 @@ import {
   rangeTitle,
   startShowing,
   stepStart,
+  syncWindow,
   todayStart,
   visibleDays,
   visibleStart,
@@ -175,5 +176,21 @@ describe('mergeWeekPayloads', () => {
     const merged = mergeWeekPayloads([{ events: [ev(1)], tasks: [] }])
     expect(merged.events).toHaveLength(1)
     expect(merged.tasks).toEqual([])
+  })
+})
+
+describe('syncWindow', () => {
+  const d = (s: string) => new Date(`${s}T00:00:00`)
+  it('covers the whole week of a day view, so stepping inside it keeps the window', () => {
+    const tue = syncWindow(d('2026-12-01'), 1)
+    expect(tue).toEqual({ start: '2026-11-30T00:00:00', end: '2026-12-07T00:00:00' })
+    expect(syncWindow(d('2026-12-04'), 1)).toEqual(tue)
+    expect(syncWindow(d('2026-12-02'), 3)).toEqual(tue)
+  })
+  it('spans both weeks when a 3-day view straddles a Sunday', () => {
+    expect(syncWindow(d('2026-12-05'), 3)).toEqual({ start: '2026-11-30T00:00:00', end: '2026-12-14T00:00:00' })
+  })
+  it('is the week itself for the week view', () => {
+    expect(syncWindow(d('2026-11-30'), 7)).toEqual({ start: '2026-11-30T00:00:00', end: '2026-12-07T00:00:00' })
   })
 })
