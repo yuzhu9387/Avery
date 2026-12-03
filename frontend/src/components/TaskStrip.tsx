@@ -42,7 +42,9 @@ export function TaskStrip({
             <button
               type="button"
               aria-label={done ? `Mark ${task.name} not done` : `Mark ${task.name} done`}
-              className="shrink-0 px-0.5 text-[11px] leading-[18px] text-ink-muted hover:text-ink"
+              // In a narrow day the ○ would leave three letters for the name: it
+              // goes, and the task is completed from its popover instead.
+              className="shrink-0 px-0.5 text-[11px] leading-[18px] text-ink-muted hover:text-ink @max-[64px]:hidden"
               onClick={(e) => onToggle(task, { x: e.clientX, y: e.clientY })}
             >
               {done ? '✓' : '○'}
@@ -55,7 +57,9 @@ export function TaskStrip({
                 .join(' · ')}
               className="min-w-0 flex-1 text-left"
             >
-              <span className={`block truncate hover:underline ${done ? 'text-ink-faint line-through' : 'text-ink'}`}>
+              <span
+                className={`block truncate hover:underline @max-[64px]:line-clamp-2 @max-[64px]:whitespace-normal @max-[64px]:text-[10px] @max-[64px]:leading-[13px] @max-[64px]:[overflow-wrap:anywhere] ${done ? 'text-ink-faint line-through' : 'text-ink'}`}
+              >
                 {task.name}
               </span>
               {/* Its own line: in a narrow column the label beside the name left

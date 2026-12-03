@@ -211,18 +211,43 @@ export function CalendarSidebar({
        *  stays visible on all three. Account and settings join them down here once
        *  they exist. */}
       <div className="shrink-0 border-t border-line p-3">
-        {FOOTER_LINKS.map(({ to, Icon, label }, i) => (
-          <NavLink
-            key={to}
-            to={linkTo(to)}
-            className={({ isActive }) =>
-              [FOOTER_LINK, i < FOOTER_LINKS.length - 1 ? 'mb-0.5' : '', isActive ? FOOTER_LINK_ACTIVE : FOOTER_LINK_INACTIVE].join(' ')
-            }
-          >
-            <Icon />
-            {label}
-          </NavLink>
-        ))}
+        {variant === 'drawer' ? (
+          // On a phone the pages are big tiles, like the view switch at the top of
+          // the drawer: a list of small text rows read as labels, not buttons, and
+          // was hard to hit with a thumb.
+          <nav aria-label="Pages" className="grid grid-cols-4 gap-1.5">
+            {FOOTER_LINKS.map(({ to, Icon, label }) => (
+              <NavLink
+                key={to}
+                to={linkTo(to)}
+                className={({ isActive }) =>
+                  [
+                    'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-[12px] border text-xs font-semibold transition-colors active:scale-[0.97]',
+                    isActive
+                      ? 'border-transparent bg-[var(--pale)] text-ink'
+                      : 'border-line bg-[var(--surface-raised)] text-ink-muted hover:text-ink',
+                  ].join(' ')
+                }
+              >
+                <Icon width={22} height={22} />
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+        ) : (
+          FOOTER_LINKS.map(({ to, Icon, label }, i) => (
+            <NavLink
+              key={to}
+              to={linkTo(to)}
+              className={({ isActive }) =>
+                [FOOTER_LINK, i < FOOTER_LINKS.length - 1 ? 'mb-0.5' : '', isActive ? FOOTER_LINK_ACTIVE : FOOTER_LINK_INACTIVE].join(' ')
+              }
+            >
+              <Icon />
+              {label}
+            </NavLink>
+          ))
+        )}
 
         {/* The account row: same linkTo() as the footer links above, so opening
          *  Account keeps the calendar behind the panel on the week/month the user

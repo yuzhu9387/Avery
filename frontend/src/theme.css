@@ -29,6 +29,8 @@
 
   --pass: #8fa8a2;
   --over: #c97b8b;
+  /* The current-time line on the week grid: a clear red, apart from the rose accent. */
+  --now: #e0484d;
   --under: #c9a88f;
 
   --radius: 12px;

@@ -50,14 +50,15 @@ export function cardColumnStyle(
   columnIndex: number,
   columnCount: number,
   columnSpan: number,
+  rightGutterPx: number = CARD_RIGHT_GUTTER_PX,
 ): { left: number | string; right?: number; width?: string } {
   if (columnCount <= 1) {
-    return { left: CARD_LEFT_PX, right: CARD_RIGHT_GUTTER_PX }
+    return { left: CARD_LEFT_PX, right: rightGutterPx }
   }
 
   // Total fixed pixels consumed by insets and the gaps between columns; the rest
   // of the day column's width is split evenly across `columnCount` slots.
-  const fixedPx = CARD_LEFT_PX + CARD_RIGHT_GUTTER_PX + (columnCount - 1) * CARD_GAP_PX
+  const fixedPx = CARD_LEFT_PX + rightGutterPx + (columnCount - 1) * CARD_GAP_PX
   const slotWidthPxOffset = fixedPx / columnCount
   const leftPercent = (columnIndex / columnCount) * 100
   const leftPxOffset = CARD_LEFT_PX + columnIndex * (CARD_GAP_PX - slotWidthPxOffset)
@@ -86,11 +87,15 @@ export function EventCard({
   onToggleComplete,
   isDragging,
   dragOffset,
+  rightGutterPx = CARD_RIGHT_GUTTER_PX,
 }: {
   event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string
+  /** Empty space kept free on the card's right for clicking to create; tighter in
+   *  the phone's week, where a column is too narrow to spare 12px. */
+  rightGutterPx?: number
   /** Which of `columnCount` side-by-side slots this card sits in, for events that
    *  conflict in time with another. Defaults to the un-split single column. */
   columnIndex?: number
@@ -131,7 +136,7 @@ export function EventCard({
   }
 
   const shape = chipShape({ color, isTask, isDone })
-  const columnStyle = cardColumnStyle(columnIndex, columnCount, columnSpan)
+  const columnStyle = cardColumnStyle(columnIndex, columnCount, columnSpan, rightGutterPx)
 
   return (
     <div
@@ -139,7 +144,10 @@ export function EventCard({
       // Clicks on cards are the page's to decide (swap or close the popover), so the
       // popover's outside-click must not close it first.
       data-panel-anchor=""
-      className="absolute overflow-hidden text-left select-none"
+      // A size container: below 64px wide (a phone's week, a busy overlap) the
+      // content switches to its compact form, and below 56px the ○ goes — the card
+      // is completed from its popover instead — so the title keeps the width.
+      className="@container absolute overflow-hidden text-left select-none"
       style={{
         top: segment.topPx,
         height: segment.heightPx,
@@ -159,13 +167,13 @@ export function EventCard({
       title={title}
       onPointerDown={onPointerDown}
     >
-      <div className="flex items-start gap-1 px-1.5 py-0.5">
+      <div className="flex items-start gap-1 px-1.5 py-0.5 @max-[64px]:gap-0.5 @max-[64px]:px-1">
         {isTask &&
           (onToggleComplete ? (
             <button
               type="button"
               aria-label={isDone ? 'Mark not done' : 'Mark done'}
-              className="shrink-0 appearance-none border-0 bg-transparent text-[11px] leading-tight"
+              className="shrink-0 appearance-none border-0 bg-transparent text-[11px] leading-tight @max-[56px]:hidden"
               style={{
                 color,
                 // Pads the click target out to a comfortable size without disturbing
@@ -198,7 +206,7 @@ export function EventCard({
               {isDone ? '✓' : '○'}
             </button>
           ) : (
-            <span className="mt-px shrink-0 text-[11px] leading-tight" style={{ color }}>
+            <span className="mt-px shrink-0 text-[11px] leading-tight @max-[56px]:hidden" style={{ color }}>
               {isDone ? '✓' : '○'}
             </span>
           ))}
@@ -214,15 +222,21 @@ export function EventCard({
             // outer card is `overflow-hidden` at a fixed `height` (this card's
             // own time slot), so if the wrapped title still doesn't fit it clips
             // vertically instead of growing the card or reflowing the grid.
-            className="calendar-card-title break-words text-[11px] font-bold leading-tight"
+            className="calendar-card-title text-[11px] font-bold leading-tight [overflow-wrap:anywhere] @max-[64px]:text-[10px] @max-[64px]:font-semibold @max-[64px]:leading-[1.2]"
             style={isDone ? { textDecoration: 'line-through' } : undefined}
           >
             {title}
           </div>
           {segment.heightPx > 30 && (
-            <div className="truncate text-[10px] font-medium text-ink-muted">
-              {formatTimeRange(event.start_at, event.end_at)}
-            </div>
+            <>
+              <div className="truncate text-[10px] font-medium text-ink-muted @max-[64px]:hidden">
+                {formatTimeRange(event.start_at, event.end_at)}
+              </div>
+              {/* Too narrow for the range: just when it starts. */}
+              <div className="hidden text-[9px] font-medium text-ink-muted @max-[64px]:block">
+                {event.start_at.slice(11, 16)}
+              </div>
+            </>
           )}
         </div>
       </div>
