@@ -12,7 +12,7 @@ import { BUTTON_PRIMARY, BUTTON_QUIET, INPUT, OUTCOMES, outcomeLabel } from './s
 import { ErrorLine } from './ui'
 
 /** Close the plan: an outcome, each criterion graded against what happened, and
- *  a few lines looking back. Sessions that did not happen come off the calendar. */
+ *  a few lines looking back. Tasks that did not happen come off the calendar. */
 export function FinishDialog({
   plan,
   initialOutcome = 'achieved',
@@ -32,7 +32,7 @@ export function FinishDialog({
 
   const ungraded = criteria.filter((c) => c.result === null).length
   const blocked = ungraded > 0 && outcome !== 'dropped'
-  // The server's rule: every session not done and not skipped is released.
+  // The server's rule: every task not done and not skipped is released.
   const leaving = plan.tasks.filter((t) => t.state !== 'done' && t.state !== 'skipped').length
 
   const handleSubmit = (e: FormEvent) => {
@@ -99,7 +99,7 @@ export function FinishDialog({
       </Field>
       {leaving > 0 && (
         <p className="mb-3 text-xs text-ink-muted">
-          {leaving} {leaving === 1 ? 'session that has not happened comes' : 'sessions that have not happened come'} off
+          {leaving} {leaving === 1 ? 'task that has not happened comes' : 'tasks that have not happened come'} off
           your calendar and to-do list. Finished ones stay. Reopening the plan brings them back.
         </p>
       )}

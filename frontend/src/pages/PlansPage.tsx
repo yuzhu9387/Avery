@@ -55,8 +55,8 @@ export default function PlansPage() {
               <div className="rounded-[12px] border border-dashed border-line p-5 text-sm">
                 <p className="font-medium text-ink">Start your first plan</p>
                 <p className="mt-1 text-ink-muted">
-                  Write down your goals and how you'll know you got there, add the sessions, then put
-                  them on your calendar.
+                  Write down your goals and how you'll know you got there, add a phase and its
+                  tasks, then start the plan.
                 </p>
               </div>
             ) : (
@@ -184,7 +184,7 @@ function DraftRow({ plan, search }: { plan: Plan; search: string }) {
         <span className="text-xs text-ink-faint">
           {[
             formatDayRange(plan.start_date, plan.end_date),
-            `${plan.task_count} ${plan.task_count === 1 ? 'session' : 'sessions'}`,
+            `${plan.task_count} ${plan.task_count === 1 ? 'task' : 'tasks'}`,
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -216,7 +216,7 @@ function AccomplishmentRow({ plan, search }: { plan: Plan; search: string }) {
             graded.length > 0 && `${met} of ${plan.criteria.length} criteria met`,
             // The plain count, not adherence: a plan closed early is 100% on what
             // was due, which reads as "did everything" in a year-end list.
-            final && final.total > 0 && `${final.done} of ${final.total} sessions done`,
+            final && final.total > 0 && `${final.done} of ${final.total} tasks done`,
           ]
             .filter(Boolean)
             .join(' · ')}

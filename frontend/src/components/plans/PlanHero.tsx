@@ -6,29 +6,27 @@ import { CategoryPicker, InlineDate, InlineTextarea } from './inline'
 import { BUTTON_ICON, BUTTON_PRIMARY, BUTTON_STRONG } from './styles'
 import { HealthPill, OutcomePill, Pill } from './ui'
 
-/** Title, description, dates and category, all edited in place; the plan's two
- *  headline actions and Delete on the right. */
+/** Title, description, dates and category, all edited in place; the plan's next
+ *  step (Start, Finish or Reopen) and Delete on the right. */
 export function PlanHero({
   plan,
   tags,
-  toPlace,
   onPatch,
-  onSchedule,
+  onStart,
   onFinish,
   onReopen,
   onDelete,
-  reopening,
+  busy,
 }: {
   plan: PlanDetail
   tags: Tag[]
-  /** Sessions Put on calendar would offer. */
-  toPlace: number
   onPatch: (body: PlanPatch) => void
-  onSchedule: () => void
+  onStart: () => void
   onFinish: () => void
   onReopen: () => void
   onDelete: () => void
-  reopening: boolean
+  /** Starting or reopening is on its way. */
+  busy: boolean
 }) {
   const done = plan.status === 'done'
   return (
@@ -50,27 +48,17 @@ export function PlanHero({
             </Pill>
           )}
           {done ? (
-            <button type="button" onClick={onReopen} disabled={reopening} className={BUTTON_STRONG}>
+            <button type="button" onClick={onReopen} disabled={busy} className={BUTTON_STRONG}>
               Reopen
             </button>
+          ) : plan.status === 'draft' ? (
+            <button type="button" onClick={onStart} disabled={busy} className={BUTTON_PRIMARY}>
+              Start plan
+            </button>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={onSchedule}
-                disabled={toPlace === 0}
-                title={toPlace === 0 ? 'Every session is on your calendar' : undefined}
-                className={BUTTON_PRIMARY}
-              >
-                Put on calendar
-                {toPlace > 0 && (
-                  <span className="ml-1.5 rounded-full bg-surface/70 px-1.5 text-xs tabular-nums">{toPlace}</span>
-                )}
-              </button>
-              <button type="button" onClick={onFinish} className={BUTTON_STRONG}>
-                Finish plan
-              </button>
-            </>
+            <button type="button" onClick={onFinish} className={BUTTON_STRONG}>
+              Finish plan
+            </button>
           )}
           <button type="button" onClick={onDelete} aria-label="Delete plan" title="Delete plan" className={BUTTON_ICON}>
             <IconTrash />
@@ -118,7 +106,8 @@ export function PlanHero({
       </div>
       {plan.status === 'draft' && plan.task_count > 0 && (
         <p className="mt-3 text-sm text-ink-muted">
-          Its sessions are already on your to-do list. Put them on your calendar when the plan looks right.
+          Its tasks are already on your calendar and to-do list. Start the plan when it looks right: from
+          then on, a task left undone past its day counts as missed.
         </p>
       )}
     </header>

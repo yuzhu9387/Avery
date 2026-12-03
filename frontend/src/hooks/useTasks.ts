@@ -53,7 +53,7 @@ export function useUpdateTask() {
     onSuccess: (_data, { id }) => {
       invalidateCalendar(queryClient)
       queryClient.invalidateQueries({ queryKey: qk.task(id) })
-      // Ticking a plan's to-do here completes that session in its plan.
+      // Ticking a plan's to-do here completes it in its plan.
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       queryClient.invalidateQueries({ queryKey: ['plan'] })
     },
@@ -75,7 +75,7 @@ export function useArchiveTask() {
       queryClient.invalidateQueries({ queryKey: ['task'] })
       queryClient.invalidateQueries({ queryKey: ['week'] })
       queryClient.invalidateQueries({ queryKey: ['evaluate'] })
-      // Archiving a plan's to-do releases that session in its plan.
+      // Archiving a plan's to-do skips it in its plan.
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       queryClient.invalidateQueries({ queryKey: ['plan'] })
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { DayNote, Plan, PlanPhase, PlanTask } from '../api/types'
+import type { Plan, PlanPhase, PlanTask } from '../api/types'
 import {
   applyPlanPatch,
   currentPhaseLabel,
@@ -8,10 +8,10 @@ import {
   formatDayRange,
   formatSlot,
   groupByYear,
-  groupSessions,
+  groupTasks,
   levelLabel,
   moveItem,
-  schedulable,
+  nextFreeDay,
   slotDraft,
   slotPatch,
   weekProgress,
@@ -22,17 +22,14 @@ function task(id: number, day: string | null, over: Partial<PlanTask> = {}): Pla
   return {
     id,
     plan_id: 1,
-    title: `Session ${id}`,
+    title: `Task ${id}`,
     notes: '',
     day,
     time: null,
     minutes: null,
-    result: '',
-    on_calendar: false,
     state: 'planned',
-    effective_day: day,
-    effective_start: null,
-    effective_end: null,
+    start: null,
+    end: null,
     completed_at: null,
     ...over,
   }
@@ -46,8 +43,6 @@ const phase = (id: string, start: string, end: string): PlanPhase => ({
   end_date: end,
 })
 
-const note = (id: string, day: string, text = 'Rest day'): DayNote => ({ id, day, text })
-
 function plan(over: Partial<Plan>): Plan {
   return {
     id: 1,
@@ -59,12 +54,9 @@ function plan(over: Partial<Plan>): Plan {
     end_date: null,
     closed_on: null,
     tag_ids: [],
-    default_start_time: null,
-    default_minutes: null,
     goals: [],
     criteria: [],
     phases: [],
-    day_notes: [],
     retro: '',
     final: null,
     created_at: '2026-12-01T00:00:00',
@@ -86,90 +78,79 @@ function plan(over: Partial<Plan>): Plan {
   }
 }
 
-describe('groupSessions', () => {
+describe('groupTasks', () => {
   const phases = [phase('base', '2026-12-01', '2026-12-06'), phase('build', '2026-12-07', '2026-12-13')]
 
-  it('puts tasks and notes into their phases by day, the rest into later groups', () => {
-    const groups = groupSessions(
+  it('puts tasks into their phases by day, the rest into later groups', () => {
+    const groups = groupTasks(
       [task(1, '2026-12-02'), task(2, '2026-12-08'), task(3, '2026-12-20'), task(4, null)],
       phases,
-      [note('n1', '2026-12-01')],
     )
     expect(groups.map((g) => g.key)).toEqual(['base', 'build', 'other', 'undated'])
-    expect(groups[0].days.map((d) => d.day)).toEqual(['2026-12-01', '2026-12-02'])
-    expect(groups[0].days[0].notes.map((n) => n.id)).toEqual(['n1'])
-    expect(groups[0].days[0].tasks).toEqual([])
+    expect(groups[0].days.map((d) => d.day)).toEqual(['2026-12-02'])
+    expect(groups[2].phase).toBeNull()
     expect(groups[3].days[0].day).toBeNull()
   })
 
-  it('groups by where the task actually is, not its planned day', () => {
-    const moved = task(1, '2026-12-02', { effective_day: '2026-12-09' })
-    const groups = groupSessions([moved], phases, [])
-    expect(groups[0].days).toEqual([])
-    expect(groups[1].days[0].tasks.map((t) => t.id)).toEqual([1])
-  })
-
   it('shows every phase, even an empty one, and one plain group without phases', () => {
-    expect(groupSessions([], phases, []).map((g) => g.key)).toEqual(['base', 'build'])
-    const plain = groupSessions([task(1, '2026-12-02')], [], [])
+    expect(groupTasks([], phases).map((g) => g.key)).toEqual(['base', 'build'])
+    const plain = groupTasks([task(1, '2026-12-02')], [])
     expect(plain.map((g) => g.key)).toEqual(['all'])
     expect(plain[0].phase).toBeNull()
+    expect(groupTasks([], [])).toEqual([])
   })
 
   it('orders a day by start, untimed last, then by id', () => {
-    const groups = groupSessions(
+    const groups = groupTasks(
       [
         task(3, '2026-12-02'),
-        task(2, '2026-12-02', { effective_start: '2026-12-02T09:00:00' }),
-        task(1, '2026-12-02', { effective_start: '2026-12-02T06:30:00' }),
+        task(2, '2026-12-02', { start: '2026-12-02T09:00:00' }),
+        task(1, '2026-12-02', { start: '2026-12-02T06:30:00' }),
         task(4, '2026-12-02'),
       ],
-      [],
       [],
     )
     expect(groups[0].days[0].tasks.map((t) => t.id)).toEqual([1, 2, 3, 4])
   })
 
   it('counts done out of what is not skipped', () => {
-    const groups = groupSessions(
+    const groups = groupTasks(
       [
         task(1, '2026-12-02', { state: 'done' }),
         task(2, '2026-12-03', { state: 'skipped' }),
         task(3, '2026-12-04', { state: 'missed' }),
       ],
       phases,
-      [],
     )
     expect([groups[0].done, groups[0].total]).toEqual([1, 2])
   })
 })
 
-describe('schedulable', () => {
-  it('lists what has no card and is not done or skipped, ticking today and later', () => {
-    const rows = schedulable(
-      [
-        task(1, '2026-12-01'),
-        task(2, '2026-12-05'),
-        task(3, '2026-12-06', { on_calendar: true, state: 'scheduled' }),
-        task(4, '2026-12-07', { state: 'done' }),
-        task(5, '2026-12-08', { state: 'skipped' }),
-        task(6, null),
-      ],
-      '2026-12-02',
-    )
-    expect(rows.map((r) => [r.task.id, r.checked])).toEqual([
-      [1, false],
-      [2, true],
-    ])
+describe('nextFreeDay', () => {
+  const base = phase('base', '2026-12-01', '2026-12-06')
+
+  it('is the first day of a phase ahead with nothing on it', () => {
+    expect(nextFreeDay(base, [], '2026-11-20')).toBe('2026-12-01')
+    expect(nextFreeDay(base, [task(1, '2026-12-01'), task(2, '2026-12-02')], '2026-11-20')).toBe('2026-12-03')
+  })
+
+  it('starts from today while the phase is under way, and a skipped task frees its day', () => {
+    expect(nextFreeDay(base, [task(1, '2026-12-03')], '2026-12-03')).toBe('2026-12-04')
+    expect(nextFreeDay(base, [task(1, '2026-12-03', { state: 'skipped' })], '2026-12-03')).toBe('2026-12-03')
+  })
+
+  it('falls back to where it started when every day is taken, or the phase is over', () => {
+    const full = ['01', '02', '03', '04', '05', '06'].map((d, i) => task(i, `2026-12-${d}`))
+    expect(nextFreeDay(base, full, '2026-11-20')).toBe('2026-12-01')
+    expect(nextFreeDay(base, [], '2026-12-20')).toBe('2026-12-01')
   })
 })
 
 describe('formatSlot', () => {
-  it('shows the card or planned slot, else the time or length alone', () => {
-    expect(
-      formatSlot(task(1, '2026-12-02', { effective_start: '2026-12-02T06:30:00', effective_end: '2026-12-02T07:26:00' })),
-    ).toBe('06:30–07:26')
-    expect(formatSlot(task(1, '2026-12-02', { time: '06:30:00' }))).toBe('06:30')
+  it('shows the slot it takes, else its length alone', () => {
+    expect(formatSlot(task(1, '2026-12-02', { start: '2026-12-02T06:30:00', end: '2026-12-02T07:26:00' }))).toBe(
+      '06:30–07:26',
+    )
     expect(formatSlot(task(1, '2026-12-02', { minutes: 40 }))).toBe('40 min')
     expect(formatSlot(task(1, '2026-12-02'))).toBe('')
   })
@@ -206,7 +187,7 @@ describe('groupByYear', () => {
 })
 
 describe('weekProgress', () => {
-  it('counts the sessions in the week of the given day, skipped left out', () => {
+  it('counts the tasks in the week of the given day, skipped left out', () => {
     const tasks = [
       task(1, '2026-11-30', { state: 'done' }),
       task(2, '2026-12-02'),
@@ -239,24 +220,27 @@ describe('labels', () => {
 
 describe('slotPatch', () => {
   // Planned for 12/5 08:15, then moved on the calendar to 12/3 at 10:00 for 90 minutes.
-  const carded = task(1, '2026-12-03', {
+  const moved = task(1, '2026-12-03', {
     time: '10:00:00',
     minutes: 90,
-    on_calendar: true,
-    state: 'scheduled',
-    effective_start: '2026-12-03T10:00:00',
-    effective_end: '2026-12-03T11:30:00',
+    start: '2026-12-03T10:00:00',
+    end: '2026-12-03T11:30:00',
   })
 
-  it('starts from where the session actually sits', () => {
-    expect(slotDraft(carded)).toEqual({ day: '2026-12-03', time: '10:00', minutes: '90' })
+  it('starts from where the task actually sits', () => {
+    expect(slotDraft(moved)).toEqual({ day: '2026-12-03', time: '10:00', minutes: '90' })
   })
 
-  it('sends only what differs from what is shown, so a moved session can go back', () => {
-    expect(slotPatch(carded, { day: '2026-12-05', time: '10:00', minutes: '90' })).toEqual({ day: '2026-12-05' })
-    expect(slotPatch(carded, { day: '2026-12-03', time: '08:15', minutes: '90' })).toEqual({ time: '08:15:00' })
-    expect(slotPatch(carded, { day: '2026-12-03', time: '10:00', minutes: '60' })).toEqual({ minutes: 60 })
-    expect(slotPatch(carded, slotDraft(carded))).toEqual({})
+  it('sends only what differs from what is shown, so a moved task can go back', () => {
+    expect(slotPatch(moved, { day: '2026-12-05', time: '10:00', minutes: '90' })).toEqual({ day: '2026-12-05' })
+    expect(slotPatch(moved, { day: '2026-12-03', time: '08:15', minutes: '90' })).toEqual({ time: '08:15:00' })
+    expect(slotPatch(moved, { day: '2026-12-03', time: '10:00', minutes: '60' })).toEqual({ minutes: 60 })
+    expect(slotPatch(moved, slotDraft(moved))).toEqual({})
+  })
+
+  it('takes it off the calendar when the day is emptied, leaving the time to the server', () => {
+    expect(slotPatch(moved, { day: '', time: '10:00', minutes: '90' })).toEqual({ day: null })
+    expect(slotPatch(moved, { day: '', time: '', minutes: '90' })).toEqual({ day: null })
   })
 
   it('clears a time or length that is emptied, and never writes a length nobody set', () => {
@@ -285,16 +269,14 @@ describe('applyPlanPatch', () => {
     expect(after.progress).toBe(before.progress)
   })
 
-  it('gives new criteria, phases and notes an id and the fields a saved one has', () => {
+  it('gives new criteria and phases an id and the fields a saved one has', () => {
     const after = applyPlanPatch(plan({}), {
       criteria: [{ text: 'Finish' }],
       phases: [{ name: 'Base', theme: '', start_date: '2026-12-01', end_date: '2026-12-06' }],
-      day_notes: [{ id: '', day: '2026-12-02', text: 'Rest day' }],
     })
     expect(after.criteria[0]).toMatchObject({ text: 'Finish', result: null, actual: '' })
     expect(after.criteria[0].id).toMatch(/^new-/)
     expect(after.phases[0].id).toMatch(/^new-/)
-    expect(after.day_notes[0].id).toMatch(/^new-/)
   })
 })
 
@@ -302,16 +284,16 @@ describe('deleteSummary', () => {
   it('says what leaves the calendar for an open plan', () => {
     const p = { ...plan({}), tasks: [task(1, '2026-12-05'), task(2, '2026-12-01', { state: 'done' })], checkins: [] }
     expect(deleteSummary(p)).toBe(
-      '1 session that has not happened comes off your calendar and to-do list. 1 completed session stays as an ordinary to-do.',
+      '1 task that has not happened comes off your calendar and to-do list. 1 completed task stays as an ordinary to-do.',
     )
   })
 
-  it('says nothing else changes for a finished plan, whose sessions were settled when it closed', () => {
+  it('says nothing else changes for a finished plan, whose tasks were settled when it closed', () => {
     const p = {
       ...plan({ status: 'done' }),
       tasks: [task(1, '2026-12-05', { state: 'missed' }), task(2, '2026-12-01', { state: 'done' })],
       checkins: [],
     }
-    expect(deleteSummary(p)).toBe('1 completed session stays as an ordinary to-do. Nothing else changes.')
+    expect(deleteSummary(p)).toBe('1 completed task stays as an ordinary to-do. Nothing else changes.')
   })
 })

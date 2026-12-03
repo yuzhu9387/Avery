@@ -40,13 +40,13 @@ export function taskItem(task: Task): CalendarItem | null {
 const isOpen = (t: Task) => t.status !== 'done' && t.status !== 'archived'
 const isOverdue = (t: Task, today: string) => isOpen(t) && !!t.planned_date && t.planned_date < today
 /** The group whose missed tasks stay on their own days: a repeating series, or a
- *  plan (whose missed sessions the plan itself keeps count of). Null for a one-off. */
+ *  plan (whose missed tasks the plan itself keeps count of). Null for a one-off. */
 const seriesOf = (t: Task): string | null =>
   t.repeat_rule_id != null ? `repeat:${t.repeat_rule_id}` : t.plan_id != null ? `plan:${t.plan_id}` : null
 const inSeries = (t: Task) => seriesOf(t) !== null
 
 /**
- * Missed occurrences of a repeating task, and missed sessions of a plan, don't pile
+ * Missed occurrences of a repeating task, and missed tasks of a plan, don't pile
  * up on today. Per series or plan with any missed (open, planned before today) one,
  * ONE stands for it on today: today's own if there is one, else the latest missed.
  * Maps that task's id to how many were missed. The other missed ones stay on their
