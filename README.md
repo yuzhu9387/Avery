@@ -214,6 +214,8 @@ Make the plan, execute it, look back — all by hand in the app, or drafted by C
 - **Goals** lead the page: one card per goal, tagged level 1, 2 or 3, dragged to reorder. Under them,
   **progress** (a done / missed bar with adherence and skips) sits next to the **success criteria**
   (sentences graded met / missed at the end).
+- **Existing to-dos can join a plan.** Over MCP (`avery_plan_tasks` link) or the API, tasks you already
+  have are brought in as they are — done ones keep their history — and unlink lets them go untouched.
 - **Phase first, then tasks.** A plan starts with a **phase** ("Base · 11/16–12/6 · build the
   habit"); tasks are added inside a phase, on a day within it (the next free one by default). Each
   task is an ordinary to-do straight away, carrying the plan's category and a plan chip on the Tasks
@@ -378,7 +380,7 @@ you an Avery approval link, cancel it.
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
 | `avery_plans` | list, get, create, update, delete, start, check_in (log or review), update_check_in, delete_check_in, finish, reopen |
-| `avery_plan_tasks` | create, update, delete |
+| `avery_plan_tasks` | create, update, delete, link / unlink (bring existing to-dos into a plan as they are, or let them go) |
 
 `avery_tasks` `fields` is read-only: it lists your non-hidden custom field definitions (id, name,
 type, and for selects the non-hidden options with their ids). `create` and `update` take a
@@ -501,7 +503,7 @@ backend/          FastAPI + async SQLAlchemy + SQLite + Alembic
   app/            models, routers, services, scheduler
   mcp_server/     the MCP tools: stdio entry point, also served at /mcp by the app
   seeds/          one-shot importer for a real routine/tags/rules snapshot
-  tests/          pytest (1023 passing)
+  tests/          pytest (1045 passing)
 frontend/         React 19 + TypeScript + Vite + Tailwind 4
   src/            pages, components, hooks, pure-logic lib (504 vitest passing)
 docs/             design specs, plans, backlog, OAuth setup
@@ -569,7 +571,7 @@ All optional unless you want OAuth. Names only — set values in `backend/.env`:
 ### Tests
 
 ```bash
-cd backend  && arch -arm64 .venv/bin/pytest -q     # 1023 passing
+cd backend  && arch -arm64 .venv/bin/pytest -q     # 1045 passing
 cd frontend && npx vitest run                       # 504 passing
 cd frontend && npx tsc -b                           # typecheck
 ```
@@ -609,7 +611,7 @@ documents (`/.well-known/*`) sit outside `/api` and are on only when `PUBLIC_BAS
 | `/api/integrations` | Provider status, calendar authorize/disconnect, sync |
 | `/api/jobs` | Token-guarded roll-week / sweep-reminders for an external scheduler |
 | `/api/seed` | Idempotent per-user starter data |
-| `/api/plans` | CRUD + `/start`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/checkins` (a workout log or a weekly review) |
+| `/api/plans` | CRUD + `/start`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/tasks/link` and `/unlink` (existing to-dos, by id), `POST /{id}/checkins` (a workout log or a weekly review) |
 | `/api/plan-tasks`, `/api/plan-checkins` | Update and delete one plan task (by task id) or check-in |
 
 Interactive docs at `http://127.0.0.1:8001/docs` while signed in.

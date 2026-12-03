@@ -32,7 +32,7 @@ _PLAN_ACTIONS = (
     "list", "get", "create", "update", "delete", "start",
     "check_in", "update_check_in", "delete_check_in", "finish", "reopen",
 )
-_TASK_ACTIONS = ("create", "update", "delete")
+_TASK_ACTIONS = ("create", "update", "delete", "link", "unlink")
 _CHECKIN_KINDS = ("log", "review")
 
 _PLAN_CLEARABLE = frozenset({"start_date", "end_date"})
@@ -256,6 +256,7 @@ async def avery_plan_tasks(
     action: Annotated[str, Field(description=f"One of: {', '.join(_TASK_ACTIONS)}.")],
     plan_id: Annotated[int | None, Field(description="Which plan to add to. Required for create.")] = None,
     task_id: Annotated[int | None, Field(description="Which task (its task id). Required for update, delete.")] = None,
+    task_ids: Annotated[list[int] | None, Field(description="link / unlink: existing to-dos (ids from avery_tasks) to bring into the plan or let go of.")] = None,
     tasks: Annotated[list[dict] | None, Field(description="create: several tasks at once, each shaped like the single-task fields below.")] = None,
     title: Annotated[str | None, Field(description="What the task is. Required to create one.")] = None,
     notes: Annotated[str | None, Field(description="Details, e.g. \"conversational pace, about 6:20/km\".")] = None,
@@ -266,6 +267,14 @@ async def avery_plan_tasks(
     clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: day (also clears the time), time, minutes.")] = None,
 ) -> object:
     """Add, change and remove the tasks inside a plan. Each one is a to-do.
+
+    link brings to-dos that already exist (avery_tasks) into a plan as they
+    are — done or not, with their history and repeat series; an open one takes
+    the plan's category and its planned date becomes its due date too (a due
+    date alone becomes its planned date). All or nothing: an id that is not the
+    user's, or a task already in another plan, refuses the call. unlink lets
+    tasks go from the plan and leaves the to-dos exactly as they are, unlike
+    delete, which also archives an unfinished one.
 
     There is no list action: a plan's tasks come back in avery_plans get,
     each with its state, day and time.
@@ -279,9 +288,10 @@ async def avery_plan_tasks(
     kind="log", not on the task.
 
     Args:
-        action: One of create, update, delete.
-        plan_id: Which plan, for create.
+        action: One of create, update, delete, link, unlink.
+        plan_id: Which plan, for create, link and unlink.
         task_id: Which task, for update and delete.
+        task_ids: Existing to-dos, for link and unlink.
         tasks: Several tasks to create at once.
         title: What the task is.
         notes: Details.
@@ -311,6 +321,11 @@ async def avery_plan_tasks(
             _require(day, "day", action)
         body = tasks if tasks is not None else fields
         return await _get_client().post(f"/api/plans/{plan_id}/tasks", json=body)
+
+    if action in ("link", "unlink"):
+        _require(plan_id, "plan_id", action)
+        _require(task_ids, "task_ids", action)
+        return await _get_client().post(f"/api/plans/{plan_id}/tasks/{action}", json={"task_ids": task_ids})
 
     _require(task_id, "task_id", action)
 

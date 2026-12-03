@@ -22,12 +22,27 @@ from app.models.task import TaskStatus
 from app.schemas.plan import CheckinIn, CheckinUpdate, PlanCreate, PlanTaskIn, PlanUpdate
 from app.schemas.task import TaskCreate
 from app.services import plan_progress
+from app.services import reminders as reminder_service
 from app.services import tags as tag_service
 from app.services import tasks as task_service
 
 
 class PlanClosed(Exception):
     """Raised when a finished plan is asked to change shape. Reopen it first."""
+
+
+class UnknownTasks(LookupError):
+    """Task ids that are not the user's, or (for unlink) not in the plan."""
+
+    def __init__(self, ids: list[int]):
+        self.ids = ids
+        super().__init__(f"no such task: {', '.join(map(str, ids))}")
+
+
+class TasksInAnotherPlan(ValueError):
+    def __init__(self, ids: list[int]):
+        self.ids = ids
+        super().__init__(f"already in another plan: {', '.join(map(str, ids))}")
 
 
 class InvalidPlan(ValueError):
@@ -138,6 +153,63 @@ async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) 
     for task in created:
         await session.refresh(task)
     return created
+
+
+async def link_tasks(session: AsyncSession, plan: Plan, task_ids: list[int]) -> list[Task]:
+    """Bring existing to-dos into the plan as they are — done or not, with their
+    history, reminders and repeat series. A task that is not done is held to the
+    plan's rules: it carries the plan's category (when the plan has one), and its
+    day is both its When and its Due — the planned date wins, and a due date alone
+    becomes the planned date too, so the task is on the calendar.
+
+    All or nothing: an id that is not the user's, or a task already in another
+    plan, refuses the whole call. Linking a task already in this plan is a no-op.
+    """
+    require_open(plan)
+    ids = list(dict.fromkeys(task_ids))
+    rows = (await session.scalars(select(Task).where(Task.id.in_(ids), Task.user_id == plan.user_id))).all()
+    by_id = {task.id: task for task in rows}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise UnknownTasks(missing)
+    elsewhere = [i for i in ids if by_id[i].plan_id not in (None, plan.id)]
+    if elsewhere:
+        raise TasksInAnotherPlan(elsewhere)
+
+    linked = [by_id[i] for i in ids]
+    for task in linked:
+        task.plan_id = plan.id
+        if task.completed_at is not None:
+            continue  # history: a done task keeps everything it had
+        if plan.tag_ids:
+            task.tag_ids = list(plan.tag_ids)
+        if task.planned_date is not None:
+            task.due_date = task.planned_date
+        elif task.due_date is not None:
+            task.planned_date = task.due_date
+            await reminder_service.recompute_for_task(session, task)
+    plan.updated_at = datetime.now()
+    await session.commit()
+    for task in linked:
+        await session.refresh(task)
+    return linked
+
+
+async def unlink_tasks(session: AsyncSession, plan: Plan, task_ids: list[int]) -> list[int]:
+    """Let tasks go from the plan and nothing else: unlike removing a plan task,
+    the to-do stays exactly as it is (open, on its day, with its category)."""
+    require_open(plan)
+    ids = list(dict.fromkeys(task_ids))
+    rows = (await session.scalars(select(Task).where(Task.id.in_(ids), Task.plan_id == plan.id))).all()
+    found = {task.id for task in rows}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise UnknownTasks(missing)
+    for task in rows:
+        task.plan_id = None
+    plan.updated_at = datetime.now()
+    await session.commit()
+    return ids
 
 
 async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> Plan:

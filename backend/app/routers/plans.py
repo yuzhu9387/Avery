@@ -7,6 +7,8 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import Plan, User
 from app.schemas.plan import (
+    PlanTaskLink,
+    PlanTaskUnlinkOut,
     CheckinIn,
     CheckinOut,
     CheckinUpdate,
@@ -170,6 +172,44 @@ async def add_tasks(
     except service.PlanClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
     return await service.tasks_payload(session, plan, tasks)
+
+
+@router.post("/{plan_id}/tasks/link", response_model=list[PlanTaskOut])
+async def link_tasks(
+    plan_id: int,
+    data: PlanTaskLink,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Bring existing to-dos into the plan as they are (see the service)."""
+    plan = await _plan_or_404(session, plan_id, user)
+    try:
+        tasks = await service.link_tasks(session, plan, data.task_ids)
+    except service.PlanClosed:
+        raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
+    except service.UnknownTasks as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    except service.TasksInAnotherPlan as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    return await service.tasks_payload(session, plan, tasks)
+
+
+@router.post("/{plan_id}/tasks/unlink", response_model=PlanTaskUnlinkOut)
+async def unlink_tasks(
+    plan_id: int,
+    data: PlanTaskLink,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Let tasks go from the plan; the to-dos themselves are left untouched."""
+    plan = await _plan_or_404(session, plan_id, user)
+    try:
+        ids = await service.unlink_tasks(session, plan, data.task_ids)
+    except service.PlanClosed:
+        raise HTTPException(status.HTTP_409_CONFLICT, _CLOSED)
+    except service.UnknownTasks as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    return {"unlinked": ids}
 
 
 async def _plan_task_or_404(session: AsyncSession, task_id: int, user: User):
