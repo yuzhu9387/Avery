@@ -467,9 +467,11 @@ export function WeekGrid({
           style={{ height: heightPx }}
         >
           {showNowLine && (
+            // The device's own clock, as a red tag against the line (Lark-style),
+            // covering the hour label it lands on.
             <div
-              className="absolute right-0 z-10 -translate-y-1/2 whitespace-nowrap bg-surface pr-1 pl-0.5 text-right text-[10px] font-bold tabular-nums"
-              style={{ top: minutesToPx(nowMinutes, pxPerHour), color: 'var(--now)' }}
+              className="absolute right-0.5 z-10 -translate-y-1/2 whitespace-nowrap rounded-[5px] px-1 py-px text-[10px] font-bold leading-[14px] tabular-nums text-white"
+              style={{ top: minutesToPx(nowMinutes, pxPerHour), background: 'var(--now)' }}
             >
               {nowLabel(now, gutterPx < GUTTER_PX)}
             </div>
@@ -529,15 +531,15 @@ export function WeekGrid({
                   />
                 ))}
               {showNowLine && (
-                // Across the whole week, like Google Calendar: strong in today's
-                // column, with a dot where today begins; lighter in the other days.
+                // One solid line across every day on screen, like Lark, over the
+                // cards; a dot marks where today begins.
                 <div
                   aria-hidden
                   className="pointer-events-none absolute inset-x-0 z-10"
                   style={{
-                    top: minutesToPx(nowMinutes, pxPerHour) - (isToday ? 1 : 0.5),
-                    height: isToday ? 2 : 1,
-                    background: isToday ? 'var(--now)' : 'color-mix(in srgb, var(--now) 45%, transparent)',
+                    top: minutesToPx(nowMinutes, pxPerHour) - 1,
+                    height: 2,
+                    background: 'var(--now)',
                   }}
                 >
                   {isToday && (
