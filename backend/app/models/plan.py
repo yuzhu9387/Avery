@@ -20,6 +20,11 @@ class PlanOutcome(StrEnum):
     DROPPED = "dropped"
 
 
+class CheckinKind(StrEnum):
+    LOG = "log"
+    REVIEW = "review"
+
+
 class CheckinDecision(StrEnum):
     CONTINUE = "continue"
     ADJUST = "adjust"
@@ -79,7 +84,12 @@ class Plan(Base):
 
 
 class PlanCheckin(Base):
-    """A dated note and a decision, with the numbers at that moment frozen in."""
+    """An entry in the plan's check-in log, kept apart from its tasks.
+
+    `log`: a dated record of what happened that day ("Easy run 8 km, 52:10,
+    avg HR 148") — just the note. `review`: the weekly review — a note and a
+    decision, with the numbers at that moment frozen in.
+    """
 
     __tablename__ = "plan_checkins"
 
@@ -87,10 +97,13 @@ class PlanCheckin(Base):
     plan_id: Mapped[int] = mapped_column(
         ForeignKey("plans.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    kind: Mapped[str] = mapped_column(String(16), default=CheckinKind.REVIEW, nullable=False)
     day: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    decision: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Computed by the server when the check-in is made and never recomputed.
+    # A review's decision; always None on a log entry.
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # A review's numbers, computed by the server when it is made and never
+    # recomputed. Empty on a log entry.
     snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 

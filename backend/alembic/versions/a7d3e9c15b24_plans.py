@@ -3,7 +3,8 @@
 A plan's tasks are ordinary tasks: `tasks.plan_id` links one to its plan. Its day
 is the task's own planned date (and due date), its time the planned time, so the
 plan adds no other task column. Goals, criteria and phases are small JSON lists
-on the plan.
+on the plan. Check-ins are a log of their own: workout records and weekly
+reviews (`kind`); only a review has a decision.
 
 Revision ID: a7d3e9c15b24
 Revises: f7c2a9e4b1d8
@@ -56,9 +57,12 @@ def _create_tables() -> None:
             sa.ForeignKey("plans.id", ondelete="CASCADE"),
             nullable=False,
         ),
+        # "log" (a dated record of what happened) or "review" (the weekly review,
+        # with a decision and frozen numbers).
+        sa.Column("kind", sa.String(16), nullable=False, server_default="review"),
         sa.Column("day", sa.Date(), nullable=False),
         sa.Column("note", sa.Text(), nullable=False, server_default=""),
-        sa.Column("decision", sa.String(16), nullable=False),
+        sa.Column("decision", sa.String(16), nullable=True),
         sa.Column("snapshot", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
     )

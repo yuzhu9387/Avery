@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Plan, PlanCheckin, Task
-from app.models.plan import PlanStatus
+from app.models.plan import CheckinKind, PlanStatus
 from app.models.task import TaskStatus
 from app.schemas.plan import CheckinIn, CheckinUpdate, PlanCreate, PlanTaskIn, PlanUpdate
 from app.schemas.task import TaskCreate
@@ -313,7 +313,9 @@ def compute_progress(
     prog["check_in_due"] = plan_progress.check_in_due(
         plan.status,
         plan.phases,
-        [c.day for c in plan.checkins],
+        # Only a weekly review answers "how did that stretch go?"; logging a
+        # workout does not.
+        [c.day for c in plan.checkins if c.kind == CheckinKind.REVIEW],
         _start_for_check_ins(plan, facts),
         as_of,
     )
@@ -391,11 +393,16 @@ async def plan_payload(
 
 
 async def add_checkin(session: AsyncSession, plan: Plan, data: CheckinIn) -> PlanCheckin:
+    """A log entry is its note on its day. A weekly review also freezes the
+    numbers as they stand, so it reads the same later."""
     require_open(plan)
-    _, facts = await load_facts(session, plan)
-    frozen = plan_progress.snapshot(compute_progress(plan, facts, None))
+    frozen = {}
+    if data.kind == CheckinKind.REVIEW:
+        _, facts = await load_facts(session, plan)
+        frozen = plan_progress.snapshot(compute_progress(plan, facts, None))
     checkin = PlanCheckin(
         plan_id=plan.id,
+        kind=data.kind,
         day=data.day or date.today(),
         note=data.note,
         decision=data.decision,
@@ -420,7 +427,13 @@ async def get_checkin(session: AsyncSession, checkin_id: int, user_id: int) -> P
 async def update_checkin(
     session: AsyncSession, checkin: PlanCheckin, data: CheckinUpdate
 ) -> PlanCheckin:
-    for key, value in data.model_dump(exclude_unset=True).items():
+    fields = data.model_dump(exclude_unset=True)
+    if checkin.kind == CheckinKind.LOG:
+        if "decision" in fields:
+            raise InvalidPlan("a log entry has no decision")
+        if "note" in fields and not fields["note"].strip():
+            raise InvalidPlan("a log entry needs a note")
+    for key, value in fields.items():
         setattr(checkin, key, value)
     await session.commit()
     await session.refresh(checkin)

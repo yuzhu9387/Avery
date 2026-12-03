@@ -298,13 +298,15 @@ async def test_list_has_progress_and_newest_first(client):
 # --------------------------------------------------------------- check-ins
 
 
-async def test_check_in_freezes_the_numbers(client):
+async def test_a_weekly_review_freezes_the_numbers(client):
     plan = await _plan(client, tasks=[{"title": "x", "day": d(1)}])
     response = await client.post(
         f"/api/plans/{plan['id']}/checkins", json={"note": "Good week.", "decision": "continue"}
     )
     assert response.status_code == 201, response.text
     checkin = response.json()
+    # A check-in without a kind is a weekly review.
+    assert (checkin["kind"], checkin["decision"]) == ("review", "continue")
     assert checkin["snapshot"]["total"] == 1
 
     edited = await client.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "Better than I thought."})
@@ -313,6 +315,53 @@ async def test_check_in_freezes_the_numbers(client):
 
     assert (await client.delete(f"/api/plan-checkins/{checkin['id']}")).status_code == 204
     assert (await _detail(client, plan["id"]))["checkins"] == []
+
+
+async def test_a_log_entry_is_a_dated_note_without_a_decision(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(-1)}])
+    response = await client.post(
+        f"/api/plans/{plan['id']}/checkins",
+        json={"kind": "log", "note": "Easy run 8 km, 52:10, avg HR 148", "day": d(-1)},
+    )
+    assert response.status_code == 201, response.text
+    entry = response.json()
+    assert (entry["kind"], entry["day"], entry["decision"], entry["snapshot"]) == ("log", d(-1), None, {})
+
+    moved = await client.patch(f"/api/plan-checkins/{entry['id']}", json={"day": d(-2), "note": "8.2 km"})
+    assert (moved.json()["day"], moved.json()["note"]) == (d(-2), "8.2 km")
+    refused = await client.patch(f"/api/plan-checkins/{entry['id']}", json={"decision": "continue"})
+    assert refused.status_code == 422
+    assert (await client.patch(f"/api/plan-checkins/{entry['id']}", json={"note": " "})).status_code == 422
+
+
+async def test_log_and_review_each_take_their_own_fields(client):
+    plan = await _plan(client)
+    url = f"/api/plans/{plan['id']}/checkins"
+    assert (await client.post(url, json={"kind": "log", "note": "Ran", "decision": "continue"})).status_code == 422
+    assert (await client.post(url, json={"kind": "log", "note": "  "})).status_code == 422
+    assert (await client.post(url, json={"kind": "review", "note": "Week 1"})).status_code == 422
+    assert (await client.post(url, json={"kind": "note", "note": "x"})).status_code == 422
+
+
+async def test_entries_come_newest_first_with_their_kind(client):
+    plan = await _plan(client)
+    url = f"/api/plans/{plan['id']}/checkins"
+    await client.post(url, json={"kind": "log", "note": "Easy run", "day": d(-3)})
+    await client.post(url, json={"kind": "review", "decision": "adjust", "day": d(-1)})
+    await client.post(url, json={"kind": "log", "note": "Tempo"})
+    entries = (await _detail(client, plan["id"]))["checkins"]
+    assert [(e["day"], e["kind"]) for e in entries] == [(d(0), "log"), (d(-1), "review"), (d(-3), "log")]
+
+
+async def test_only_a_weekly_review_answers_a_due_check_in(client):
+    plan = await _plan(client, start_date=d(-10), tasks=[{"title": "Easy run", "day": d(-9)}])
+    await client.post(f"/api/plans/{plan['id']}/start")
+    url = f"/api/plans/{plan['id']}/checkins"
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is True
+    await client.post(url, json={"kind": "log", "note": "Easy run"})
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is True
+    await client.post(url, json={"kind": "review", "decision": "continue"})
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is False
 
 
 async def test_shift_is_no_longer_a_decision(client):

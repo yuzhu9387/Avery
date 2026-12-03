@@ -35,9 +35,14 @@ def _inspect(db_file: Path) -> tuple[set[str], set[str], set[str]]:
         plan_columns = (
             {c["name"] for c in inspector.get_columns("plans")} if "plans" in tables else set()
         )
+        checkin_columns = (
+            {c["name"]: c for c in inspector.get_columns("plan_checkins")}
+            if "plan_checkins" in tables
+            else {}
+        )
     finally:
         engine.dispose()
-    return tables, task_columns, plan_columns
+    return tables, task_columns, plan_columns, checkin_columns
 
 
 def test_upgrade_downgrade_upgrade(tmp_path, monkeypatch):
@@ -45,20 +50,24 @@ def test_upgrade_downgrade_upgrade(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_url", f"sqlite+aiosqlite:///{db_file}")
 
     command.upgrade(_config(), "head")
-    tables, task_columns, plan_columns = _inspect(db_file)
+    tables, task_columns, plan_columns, checkin_columns = _inspect(db_file)
     assert PLAN_TABLES <= tables
     assert "plan_items" not in tables
     assert TASK_COLUMNS <= task_columns
     assert not (GONE_TASK_COLUMNS & task_columns)
     assert {"description", "goals", "criteria", "phases"} <= plan_columns
     assert not (GONE_PLAN_COLUMNS & plan_columns)
+    # Log entries and weekly reviews share the table; only a review has a decision.
+    assert checkin_columns["kind"]["nullable"] is False
+    assert checkin_columns["decision"]["nullable"] is True
 
     command.downgrade(_config(), "f7c2a9e4b1d8")
-    tables, task_columns, _ = _inspect(db_file)
+    tables, task_columns, _, _ = _inspect(db_file)
     assert not (PLAN_TABLES & tables)
     assert not (TASK_COLUMNS & task_columns)
 
     command.upgrade(_config(), "head")
-    tables, task_columns, _ = _inspect(db_file)
+    tables, task_columns, _, checkin_columns = _inspect(db_file)
     assert PLAN_TABLES <= tables
     assert TASK_COLUMNS <= task_columns
+    assert "kind" in checkin_columns

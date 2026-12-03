@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.plan import CheckinDecision, PlanOutcome, PlanStatus
+from app.models.plan import CheckinDecision, CheckinKind, PlanOutcome, PlanStatus
 
 
 class CriterionIn(BaseModel):
@@ -189,16 +189,33 @@ class PlanTaskOut(BaseModel):
 
 
 class CheckinIn(BaseModel):
+    """A log entry (what happened that day) or a weekly review (a decision too)."""
+
+    kind: CheckinKind = CheckinKind.REVIEW
     note: str = ""
-    decision: CheckinDecision
+    decision: CheckinDecision | None = None
+    # Defaults to today.
     day: date | None = None
+
+    @model_validator(mode="after")
+    def fits_its_kind(self) -> "CheckinIn":
+        if self.kind == CheckinKind.REVIEW and self.decision is None:
+            raise ValueError("a weekly review needs a decision")
+        if self.kind == CheckinKind.LOG:
+            if self.decision is not None:
+                raise ValueError("a log entry has no decision")
+            if not self.note.strip():
+                raise ValueError("a log entry needs a note")
+        return self
 
 
 class CheckinUpdate(BaseModel):
     note: str | None = None
+    # Only a weekly review has one.
     decision: CheckinDecision | None = None
+    day: date | None = None
 
-    @field_validator("note", "decision")
+    @field_validator("note", "decision", "day")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -211,9 +228,11 @@ class CheckinOut(BaseModel):
 
     id: int
     plan_id: int
+    kind: CheckinKind
     day: date
     note: str
-    decision: CheckinDecision
+    decision: CheckinDecision | None
+    # A review's numbers when it was made; empty for a log entry.
     snapshot: dict
     created_at: datetime
 

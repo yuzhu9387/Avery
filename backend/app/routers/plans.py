@@ -244,7 +244,10 @@ async def update_checkin(
     user: User = Depends(get_current_user),
 ):
     checkin = await _checkin_or_404(session, checkin_id, user)
-    return await service.update_checkin(session, checkin, data)
+    try:
+        return await service.update_checkin(session, checkin, data)
+    except service.InvalidPlan as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 @checkin_router.delete("/{checkin_id}", status_code=status.HTTP_204_NO_CONTENT)
