@@ -59,12 +59,13 @@ Five nouns. Getting these straight makes everything else obvious.
 | | |
 |---|---|
 | **Routine** | A named, versioned weekly template. Contains **routine blocks** — "Work, Mon–Fri 09:30–16:30". One routine is active; materialising a week stamps its blocks out as real events. |
-| **Event** | One slot on the calendar. Owns its own `title`. Has a `kind`: an **event** is time you spent, a **task** is a to-do with a slot and a checkbox. |
-| **Task** | A to-do. Has a due date, a status, and optionally a scheduled event. A task with no event is just a to-do you haven't planned yet. |
+| **Event** | A block of time on the calendar — a meeting, a workout, a routine block, a mirrored Google / Lark event. Owns its title, category and notes, and can repeat. |
+| **Task** | A to-do with a checkbox. **When** (a planned date, optionally a time) puts it on the calendar: on the grid with a time, in the day's top strip without one. **Due** is the deadline and never decides where it shows. Can repeat. Tasks and events are peers — neither owns the other. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
 | **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions a planned date and time; progress is read back from the tasks. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
-Events carry **categories** (tags) with colours, which is what the ratio maths groups on.
+Events and tasks carry **categories** (tags) with colours, which is what the ratio maths groups on.
+A timed task counts toward the ratios as time, exactly as an event does.
 
 ---
 
@@ -72,30 +73,75 @@ Events carry **categories** (tags) with colours, which is what the ratio maths g
 
 ### Calendar
 
+Three views, switched from the top right: **Week**, **Month** and **Schedule**.
+
 - **Week view** — full 24 hours, opens scrolled to 07:00. Trackpad **pinch to zoom** (0.5×–3×),
   anchored at the pointer, with both scrollbars appearing as the grid grows.
 - **Overlapping events sit side by side** rather than hiding each other. Each card expands into
   whatever columns are genuinely free at its own time, so one long background block doesn't shred
   the whole day into slivers.
+- **Tasks on the calendar** — a task with a time sits on the grid with a checkbox; one with only a
+  day sits in that day's strip above the grid. An overdue to-do shows on today, saying which day it
+  was planned for; a repeating task that was missed collapses to one "missed N" entry on today.
 - **Routine bands** render behind everything, inert to clicks — so the time they cover is still
   free for quick-create.
-- **Month view** with per-day event counts and a stacked tag-proportion bar; click a day for its
-  schedule in a side panel.
 - **Mini month** in the sidebar for jumping weeks; it follows the grid but never fights your paging.
 
-### Working with events
+<p align="center">
+  <img src="docs/images/month-view.png" alt="Month view: per-day cards, hours and a tag-proportion bar" width="49%" />
+  <img src="docs/images/schedule-view.png" alt="Schedule view: events and tasks listed day by day" width="49%" />
+</p>
+
+- **Month view** with per-day cards, hours and a stacked tag-proportion bar; click a day for its
+  schedule in a side panel.
+- **Schedule view** — the calendar as a list, like Google Calendar's: from today on, day by day,
+  every event and task, four weeks at a time (‹ › page by four weeks, **Show more** adds four). Click
+  an event to open its page; tick a task done right in the list. Routine blocks are left out.
+
+#### On a phone
+
+<p align="center">
+  <img src="docs/images/phone-3day.png" alt="Phone: 3-day grid with the floating + button" width="30%" />
+  <img src="docs/images/phone-drawer.png" alt="Phone: the drawer with Day / 3 Days / Week / Month / Schedule" width="30%" />
+</p>
+
+One bar on top — `☰  Dec 2026 ▾  ‹ Today ›`. The ☰ drawer holds the view switch (**Day**, **3 Days**,
+**Week**, **Month**, **Schedule**) and everything the desktop sidebar has; the title drops down a mini
+month. The grid opens on 3 days and fills the width. Touch never creates by accident: a tap on empty
+time only proposes a **+ New** slot (tap it to create), a long press creates straight away, and a
+floating **+** creates at the next hour. Cards need a long press before they drag, so a swipe always
+scrolls. Paging to a week that isn't loaded yet keeps the grid on screen under a slim loading bar,
+and Google / Lark sync once per week reached rather than on every ‹ ›.
+
+### Working with events and tasks
+
+<p align="center">
+  <img src="docs/images/card-popover.png" alt="A card's popover beside it on the week view" width="80%" />
+</p>
 
 - **Quick-create** — click any empty grid space (including the 12px strip beside an existing card,
   so you can book over a busy hour). Pick Event or Task, set the time, choose a category.
-- **Gestures** on a card: move it to drag; single click opens its detail page; double-click marks it
-  done with a confetti burst; drag its top or bottom edge to resize. Drag and resize snap to 15
-  minutes.
-- **Detail page** — edit title, time (to the *minute*), category and notes. Routine-born events are
-  read-only here, with a link through to the block that owns them.
-- **Roll over** — at 22:00 Avery offers to move today's unfinished task cards to tomorrow, keeping
-  their wall-clock time. Events never move; only to-dos.
+- **Gestures** on a card: one click opens a **popover** beside it (title, time, category, notes,
+  delete, and a link to the full page); double-click marks it done with a confetti burst; drag to
+  move; drag its top or bottom edge to resize. Drag and resize snap to 15 minutes.
+- **Detail pages** — an event page and a task page with the same layout: title, time (to the
+  *minute*), category, notes, repeat and reminders, each saving as you leave the field. Routine-born
+  events are read-only, with a link through to the block that owns them. A task's page also shows
+  its time spent (its own past planned slots).
+- **Repeat** — daily, weekly (on chosen weekdays) or monthly, every *n*, ending never, on a date or
+  after a count, for events and tasks alike. Editing or deleting one occurrence asks how far it
+  reaches: **only this**, **this and following**, or **all**. A rule change applies from today on, so
+  past occurrences keep what happened.
+
+<p align="center">
+  <img src="docs/images/event-detail.png" alt="Event page with repeat and reminders" width="80%" />
+</p>
 
 ### Categories
+
+<p align="center">
+  <img src="docs/images/categories.png" alt="The category editor, opened from the sidebar above any page" width="60%" />
+</p>
 
 Create, edit and delete categories from the sidebar — name, colour, description. Deleting one that's
 still in use is refused with a count ("12 event(s) still use this category") and archiving offered
@@ -107,11 +153,19 @@ Hiding only changes what's *drawn* — ratios, month aggregates and reports alwa
 
 ### Routine
 
+<p align="center">
+  <img src="docs/images/routine.png" alt="Routine page: versions and weekly blocks" width="80%" />
+</p>
+
 Multiple named versions, one active. Fork the active version to start a new one, preview what a week
 *would* materialise without writing anything, then activate. Materialising skips any day that already
 has events, so it never stomps on work you've already done.
 
 ### Rules and analytics
+
+<p align="center">
+  <img src="docs/images/rules.png" alt="Rules page: a versioned 6:3:1 ratio with tolerance" width="80%" />
+</p>
 
 Versioned ratio targets with a tolerance band. The evaluator sums minutes per tag, drops excluded
 tags, rolls them into groups, and returns a verdict per group — *on target*, *over*, *under*. It
@@ -122,11 +176,16 @@ The week sidebar shows live progress against the active rule.
 
 ### Tasks
 
+<p align="center">
+  <img src="docs/images/tasks-list.png" alt="Task board, List view grouped by category" width="49%" />
+  <img src="docs/images/tasks-gantt.png" alt="Task board, Gantt view" width="49%" />
+</p>
+
 A Lark-style task board with four views — **List**, **Kanban**, **Gantt** and **Date** — over the
 same tasks. The List view groups by category by default, with a configurable grouping, and nothing
 is paginated. The Date view shows tasks by date with month and week separators and a trailing Done
-section. A task's due date falls back to the end of its latest scheduled event when not set
-explicitly.
+section. Every task has a **When** (planned date and optional time: what puts it on the calendar)
+and a **Due** date (the deadline); tasks without a When are listed as *Unscheduled*.
 
 - **Toolbar** — Status, Filter, Sort, Group and Fields, plus New Task / New Group. In Gantt it also
   carries the Timeline toggle (hides the table so the timeline fills the page) and Gantt settings.
@@ -175,8 +234,13 @@ cookie with a 30-day sliding window. **Every API route requires authentication.*
 
 ### Reminders
 
+<p align="center">
+  <img src="docs/images/notifications.png" alt="The notification bell's list beside the avatar" width="50%" />
+</p>
+
 Set reminders on an event or a task, either at a specific time or a number of minutes before it
-starts (an offset reminder follows its target when it moves). A background job sweeps every minute
+starts (an offset reminder follows its target when it moves). On a repeating event or task, a
+reminder covers every occurrence and follows the series when it is re-timed. A background job sweeps every minute
 and marks due ones sent, which delivers them in-app: they appear in the notification bell beside
 the avatar. A second job rolls next week's routine every Sunday.
 
@@ -195,7 +259,8 @@ flowchart LR
       MCP["🤖 MCP clients<br/>(Claude apps, Claude Code,<br/>ChatGPT, Cursor, bots)"]
       LARK["💬 Lark chat"]
     end
-    GOOSE["Goose bridge<br/>(gateway + intent router)"]
+    BRIDGE["lark-channel-bridge"]
+    CLAUDE["Claude Code<br/>(reads the intent,<br/>picks the tool)"]
     MCPS["/mcp<br/>(OAuth or agent token)"]
     API["Avery HTTP API<br/>(session cookie / agent token)"]
     DB[("SQLite / Postgres")]
@@ -204,7 +269,7 @@ flowchart LR
 
     UI -->|session cookie| API
     MCP -->|Streamable HTTP| MCPS -->|in-process, as the caller| API
-    LARK -->|webhook| GOOSE -->|agent token| API
+    LARK --> BRIDGE --> CLAUDE -->|MCP tools| MCPS
     API --> DB
     API <-->|OAuth mirror| GCAL
     API <-->|OAuth mirror| LCAL
@@ -256,6 +321,10 @@ URL. They sign in through the same consent page.
 **Bots and scripts.** In Avery, **Account → AI agents & apps → New token**. The token is shown once
 (only its hash is stored), with a ready-to-paste client config. Send it as
 `Authorization: Bearer <token>` to `/mcp`.
+
+<p align="center">
+  <img src="docs/images/agents.png" alt="Account → AI agents & apps: connected apps and tokens" width="80%" />
+</p>
 
 **Managing access.** The same Account card lists connected apps (**Disconnect**) and tokens
 (**Revoke**); disconnecting from inside the app works too. An OAuth app's access token lasts an
@@ -330,22 +399,32 @@ locally, start the backend with `PUBLIC_BASE_URL=http://localhost:8001`.
 
 ### The Lark bot
 
-Chat with your schedule from Lark — "明天下午三点安排一小时写周报" becomes a booked event. The
-chain: your message hits a **Lark bot**, whose webhook lands on the **Goose bridge** (a separate
-gateway + LLM intent router, in its own repo); Goose recognises schedule intent, picks a tool from
-its schedule skill (`event.create`, `day.view`, `week.view`, `event.move`, `event.complete`,
-`rollover`, …) and calls the Avery API with an agent token — the same API surface the MCP server
-uses.
+Chat with your schedule from Lark — "明天下午三点安排一小时写周报" becomes a booked event. There
+is no intent router of Avery's own any more (the earlier Goose gateway is retired): your message goes
+through [`lark-channel-bridge`](https://www.npmjs.com/package/lark-channel-bridge) to **Claude Code**
+on your machine, and **Claude itself reads the intent and decides which Avery tool to call** —
+`avery_events` to book or move something, `avery_tasks` for a to-do, `avery_today` for "what's on
+today", and so on. It reaches Avery through the same MCP server as every other agent, signed in as
+you.
 
-To wire it up you need the Goose repo running, then:
+1. **Give Claude Code the Avery tools** (once per machine):
 
-1. **Create an Avery agent token** (Account → AI agents & apps → New token) and put it in Goose's env.
-2. **Create a Lark app** with a bot capability; put its `App ID` / `App Secret` / `Encrypt Key`
-   in Goose's env.
-3. **Point the Lark app's event subscription** at the Goose gateway:
-   `https://<your-gateway>/lark/events` — Lark sends a challenge on save, so the gateway must be
-   running and reachable when you paste the URL.
-4. Subscribe the app to `im.message.receive_v1`, publish an app version, and chat.
+   ```bash
+   claude mcp add --transport http avery https://avery.dodofamily.com/mcp
+   ```
+
+   then run `/mcp` inside Claude Code and pick `avery` to sign in.
+2. **Run the bridge** and scan the QR code it shows to bind a Lark PersonalAgent app (the wizard
+   creates one if you have none), choosing Claude Code as the agent:
+
+   ```bash
+   npm i -g lark-channel-bridge
+   lark-channel-bridge run
+   ```
+3. **Message the bot** in a DM, or `@` it in a group. Replies stream back on one card, with the tool
+   calls Claude made.
+
+The bridge runs where Claude Code runs, so the bot answers only while that machine is awake.
 
 ### Connecting Google / Lark calendars
 
@@ -520,13 +599,14 @@ Honest list; see [`docs/BACKLOG.md`](docs/BACKLOG.md) for detail.
 - **The monthly Review page is switched off** in the router. The backend computes reports fine; the
   page is one line in `frontend/src/main.tsx` away from returning. Report narratives are a hardcoded
   placeholder — the LLM writer was never built.
-- **Tasks have no hard delete** — only archive. A daily habit created as a task card mints a fresh
-  task each day.
+- **Tasks have no hard delete** — only archive.
 - **`Event.routine_block_id` is not a foreign key**, so deleting a routine block leaves dangling
   provenance on historical events.
 - **No Lark notifications.** `Reminder.channel` offers `lark`/`both`, but nothing sends them; they
   behave as in-app only.
-- **No dedicated day view.**
+- **Day and 3-day views are phone-only.** The desktop has Week, Month and Schedule.
+- **The Lark bot needs your machine.** It runs through Claude Code on your computer, so it is
+  offline while that machine sleeps.
 - The design specs under `docs/superpowers/specs/` predate several redesigns — notably they describe a
   single-user, no-auth system with an in-app chat agent. Accounts, OAuth and the MCP server all
   arrived later.
