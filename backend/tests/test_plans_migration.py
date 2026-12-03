@@ -14,7 +14,10 @@ from app.config import settings
 
 BACKEND = Path(__file__).resolve().parent.parent
 PLAN_TABLES = {"plans", "plan_checkins"}
-TASK_COLUMNS = {"plan_id", "plan_time", "result"}
+TASK_COLUMNS = {"plan_id"}
+# Columns of earlier drafts of this revision that the simplified plan does without.
+GONE_TASK_COLUMNS = {"plan_time", "result"}
+GONE_PLAN_COLUMNS = {"goal", "why", "day_notes", "default_start_time", "default_minutes"}
 
 
 def _config() -> Config:
@@ -46,8 +49,9 @@ def test_upgrade_downgrade_upgrade(tmp_path, monkeypatch):
     assert PLAN_TABLES <= tables
     assert "plan_items" not in tables
     assert TASK_COLUMNS <= task_columns
-    assert {"description", "goals", "day_notes"} <= plan_columns
-    assert not ({"goal", "why"} & plan_columns)
+    assert not (GONE_TASK_COLUMNS & task_columns)
+    assert {"description", "goals", "criteria", "phases"} <= plan_columns
+    assert not (GONE_PLAN_COLUMNS & plan_columns)
 
     command.downgrade(_config(), "f7c2a9e4b1d8")
     tables, task_columns, _ = _inspect(db_file)

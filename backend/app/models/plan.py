@@ -1,7 +1,7 @@
-from datetime import date, datetime, time
+from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, Time
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -29,11 +29,11 @@ class CheckinDecision(StrEnum):
 class Plan(Base):
     """A goal carried from a draft, through execution, to an accomplishment.
 
-    Its sessions are ordinary tasks (`Task.plan_id`): what was planned and what
+    Its tasks are ordinary tasks (`Task.plan_id`): what was planned and what
     happened live on the same row, so nothing is copied or kept in step.
 
-    `goals`, `criteria`, `phases` and `day_notes` are small JSON lists edited as
-    a whole, like `Rule.groups`. Their entries carry server-generated ids so a
+    `goals`, `criteria` and `phases` are small JSON lists edited as a whole,
+    like `Rule.groups`. Their entries carry server-generated ids so a
     grade or an in-place edit can name one without depending on list position.
     """
 
@@ -54,17 +54,12 @@ class Plan(Base):
     closed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # The plan's category, carried by every task in it that is not done.
     tag_ids: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
-    # What the Put-on-calendar dialog last used, for tasks with no time or length.
-    default_start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
-    default_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # [{id, text, level: 1 | 2 | 3}] in display order.
     goals: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     # [{id, text, result: None | "met" | "missed", actual}]
     criteria: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     # [{id, name, theme, start_date, end_date}] — dates as "YYYY-MM-DD".
     phases: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
-    # [{id, day: "YYYY-MM-DD", text}] — a line on a day that is not a task ("Rest day").
-    day_notes: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     retro: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # The progress numbers frozen at finish, so a closed plan stops changing as
     # days pass, plus `skipped_ids` and `released_ids`: which archived tasks were

@@ -1,13 +1,13 @@
-"""Plans: the plan row, its goals, criteria, phases and day notes, its check-ins,
-and how its tasks read back.
+"""Plans: the plan row, its goals, criteria and phases, its check-ins, and how
+its tasks read back.
 
-A plan's sessions are ordinary tasks (`Task.plan_id`). Creating one belongs
-here; placing, moving and releasing them is `plan_calendar`. `plan_progress`
-works out what the facts mean on a given day.
+A plan's tasks are ordinary tasks (`Task.plan_id`). Creating one belongs here;
+editing, skipping and releasing them is `plan_tasks`. `plan_progress` works out
+what the facts mean on a given day.
 
-Where a session's values live (see 2026-12-02-plans-on-peers.md): until it is on
-the calendar its day is the task's due date and its time `task.plan_time`; once
-placed they are the task's planned date and time, and the due date is cleared.
+A plan task's day is its planned date and its due date, kept together (see the
+"Simplified" section of 2026-12-02-plan-page-redesign.md): it is on the calendar
+from the moment it has a day, and never reads as overdue on a day it has left.
 """
 
 import secrets
@@ -36,17 +36,7 @@ class InvalidPlan(ValueError):
 
 # Fields that change what the plan *is*, as opposed to how it is described.
 # A finished plan keeps its words editable and its structure frozen.
-_STRUCTURAL_FIELDS = frozenset(
-    {
-        "phases",
-        "day_notes",
-        "start_date",
-        "end_date",
-        "tag_ids",
-        "default_start_time",
-        "default_minutes",
-    }
-)
+_STRUCTURAL_FIELDS = frozenset({"phases", "start_date", "end_date", "tag_ids"})
 
 
 def _new_id(taken: set[str]) -> str:
@@ -81,7 +71,7 @@ def merge_ids(existing: list[dict], incoming: list[dict]) -> list[dict]:
 
 
 def validate_phases(phases: list[dict]) -> None:
-    """Phases are date ranges that group sessions, so "the phase containing this
+    """Phases are date ranges that group tasks, so "the phase containing this
     day" must be one phase or none."""
     spans = []
     for phase in phases:
@@ -121,9 +111,9 @@ def require_open(plan: Plan) -> None:
 
 
 async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) -> list[Task]:
-    """Each session becomes a task at once, carrying the plan's category, with its
-    day as the due date. It is not on the calendar until Put on calendar gives it
-    a planned date; its time waits on the plan until then."""
+    """Each item becomes a task at once, carrying the plan's category. Its day is
+    both its planned date and its due date, so it is on the calendar straight
+    away (on the time grid when it has a time, at the top of its day without)."""
     require_open(plan)
     created: list[Task] = []
     for item in items:
@@ -134,13 +124,14 @@ async def new_tasks(session: AsyncSession, plan: Plan, items: list[PlanTaskIn]) 
                 notes=item.notes,
                 tag_ids=list(plan.tag_ids),
                 due_date=item.day,
+                planned_date=item.day,
+                planned_time=item.time,
                 est_minutes=item.minutes,
             ),
             plan.user_id,
         )
-        # Plan-owned columns, which the task API neither shows nor takes.
+        # Set here, not through the task API, which shows it but never takes it.
         task.plan_id = plan.id
-        task.plan_time = item.time
         created.append(task)
     plan.updated_at = datetime.now()
     await session.commit()
@@ -163,12 +154,9 @@ async def create_plan(session: AsyncSession, data: PlanCreate, user_id: int) -> 
         start_date=data.start_date,
         end_date=data.end_date,
         tag_ids=list(data.tag_ids),
-        default_start_time=data.default_start_time,
-        default_minutes=data.default_minutes,
         goals=merge_ids([], _dicts(data.goals)),
         criteria=merge_ids([], _dicts(data.criteria)),
         phases=phases,
-        day_notes=merge_ids([], _dicts(data.day_notes)),
         retro=data.retro,
     )
     if plan.status == PlanStatus.DONE:
@@ -193,7 +181,7 @@ async def update_plan(
     # Top-level fields as sent; list entries dumped whole, so a nested default
     # (a goal sent without a level) is filled in rather than dropped.
     fields = {key: getattr(data, key) for key in data.model_fields_set}
-    for key in ("goals", "criteria", "phases", "day_notes"):
+    for key in ("goals", "criteria", "phases"):
         if key in fields:
             fields[key] = _dicts(fields[key])
 
@@ -206,7 +194,7 @@ async def update_plan(
     if "phases" in fields:
         fields["phases"] = merge_ids(plan.phases, fields["phases"])
         validate_phases(fields["phases"])
-    for key in ("goals", "criteria", "day_notes"):
+    for key in ("goals", "criteria"):
         if key in fields:
             fields[key] = merge_ids(getattr(plan, key), fields[key])
 
@@ -218,7 +206,25 @@ async def update_plan(
     return plan
 
 
+async def start_plan(session: AsyncSession, plan: Plan) -> None:
+    """A draft becomes active: from now on a task left undone past its day is
+    missed, and check-ins fall due. Its tasks are already on the calendar."""
+    if plan.status != PlanStatus.DRAFT:
+        raise InvalidPlan("only a draft plan can be started")
+    plan.status = PlanStatus.ACTIVE
+    plan.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(plan)
+
+
 # ------------------------------------------------------------------ plan tasks
+
+
+def task_day(task: Task) -> date | None:
+    """A plan task's day: its planned date. The plan keeps its due date in step,
+    so the due date only answers for a task left with a deadline alone (set on
+    the Tasks page)."""
+    return task.planned_date or task.due_date
 
 
 async def list_plan_tasks(session: AsyncSession, plan: Plan) -> list[Task]:
@@ -228,9 +234,9 @@ async def list_plan_tasks(session: AsyncSession, plan: Plan) -> list[Task]:
     return sorted(
         tasks,
         key=lambda t: (
-            session_day(t) or date.max,
-            session_time(t) is None,
-            session_time(t) or time.min,
+            task_day(t) or date.max,
+            t.planned_time is None,
+            t.planned_time or time.min,
             t.id,
         ),
     )
@@ -254,7 +260,7 @@ def is_archived_undone(task: Task) -> bool:
 
 def is_skipped(task: Task, plan: Plan) -> bool:
     """Archived without being done reads as skipped while the plan is open — so
-    archiving a session on the Tasks page skips it. A finished plan remembers
+    archiving a plan task on the Tasks page skips it. A finished plan remembers
     which of its archived tasks were skipped and which the finish released."""
     if not is_archived_undone(task):
         return False
@@ -263,31 +269,14 @@ def is_skipped(task: Task, plan: Plan) -> bool:
     return True
 
 
-def is_placed(task: Task) -> bool:
-    """Given a place on the calendar: it has a planned date. (Archived, it is
-    kept off the calendar but keeps that place for Unskip or Reopen.)"""
-    return task.planned_date is not None
-
-
-def session_day(task: Task) -> date | None:
-    return task.planned_date if is_placed(task) else task.due_date
-
-
-def session_time(task: Task, plan: Plan | None = None) -> time | None:
-    return task.planned_time if is_placed(task) else task.plan_time
-
-
 def facts_for(task: Task, plan: Plan) -> plan_progress.TaskFacts:
     return plan_progress.TaskFacts(
         id=task.id,
-        day=session_day(task),
-        time=session_time(task, plan),
+        day=task_day(task),
+        time=task.planned_time,
         minutes=task.est_minutes,
         done=task.completed_at is not None,
         skipped=is_skipped(task, plan),
-        # What the calendar shows: placed, and not archived.
-        on_calendar=is_placed(task) and task.status != TaskStatus.ARCHIVED,
-        placed=is_placed(task),
     )
 
 
@@ -302,7 +291,7 @@ async def load_facts(
 
 def as_of_for(plan: Plan, today: date | None) -> date:
     """A finished plan is read as of the day it closed, so it stops collecting
-    missed sessions afterwards."""
+    missed tasks afterwards."""
     if plan.status == PlanStatus.DONE and plan.closed_on is not None:
         return plan.closed_on
     return today or date.today()
@@ -338,9 +327,7 @@ def compute_progress(
 def task_payload(
     task: Task, plan: Plan, fact: plan_progress.TaskFacts, today: date | None
 ) -> dict:
-    day, start, end = plan_progress.effective_slot(
-        fact, plan.default_start_time, plan.default_minutes
-    )
+    start, end = plan_progress.slot(fact)
     return {
         "id": task.id,
         "plan_id": plan.id,
@@ -349,12 +336,9 @@ def task_payload(
         "day": fact.day,
         "time": fact.time,
         "minutes": task.est_minutes,
-        "result": task.result,
-        "on_calendar": fact.on_calendar,
         "state": plan_progress.task_state(fact, plan.status, as_of_for(plan, today)),
-        "effective_day": day,
-        "effective_start": start,
-        "effective_end": end,
+        "start": start,
+        "end": end,
         "completed_at": task.completed_at,
     }
 
@@ -377,12 +361,9 @@ def _plan_fields(plan: Plan, task_count: int) -> dict:
         "end_date": plan.end_date,
         "closed_on": plan.closed_on,
         "tag_ids": plan.tag_ids,
-        "default_start_time": plan.default_start_time,
-        "default_minutes": plan.default_minutes,
         "goals": plan.goals,
         "criteria": plan.criteria,
         "phases": plan.phases,
-        "day_notes": plan.day_notes,
         "retro": plan.retro,
         "final": plan.final,
         "created_at": plan.created_at,

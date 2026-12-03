@@ -23,48 +23,35 @@ CHECK_IN_EVERY_DAYS = 7
 @dataclass(frozen=True)
 class TaskFacts:
     id: int
-    # The day the session sits on: its planned date once it is on the calendar,
-    # its due date before that; None if both were cleared elsewhere.
+    # The task's day: its planned date (its due date if that is all it has);
+    # None when it has neither.
     day: date | None
-    # Its time, on the task once it is placed, held by the plan before that.
+    # Its planned time.
     time: time | None
     minutes: int | None
     done: bool
     # Decided by the caller, which knows whether the plan is open or finished.
     skipped: bool
-    # Shown on the calendar: placed, and not archived.
-    on_calendar: bool
-    # Given a planned date, archived or not. Only an unplaced session previews the
-    # plan's default time.
-    placed: bool
 
 
-def effective_slot(
-    fact: TaskFacts, default_start: time | None = None, default_minutes: int | None = None
-) -> tuple[date | None, datetime | None, datetime | None]:
-    """The day the session sits on and, when it has a time, its slot. Before it is
-    on the calendar a session without a time of its own shows the plan's
-    default time, which Put on calendar would give it."""
-    if fact.day is None:
-        return None, None, None
-    start_time = fact.time or (None if fact.placed else default_start)
-    if start_time is None:
-        return fact.day, None, None
-    minutes = fact.minutes or (None if fact.placed else default_minutes) or DEFAULT_MINUTES
-    start = datetime.combine(fact.day, start_time)
-    return fact.day, start, start + timedelta(minutes=minutes)
+def slot(fact: TaskFacts) -> tuple[datetime | None, datetime | None]:
+    """Where the task sits on the calendar's time grid, when it has a day and a
+    time: it runs its own minutes, else the calendar's default length."""
+    if fact.day is None or fact.time is None:
+        return None, None
+    start = datetime.combine(fact.day, fact.time)
+    return start, start + timedelta(minutes=fact.minutes or DEFAULT_MINUTES)
 
 
 def task_state(fact: TaskFacts, plan_status: str, as_of: date) -> str:
-    """The spec's state table, first match wins."""
+    """First match wins. A task that is not done or skipped is missed once its
+    day has passed in a plan that has started; otherwise it is simply planned."""
     if fact.done:
         return "done"
     if fact.skipped:
         return "skipped"
     if plan_status in ("active", "done") and fact.day is not None and fact.day < as_of:
         return "missed"
-    if fact.on_calendar:
-        return "scheduled"
     return "planned"
 
 
@@ -92,7 +79,7 @@ def progress(facts: list[TaskFacts], plan_status: str, as_of: date, phases: list
         day = fact.day
         is_done = state == "done"
         # Due is what the state already decided: done, or past its day in a plan
-        # that is on the calendar. A draft's past tasks are not due.
+        # that has started. A draft's past tasks are not due.
         is_due = is_done or state == "missed"
         done += is_done
         due += is_due
