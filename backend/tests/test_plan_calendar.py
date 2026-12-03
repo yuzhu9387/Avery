@@ -169,7 +169,7 @@ async def test_a_new_day_moves_a_placed_session_and_keeps_its_time(client):
     assert response.status_code == 200, response.text
     assert response.json()["effective_start"] == f"{d(5)}T08:15:00"
     task = await _task(client, session["id"])
-    assert (task["planned_date"], task["due_date"], task["planned_time"]) == (d(5), None, "08:15:00")
+    assert (task["planned_date"], task["due_date"], task["planned_time"]) == (d(5), d(5), "08:15:00")
 
 
 async def test_a_new_day_on_a_draft_session_keeps_it_off_the_calendar(client):
@@ -326,14 +326,14 @@ async def test_a_placed_session_has_no_stale_due_date_when_moved_on_the_calendar
     task = await _task(client, session["id"])
     # Its day is the planned date now; a due date left on the old day would read
     # as past due once that day passes.
-    assert (task["planned_date"], task["due_date"]) == (d(5), None)
+    assert (task["planned_date"], task["due_date"]) == (d(5), d(5))
 
 
 async def test_a_placed_sessions_new_day_writes_only_the_planned_date(client):
     _, (session,) = await _placed(client, _run(d(3)))
     await client.patch(f"/api/plan-tasks/{session['id']}", json={"day": d(4)})
     task = await _task(client, session["id"])
-    assert (task["planned_date"], task["due_date"]) == (d(4), None)
+    assert (task["planned_date"], task["due_date"]) == (d(4), d(4))
 
 
 async def test_a_session_taken_off_the_calendar_elsewhere_keeps_its_time(client):

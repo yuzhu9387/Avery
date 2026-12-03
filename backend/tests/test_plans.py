@@ -357,3 +357,38 @@ async def test_another_users_plan_task_is_a_404(make_client):
     assert (await bob.post(f"/api/plans/{plan['id']}/schedule", json={})).status_code == 404
     assert (await bob.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "x"})).status_code == 404
     assert (await alice.get(f"/api/tasks/{task_id}")).json()["name"] == "Alice's run"
+
+
+# ------------------------------------------- the task API keeps Due in step
+
+
+async def test_moving_a_plan_task_moves_its_due_date(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(3)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+
+    # Dragged on the calendar: a new planned date, no due date in the request.
+    moved = (await client.patch(f"/api/tasks/{task_id}", json={"planned_date": d(5)})).json()
+    assert (moved["planned_date"], moved["due_date"]) == (d(5), d(5))
+
+    # A due date sent with the move wins.
+    both = (
+        await client.patch(f"/api/tasks/{task_id}", json={"planned_date": d(6), "due_date": d(9)})
+    ).json()
+    assert (both["planned_date"], both["due_date"]) == (d(6), d(9))
+
+    # Re-planned onto another day, it follows too.
+    replanned = await client.post("/api/tasks/re-plan", json={"task_ids": [task_id], "to_date": d(7)})
+    assert replanned.status_code == 200, replanned.text
+    assert (replanned.json()[0]["planned_date"], replanned.json()[0]["due_date"]) == (d(7), d(7))
+
+
+async def test_moving_an_ordinary_task_keeps_its_due_date(client):
+    task = (
+        await client.post("/api/tasks", json={"name": "Taxes", "due_date": d(10), "planned_date": d(3)})
+    ).json()
+    moved = (await client.patch(f"/api/tasks/{task['id']}", json={"planned_date": d(5)})).json()
+    assert (moved["planned_date"], moved["due_date"]) == (d(5), d(10))
+    replanned = (
+        await client.post("/api/tasks/re-plan", json={"task_ids": [task["id"]], "to_date": d(6)})
+    ).json()
+    assert replanned[0]["due_date"] == d(10)
