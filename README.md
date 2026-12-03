@@ -636,3 +636,5 @@ Honest list; see [`docs/BACKLOG.md`](docs/BACKLOG.md) for detail.
 - The design specs under `docs/superpowers/specs/` predate several redesigns — notably they describe a
   single-user, no-auth system with an in-app chat agent. Accounts, OAuth and the MCP server all
   arrived later.
+
+<!-- write-access test by Claude, 2026-12-03 -->
