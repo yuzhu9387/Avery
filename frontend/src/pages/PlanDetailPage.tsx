@@ -14,17 +14,16 @@ import { FinishDialog } from '../components/plans/FinishDialog'
 import { GoalCards } from '../components/plans/GoalCards'
 import { PlanHero } from '../components/plans/PlanHero'
 import { ProgressPanel } from '../components/plans/ProgressPanel'
-import { ResultsSection, RetroSection } from '../components/plans/ResultsSection'
-import { ScheduleDialog } from '../components/plans/ScheduleDialog'
-import { SessionList } from '../components/plans/SessionList'
+import { PlanTaskList } from '../components/plans/PlanTaskList'
+import { RetroSection } from '../components/plans/RetroSection'
 import { BUTTON_QUIET, wash } from '../components/plans/styles'
 import { ErrorLine } from '../components/plans/ui'
-import { useDeletePlan, usePlan, useReopenPlan, useUpdatePlan } from '../hooks/usePlans'
+import { useDeletePlan, usePlan, useReopenPlan, useStartPlan, useUpdatePlan } from '../hooks/usePlans'
 import { useTags } from '../hooks/useTags'
 import { formatDate } from '../lib/datetime'
-import { deleteSummary, schedulable } from '../lib/plans'
+import { deleteSummary } from '../lib/plans'
 
-type Dialog = { kind: 'schedule' } | { kind: 'finish'; outcome?: PlanOutcome } | { kind: 'delete' }
+type Dialog = { kind: 'finish'; outcome?: PlanOutcome } | { kind: 'delete' }
 
 export default function PlanDetailPage() {
   const { planId } = useParams<{ planId: string }>()
@@ -60,10 +59,10 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
   const updatePlan = useUpdatePlan()
   const deletePlan = useDeletePlan()
   const reopen = useReopenPlan()
+  const start = useStartPlan()
 
   const today = formatDate(new Date())
   const done = plan.status === 'done'
-  const toPlace = schedulable(plan.tasks, today).length
   const patch = (body: PlanPatch) => updatePlan.mutate({ id: plan.id, body })
   /** A patch computed from the plan as it stands right now — the cache, which
    *  already holds edits still on their way to the server — rather than from
@@ -82,15 +81,14 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
       <PlanHero
         plan={plan}
         tags={tags}
-        toPlace={toPlace}
         onPatch={patch}
-        onSchedule={() => setDialog({ kind: 'schedule' })}
+        onStart={() => start.mutate(plan.id)}
         onFinish={() => setDialog({ kind: 'finish' })}
         onReopen={() => reopen.mutate(plan.id)}
         onDelete={() => setDialog({ kind: 'delete' })}
-        reopening={reopen.isPending}
+        busy={reopen.isPending || start.isPending}
       />
-      <ErrorLine message={errorMessage(updatePlan.error ?? reopen.error)} />
+      <ErrorLine message={errorMessage(updatePlan.error ?? reopen.error ?? start.error)} />
 
       <GoalCards goals={plan.goals} editable onSave={(edit) => patchFrom((p) => ({ goals: edit(p.goals) }))} />
 
@@ -105,17 +103,11 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
         />
       </div>
 
-      <SessionList plan={plan} today={today} onPatchPlan={patchFrom} />
+      <PlanTaskList plan={plan} today={today} onPatchPlan={patchFrom} />
 
-      <CheckinsSection plan={plan} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
-
-      <ResultsSection plan={plan} />
+      <CheckinsSection plan={plan} today={today} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
 
       {done && <RetroSection retro={plan.retro} onSave={(retro) => patch({ retro })} />}
-
-      <Modal open={dialog?.kind === 'schedule'} onClose={close} title="Put on calendar">
-        {dialog?.kind === 'schedule' && <ScheduleDialog plan={plan} onDone={close} onCancel={close} />}
-      </Modal>
 
       <Modal open={dialog?.kind === 'finish'} onClose={close} title="Finish plan">
         {dialog?.kind === 'finish' && (

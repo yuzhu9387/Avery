@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { usePlans } from '../../hooks/usePlans'
 import { IconPlans } from '../icons'
 
-/** Marks a task as a session of a plan, and links to that plan. Renders nothing
+/** Marks a task as part of a plan, and links to that plan. Renders nothing
  *  for a task in no plan, or before the plans have loaded. */
 export function PlanChip({ planId }: { planId: number | null | undefined }) {
   const plans = usePlans()

@@ -14,7 +14,7 @@ def _ok(body=None, status=200):
 # --------------------------------------------------------------- avery_plans
 
 
-async def test_create_sends_goals_criteria_phases_notes_and_tasks():
+async def test_create_sends_goals_criteria_phases_and_tasks():
     calls = _install(_ok({"id": 1}, 201))
     await avery_plans(
         action="create",
@@ -26,7 +26,6 @@ async def test_create_sends_goals_criteria_phases_notes_and_tasks():
         tag_ids=[7],
         criteria=["全程不走路完赛", {"text": "用时 5 小时以内"}],
         phases=[{"name": "W01", "theme": "建立基准", "start_date": "2026-12-01", "end_date": "2026-12-06"}],
-        day_notes=[{"day": "2026-12-05", "text": "休息日"}],
         tasks=[{"day": "2026-12-01", "title": "轻松跑 3 km", "notes": "可聊天强度", "time": "08:15", "minutes": 40}],
     )
     assert calls[0][:2] == ("POST", "/api/plans")
@@ -39,7 +38,6 @@ async def test_create_sends_goals_criteria_phases_notes_and_tasks():
         "tag_ids": [7],
         "criteria": [{"text": "全程不走路完赛"}, {"text": "用时 5 小时以内"}],
         "phases": [{"name": "W01", "theme": "建立基准", "start_date": "2026-12-01", "end_date": "2026-12-06"}],
-        "day_notes": [{"day": "2026-12-05", "text": "休息日"}],
         "tasks": [{"day": "2026-12-01", "title": "轻松跑 3 km", "notes": "可聊天强度", "time": "08:15", "minutes": 40}],
     }
 
@@ -65,50 +63,57 @@ async def test_list_get_update_delete_hit_the_plan_routes():
     assert calls[-1][:2] == ("PATCH", "/api/plans/3")
     assert calls[-1][3] == {"retro": "下次早点开始。", "goals": [{"text": "跑进 4:30", "level": 1}]}
 
-    calls = _install(_ok({"off_calendar": 2, "tasks_archived": 2}))
+    calls = _install(_ok({"tasks_archived": 2}))
     result = await avery_plans(action="delete", plan_id=3)
     assert calls[-1][:2] == ("DELETE", "/api/plans/3")
-    assert result == {"off_calendar": 2, "tasks_archived": 2}
+    assert result == {"tasks_archived": 2}
 
 
 async def test_single_plan_actions_require_plan_id():
     calls = _install(_ok())
-    for action in ("get", "update", "delete", "schedule", "check_in", "finish", "reopen"):
+    for action in ("get", "update", "delete", "start", "check_in", "finish", "reopen"):
         with pytest.raises(ValueError, match="plan_id"):
             await avery_plans(action=action)
     assert calls == []
 
 
-async def test_shift_is_gone():
+@pytest.mark.parametrize("action", ["shift", "schedule"])
+async def test_shift_and_schedule_are_gone(action):
     calls = _install(_ok())
     with pytest.raises(ValueError, match="Valid actions"):
-        await avery_plans(action="shift", plan_id=3)
+        await avery_plans(action=action, plan_id=3)
     assert calls == []
+
+
+async def test_removed_fields_are_not_parameters():
+    for name in ("day_notes", "default_start_time", "default_minutes", "task_ids"):
+        with pytest.raises(TypeError):
+            await avery_plans(action="create", title="t", **{name: None})
+    with pytest.raises(TypeError):
+        await avery_plan_tasks(action="update", task_id=9, result="21:40")
 
 
 async def test_clear_sends_explicit_nulls():
     calls = _install(_ok({"id": 3}))
-    await avery_plans(action="update", plan_id=3, clear=["end_date", "default_start_time"])
-    assert calls[0][3] == {"end_date": None, "default_start_time": None}
+    await avery_plans(action="update", plan_id=3, clear=["end_date", "start_date"])
+    assert calls[0][3] == {"end_date": None, "start_date": None}
 
 
 async def test_clear_rejects_unknown_field_before_any_request():
     calls = _install(_ok())
     with pytest.raises(ValueError, match="title"):
         await avery_plans(action="update", plan_id=3, clear=["title"])
+    with pytest.raises(ValueError, match="default_start_time"):
+        await avery_plans(action="update", plan_id=3, clear=["default_start_time"])
     with pytest.raises(ValueError, match="end_date"):
         await avery_plans(action="update", plan_id=3, end_date="2027-04-01", clear=["end_date"])
     assert calls == []
 
 
-async def test_schedule_finish_reopen_post_to_their_routes():
+async def test_start_finish_reopen_post_to_their_routes():
     calls = _install(_ok({"id": 3}))
-    await avery_plans(action="schedule", plan_id=3, task_ids=[5, 6], default_start_time="07:00", default_minutes=45)
-    assert calls[-1][:2] == ("POST", "/api/plans/3/schedule")
-    assert calls[-1][3] == {"task_ids": [5, 6], "default_start_time": "07:00", "default_minutes": 45}
-
-    await avery_plans(action="schedule", plan_id=3)
-    assert calls[-1][3] == {}
+    await avery_plans(action="start", plan_id=3)
+    assert calls[-1][:2] == ("POST", "/api/plans/3/start")
 
     grades = [{"id": "a1b2c3d4", "result": "met", "actual": "4:48"}]
     await avery_plans(action="finish", plan_id=3, outcome="achieved", criteria=grades, retro="r", closed_on="2027-03-28")
@@ -132,10 +137,16 @@ async def test_check_in_actions():
     assert calls[-1][:2] == ("POST", "/api/plans/1/checkins")
     assert calls[-1][3] == {"note": "这周都完成了。", "decision": "continue"}
 
+    await avery_plans(action="check_in", plan_id=1, kind="review", decision="adjust", day="2026-12-06")
+    assert calls[-1][3] == {"kind": "review", "decision": "adjust", "day": "2026-12-06"}
+
+    await avery_plans(action="check_in", plan_id=1, kind="log", note="轻松跑 8 km，52:10", day="2026-12-01")
+    assert calls[-1][3] == {"kind": "log", "note": "轻松跑 8 km，52:10", "day": "2026-12-01"}
+
     calls = _install(_ok({"id": 5}))
-    await avery_plans(action="update_check_in", checkin_id=5, note="改一下。")
+    await avery_plans(action="update_check_in", checkin_id=5, note="改一下。", day="2026-12-02")
     assert calls[-1][:2] == ("PATCH", "/api/plan-checkins/5")
-    assert calls[-1][3] == {"note": "改一下。"}
+    assert calls[-1][3] == {"note": "改一下。", "day": "2026-12-02"}
 
     calls = _install(lambda r: httpx.Response(204))
     result = await avery_plans(action="delete_check_in", checkin_id=5)
@@ -147,8 +158,21 @@ async def test_check_in_requires_a_decision():
     calls = _install(_ok())
     with pytest.raises(ValueError, match="decision"):
         await avery_plans(action="check_in", plan_id=1)
+    with pytest.raises(ValueError, match="decision"):
+        await avery_plans(action="check_in", plan_id=1, kind="review", note="x")
     with pytest.raises(ValueError, match="checkin_id"):
         await avery_plans(action="update_check_in", note="x")
+    assert calls == []
+
+
+async def test_a_log_entry_takes_a_note_and_no_decision():
+    calls = _install(_ok())
+    with pytest.raises(ValueError, match="note"):
+        await avery_plans(action="check_in", plan_id=1, kind="log")
+    with pytest.raises(ValueError, match="no decision"):
+        await avery_plans(action="check_in", plan_id=1, kind="log", note="Ran", decision="continue")
+    with pytest.raises(ValueError, match="kind"):
+        await avery_plans(action="check_in", plan_id=1, kind="workout", note="Ran")
     assert calls == []
 
 
@@ -157,15 +181,14 @@ async def test_check_in_requires_a_decision():
     [
         {"action": "create", "title": "t", "start_date": "../agent-tokens"},
         {"action": "create", "title": "t", "end_date": "2026-13-01"},
-        {"action": "create", "title": "t", "default_start_time": "8:00"},
         {"action": "create", "title": "t", "tasks": [{"day": "../agent-tokens", "title": "x"}]},
         {"action": "create", "title": "t", "tasks": [{"day": "2026-12-01", "title": "x", "time": "8:00"}]},
         {"action": "create", "title": "t", "tasks": [{"day": 20261201, "title": "x"}]},
-        {"action": "create", "title": "t", "day_notes": [{"day": "12/5", "text": "休息"}]},
         {"action": "create", "title": "t", "phases": [{"name": "W", "start_date": "2026-12-01", "end_date": "1/12"}]},
         {"action": "create", "title": "t", "phases": [{"name": "W", "start_date": None, "end_date": "2026-12-06"}]},
         {"action": "finish", "plan_id": 3, "outcome": "achieved", "closed_on": "2026-12-01T00:00:00"},
         {"action": "check_in", "plan_id": 3, "decision": "continue", "day": "2026/12/01"},
+        {"action": "update_check_in", "checkin_id": 3, "day": "../../api/auth/me"},
     ],
 )
 async def test_bad_days_and_times_raise_before_any_request(kwargs):
@@ -204,9 +227,12 @@ async def test_plan_tasks_create_many():
 
 async def test_plan_tasks_update_and_clear():
     calls = _install(_ok({"id": 9}))
-    await avery_plan_tasks(action="update", task_id=9, result="21:40", skipped=False, clear=["time"])
+    await avery_plan_tasks(action="update", task_id=9, day="2026-12-04", skipped=False, clear=["time"])
     assert calls[0][:2] == ("PATCH", "/api/plan-tasks/9")
-    assert calls[0][3] == {"result": "21:40", "skipped": False, "time": None}
+    assert calls[0][3] == {"day": "2026-12-04", "skipped": False, "time": None}
+
+    await avery_plan_tasks(action="update", task_id=9, clear=["day"])
+    assert calls[-1][3] == {"day": None}
 
 
 async def test_plan_tasks_delete():
@@ -225,7 +251,7 @@ async def test_plan_tasks_require_ids_and_valid_values():
     with pytest.raises(ValueError, match="title"):
         await avery_plan_tasks(action="create", plan_id=3, day="2026-12-02")
     with pytest.raises(ValueError, match="task_id"):
-        await avery_plan_tasks(action="update", result="x")
+        await avery_plan_tasks(action="update", title="x")
     with pytest.raises(ValueError, match="task_id"):
         await avery_plan_tasks(action="delete")
     with pytest.raises(ValueError):

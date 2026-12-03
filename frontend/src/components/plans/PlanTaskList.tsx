@@ -3,20 +3,20 @@ import type { FormEvent } from 'react'
 
 import { errorMessage } from '../../api/client'
 import type { PlanPatch, TaskPatch } from '../../api/plans'
-import type { DayNote, PlanDetail, PlanPhase, PlanTask } from '../../api/types'
+import type { PlanDetail, PlanPhase, PlanTask } from '../../api/types'
 import { useAddPlanTasks, useDeletePlanTask, useUpdatePlanTask } from '../../hooks/usePlans'
 import { useUpdateTask } from '../../hooks/useTasks'
 import { addDays, formatDate, parseLocal } from '../../lib/datetime'
-import { formatSlot, groupSessions, nextDay, shortDay, slotDraft, slotPatch, weekdayShort } from '../../lib/plans'
-import type { SessionGroup } from '../../lib/plans'
+import { formatSlot, groupTasks, nextDay, nextFreeDay, shortDay, slotDraft, slotPatch, weekdayShort } from '../../lib/plans'
+import type { TaskGroup } from '../../lib/plans'
 import { InlineText } from '../InlineText'
 import { InlineDate } from './inline'
-import { HOVER_ACTION, INPUT, SECTION_HEADING, wash } from './styles'
+import { BUTTON_PRIMARY, HOVER_ACTION, INPUT, SECTION_HEADING, wash } from './styles'
 import { ErrorLine, Pill } from './ui'
 
 /** Day column | content. Every row on the list uses it, so dates line up. */
 const DAY_ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] gap-x-3 sm:grid-cols-[3.5rem_minmax(0,1fr)] sm:gap-x-4'
-/** Check | title and notes | time | actions — times and actions line up in columns.
+/** Check | title and details | time | actions — times and actions line up in columns.
  *  On a phone the time and actions drop to a line under the title. */
 const TASK_ROW =
   'grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-x-2 sm:grid-cols-[1.25rem_minmax(0,1fr)_6.5rem_5rem]'
@@ -25,9 +25,10 @@ function plusDays(day: string, n: number): string {
   return formatDate(addDays(parseLocal(`${day}T00:00:00`), n))
 }
 
-/** The plan's sessions — real tasks — grouped by phase and day, with day notes,
- *  all edited in place. */
-export function SessionList({
+/** The plan's tasks — real tasks, on the calendar on their days — grouped by
+ *  phase and day, all edited in place. A phase comes first: tasks are added
+ *  inside one. */
+export function PlanTaskList({
   plan,
   today,
   onPatchPlan,
@@ -35,7 +36,7 @@ export function SessionList({
   plan: PlanDetail
   today: string
   /** Saves a patch computed from the latest plan, which may be newer than `plan`:
-   *  phases and notes are saved as whole lists. */
+   *  phases are saved as a whole list. */
   onPatchPlan: (make: (latest: PlanDetail) => PlanPatch) => void
 }) {
   const open = plan.status !== 'done'
@@ -44,23 +45,18 @@ export function SessionList({
   const removeTask = useDeletePlanTask()
   const setStatus = useUpdateTask()
 
-  const groups = groupSessions(plan.tasks, plan.phases, plan.day_notes)
-  const pending =
-    updateTask.isPending || removeTask.isPending || setStatus.isPending
-  const error = errorMessage(
-    addTasks.error ?? updateTask.error ?? removeTask.error ?? setStatus.error,
-  )
+  const groups = groupTasks(plan.tasks, plan.phases)
+  const noPhases = plan.phases.length === 0
+  const pending = updateTask.isPending || removeTask.isPending || setStatus.isPending
+  const error = errorMessage(addTasks.error ?? updateTask.error ?? removeTask.error ?? setStatus.error)
 
-  // Completing a session is its task's own status, here as on the calendar.
+  // Completing a task is its own status, here as on the calendar.
   const toggle = (task: PlanTask) =>
     setStatus.mutate({ id: task.id, body: { status: task.state === 'done' ? 'todo' : 'done' } })
   const patchTask = (task: PlanTask, body: TaskPatch) => updateTask.mutate({ id: task.id, body })
 
   const editPhases = (edit: (latest: PlanPhase[]) => PlanPhase[]) =>
     onPatchPlan((latest) => ({ phases: edit(latest.phases) }))
-  const editNotes = (edit: (latest: DayNote[]) => DayNote[]) =>
-    onPatchPlan((latest) => ({ day_notes: edit(latest.day_notes) }))
-  const addNote = (text: string, day: string) => editNotes((notes) => [...notes, { id: '', day, text }])
 
   const addPhase = () =>
     editPhases((phases) => {
@@ -72,41 +68,33 @@ export function SessionList({
       ]
     })
 
-  const defaultDayFor = (group: SessionGroup) => {
-    const lastDay = [...group.days].reverse().find((d) => d.day !== null)?.day
-    if (lastDay) return nextDay(lastDay)
-    return group.phase?.start_date ?? plan.start_date ?? today
-  }
-
   return (
-    <section className="mb-10" aria-label="Sessions">
+    <section className="mb-10" aria-label="Tasks">
       <div className="mb-1 flex items-baseline justify-between">
-        <h2 className={SECTION_HEADING}>Sessions</h2>
+        <h2 className={SECTION_HEADING}>Tasks</h2>
         <span className="text-xs text-ink-faint tabular-nums">
-          {plan.progress.total} {plan.progress.total === 1 ? 'session' : 'sessions'}
+          {plan.progress.total} {plan.progress.total === 1 ? 'task' : 'tasks'}
         </span>
       </div>
       <ErrorLine message={error} />
-      {groups.length === 0 && (
-        <>
-          <p className="mb-1 text-sm text-ink-muted">
-            No sessions yet. Add one below, group them into phases, or ask Claude to draft the plan.
+
+      {noPhases && open && (
+        <div className="mb-6 rounded-[12px] border border-dashed border-line p-5 text-sm">
+          <p className="font-medium text-ink">Add a phase to start — e.g. Base, Build, Taper</p>
+          <p className="mt-1 text-ink-muted">
+            A phase is a stretch of days. Add its tasks inside it; each one goes on your calendar on its day.
           </p>
-          {open && (
-            <AddRow
-              defaultDay={plan.start_date ?? today}
-              pending={addTasks.isPending}
-              onAddTask={(title, day) => addTasks.mutate({ planId: plan.id, body: { title, day } })}
-              onAddNote={addNote}
-            />
-          )}
-        </>
+          <button type="button" onClick={addPhase} className={`${BUTTON_PRIMARY} mt-3`}>
+            + Add phase
+          </button>
+        </div>
       )}
+      {!open && groups.length === 0 && <p className="text-sm text-ink-faint">No tasks.</p>}
 
       <div className="flex flex-col gap-8">
         {groups.map((group) => (
           <div key={group.key}>
-            {(group.phase || plan.phases.length > 0 || group.key === 'undated') && (
+            {(!noPhases || group.key === 'undated') && (
               <PhaseHeader
                 group={group}
                 editable={open}
@@ -128,20 +116,6 @@ export function SessionList({
                   )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-1">
-                  {day.notes.map((note) => (
-                    <NoteLine
-                      key={note.id}
-                      note={note}
-                      editable={open}
-                      onSave={(text) =>
-                        editNotes((notes) =>
-                          text
-                            ? notes.map((n) => (n.id === note.id ? { ...n, text } : n))
-                            : notes.filter((n) => n.id !== note.id),
-                        )
-                      }
-                    />
-                  ))}
                   {day.tasks.map((task) => (
                     <TaskRow
                       key={task.id}
@@ -156,19 +130,19 @@ export function SessionList({
                 </div>
               </div>
             ))}
-            {open && (
+            {open && group.phase && (
               <AddRow
-                defaultDay={defaultDayFor(group)}
+                phase={group.phase}
+                defaultDay={nextFreeDay(group.phase, plan.tasks, today)}
                 pending={addTasks.isPending}
-                onAddTask={(title, day) => addTasks.mutate({ planId: plan.id, body: { title, day } })}
-                onAddNote={addNote}
+                onAdd={(title, day) => addTasks.mutate({ planId: plan.id, body: { title, day } })}
               />
             )}
           </div>
         ))}
       </div>
 
-      {open && (
+      {open && !noPhases && (
         <button
           type="button"
           onClick={addPhase}
@@ -187,7 +161,7 @@ function PhaseHeader({
   onChange,
   onDelete,
 }: {
-  group: SessionGroup
+  group: TaskGroup
   editable: boolean
   /** Only the fields edited, applied to the latest copy of this phase. */
   onChange: (id: string, change: Partial<PlanPhase>) => void
@@ -254,7 +228,7 @@ function PhaseHeader({
         <button
           type="button"
           aria-label={`Delete phase ${phase.name}`}
-          title="Delete phase (its sessions stay)"
+          title="Delete phase (its tasks stay)"
           onClick={() => onDelete(phase.id)}
           className={HOVER_ACTION}
         >
@@ -262,27 +236,6 @@ function PhaseHeader({
         </button>
       )}
     </div>
-  )
-}
-
-function NoteLine({
-  note,
-  editable,
-  onSave,
-}: {
-  note: DayNote
-  editable: boolean
-  onSave: (text: string) => void
-}) {
-  if (!editable) return <p className="px-1 text-sm italic text-ink-muted">{note.text}</p>
-  return (
-    <InlineText
-      value={note.text}
-      onCommit={onSave}
-      ariaLabel={`Note on ${note.day}`}
-      allowEmpty
-      className="text-sm italic text-ink-muted"
-    />
   )
 }
 
@@ -305,6 +258,7 @@ function TaskRow({
   const done = task.state === 'done'
   const skipped = task.state === 'skipped'
   const slot = formatSlot(task)
+  const editable = open && !done
 
   return (
     <div className="group">
@@ -324,7 +278,7 @@ function TaskRow({
                 <InlineText
                   value={task.title}
                   onCommit={(title) => onPatch({ title })}
-                  ariaLabel="Session title"
+                  ariaLabel="Task title"
                   className={`text-sm font-medium ${skipped ? 'text-ink-faint line-through' : 'text-ink'}`}
                 />
               ) : (
@@ -342,43 +296,28 @@ function TaskRow({
             <InlineText
               value={task.notes}
               onCommit={(notes) => onPatch({ notes })}
-              ariaLabel={`Notes for ${task.title}`}
-              placeholder="Add a note"
+              ariaLabel={`Details of ${task.title}`}
+              placeholder="Add details"
               allowEmpty
               className="text-xs text-ink-muted placeholder:text-transparent group-hover:placeholder:text-ink-faint"
             />
           ) : (
             task.notes && <p className="truncate px-1 text-xs text-ink-muted">{task.notes}</p>
           )}
-          {done && (
-            <div className="flex items-center gap-1 px-1 text-xs">
-              <span className="shrink-0 text-ink-faint">Result</span>
-              <InlineText
-                value={task.result}
-                onCommit={(result) => onPatch({ result })}
-                ariaLabel={`Result of ${task.title}`}
-                placeholder="Add result"
-                allowEmpty
-                className="text-xs text-ink"
-              />
-            </div>
-          )}
         </div>
         <div className="col-start-2 flex items-center justify-between gap-2 sm:contents">
           <button
             type="button"
-            disabled={!open || done}
+            disabled={!editable}
             onClick={() => setEditingSlot((v) => !v)}
             aria-label={`Day and time of ${task.title}`}
-            title={task.on_calendar ? 'On your calendar' : 'Not on your calendar yet'}
-            className={`mt-0.5 rounded-[6px] px-1 py-0.5 text-right text-xs tabular-nums transition-colors enabled:hover:bg-[var(--pale)]/60 ${
-              task.on_calendar ? 'text-ink' : 'text-ink-faint'
-            }`}
+            title={task.day ? undefined : 'No day, so not on your calendar'}
+            className="mt-0.5 rounded-[6px] px-1 py-0.5 text-right text-xs tabular-nums text-ink transition-colors enabled:hover:bg-[var(--pale)]/60"
           >
-            {slot || (open && !done ? 'Set time' : '')}
+            {slot || (editable ? <span className="text-ink-faint">{task.day ? 'Set time' : 'Set day'}</span> : '')}
           </button>
           <div className="mt-0.5 flex items-center justify-end gap-0.5">
-            {open && !done && (
+            {editable && (
               <button
                 type="button"
                 disabled={pending}
@@ -417,6 +356,8 @@ function TaskRow({
   )
 }
 
+/** Day, time and length together. The day is the task's When and its Due, so
+ *  changing it moves the task on the calendar; emptying it takes it off. */
 function SlotEditor({
   task,
   onSave,
@@ -446,7 +387,15 @@ function SlotEditor({
       style={{ background: wash('var(--pale)', 40) }}
     >
       <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label="Day" className={`${INPUT} py-1 text-xs`} />
-      <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" className={`${INPUT} py-1 text-xs`} />
+      <input
+        type="time"
+        value={day ? time : ''}
+        disabled={!day}
+        onChange={(e) => setTime(e.target.value)}
+        aria-label="Time"
+        title={day ? undefined : 'Pick a day first'}
+        className={`${INPUT} py-1 text-xs disabled:opacity-50`}
+      />
       <label className="flex items-center gap-1 text-xs text-ink-muted">
         <input
           type="number"
@@ -470,28 +419,32 @@ function SlotEditor({
   )
 }
 
+/** Adds a task to one phase, on a day inside it: by default the next free one. */
 function AddRow({
+  phase,
   defaultDay,
   pending,
-  onAddTask,
-  onAddNote,
+  onAdd,
 }: {
+  phase: PlanPhase
   defaultDay: string
   pending: boolean
-  onAddTask: (title: string, day: string) => void
-  onAddNote: (text: string, day: string) => void
+  onAdd: (title: string, day: string) => void
 }) {
   const [text, setText] = useState('')
-  const [day, setDay] = useState(defaultDay)
-  const [kind, setKind] = useState<'task' | 'note'>('task')
+  // Null until a day is picked: the row then follows the next free day as tasks
+  // are added.
+  const [picked, setPicked] = useState<string | null>(null)
+  const day = picked ?? defaultDay
+  const inPhase = day >= phase.start_date && day <= phase.end_date
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const value = text.trim()
-    if (!value || !day) return
-    if (kind === 'task') onAddTask(value, day)
-    else onAddNote(value, day)
+    if (!value || !inPhase) return
+    onAdd(value, day)
     setText('')
+    setPicked(null)
   }
 
   return (
@@ -503,34 +456,22 @@ function AddRow({
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={kind === 'task' ? 'Add a session, e.g. Easy run 8 km' : 'Add a note, e.g. Rest day'}
-          aria-label={kind === 'task' ? 'New session' : 'New note'}
+          placeholder="Add a task, e.g. Easy run 8 km"
+          aria-label={`New task in ${phase.name}`}
           className={`${INPUT} min-w-[12rem] flex-1 py-1`}
         />
         <input
           type="date"
           value={day}
-          onChange={(e) => setDay(e.target.value)}
-          aria-label="Day"
+          min={phase.start_date}
+          max={phase.end_date}
+          onChange={(e) => setPicked(e.target.value || null)}
+          aria-label={`Day of the new task in ${phase.name}`}
           className={`${INPUT} py-1 text-xs`}
         />
-        <div role="radiogroup" aria-label="Add as" className="flex rounded-[8px] border border-line p-0.5 text-xs">
-          {(['task', 'note'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="radio"
-              aria-checked={kind === k}
-              onClick={() => setKind(k)}
-              className={`rounded-[6px] px-2 py-0.5 ${kind === k ? 'bg-[var(--pale)] text-ink' : 'text-ink-muted'}`}
-            >
-              {k === 'task' ? 'Session' : 'Note'}
-            </button>
-          ))}
-        </div>
         <button
           type="submit"
-          disabled={pending || !text.trim() || !day}
+          disabled={pending || !text.trim() || !inPhase}
           className="rounded-[8px] bg-[var(--pale)] px-3 py-1 text-xs font-medium text-ink disabled:opacity-50"
         >
           Add

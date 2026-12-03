@@ -85,7 +85,7 @@ class TaskOut(BaseModel):
     updated_at: datetime
     sort_order: float
     custom_fields: dict[str, Any]
-    # Set for a session of a plan; managed through the plan, never here.
+    # Set for a task in a plan; managed through the plan, never here.
     plan_id: int | None = None
     # Set on an occurrence of a repeating series; see app.models.repeat.
     repeat_rule_id: int | None = None

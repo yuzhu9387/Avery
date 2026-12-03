@@ -62,7 +62,7 @@ Five nouns. Getting these straight makes everything else obvious.
 | **Event** | A block of time on the calendar — a meeting, a workout, a routine block, a mirrored Google / Lark event. Owns its title, category and notes, and can repeat. |
 | **Task** | A to-do with a checkbox. **When** (a planned date, optionally a time) puts it on the calendar: on the grid with a time, in the day's top strip without one. **Due** is the deadline and never decides where it shows. Can repeat. Tasks and events are peers — neither owns the other. |
 | **Rule** | A versioned ratio target — e.g. 6 : 3 : 1 across *Work & Study* / *Family care* / *Fitness*, with a tolerance. Editing a rule closes the old version and opens a new one, so old reports still mean what they meant. |
-| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and sessions, each of which is an ordinary task. Putting it on the calendar gives sessions a planned date and time; progress is read back from the tasks. A finished plan is an **accomplishment**, kept by year for the annual review. |
+| **Plan** | Goals (tagged level 1–3) carried from a draft to an accomplishment: success criteria, phases (named date ranges) and tasks, each an ordinary to-do whose day is its planned date and due date, so it is on the calendar from the start. Progress is read back from the tasks; a check-in log records workouts and weekly reviews. A finished plan is an **accomplishment**, kept by year for the annual review. |
 
 Events and tasks carry **categories** (tags) with colours, which is what the ratio maths groups on.
 A timed task counts toward the ratios as time, exactly as an event does.
@@ -208,24 +208,26 @@ Make the plan, execute it, look back — all by hand in the app, or drafted by C
 - **Goals** lead the page: one card per goal, tagged level 1, 2 or 3, dragged to reorder. Under them,
   **progress** (a done / missed bar with adherence and skips) sits next to the **success criteria**
   (sentences graded met / missed at the end).
-- **Sessions are tasks.** Each session you add is an ordinary to-do straight away, carrying the plan's
-  category and a plan chip on the Tasks page, grouped on the plan by optional **phases**
-  ("Base · 11/16–12/6 · build the habit") and day. A day can also hold a plain note ("Rest day").
-  Archiving a session on the Tasks page skips it in the plan.
-- **Put on calendar** lists the sessions not on the calendar yet, ticked from today on; the ticked
-  ones get a planned date and time (their own, or a default; with neither they sit at the top of
-  their day), so they show on the calendar like any task. The rest stay to-dos. Editing a session's
-  day, time or length moves it there; moving it on the calendar moves it in the plan; **Skip**
-  archives it, which takes it off the calendar.
-- **Progress** is read from the tasks: done, missed, skipped, adherence (done of what was
-  due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below). Finished sessions can
-  record a result ("21:40 · avg HR 152"), listed together so a series reads as a trend.
-- **Check-ins** end in a decision — keep going, adjust, drop — and freeze the numbers at that moment.
-  The section asks for one when a phase ends (weekly without phases).
+- **Phase first, then tasks.** A plan starts with a **phase** ("Base · 11/16–12/6 · build the
+  habit"); tasks are added inside a phase, on a day within it (the next free one by default). Each
+  task is an ordinary to-do straight away, carrying the plan's category and a plan chip on the Tasks
+  page.
+- **A task's day is its When and its Due.** Setting or moving a plan task's day writes both, so it is
+  on the calendar from the moment it has a day (at its time, or at the top of the day without one)
+  and never reads as overdue on a day it has left; moving it on the calendar moves its due date and
+  its place in the plan too. Clearing the day takes it off the calendar. **Skip** archives it, and
+  archiving it on the Tasks page skips it in the plan.
+- **Start plan** turns a draft into a running plan: from then on a task left undone past its day is
+  **missed**. **Progress** is read from the tasks: done, missed, skipped, adherence (done of what was
+  due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below).
+- **Check-ins** are a log of their own, apart from the tasks: **Log a workout** records what you did on
+  a day ("Easy run 8 km · 52:10 · avg HR 148"), and the **Weekly review** ends in a decision — keep
+  going, adjust, drop — and freezes the numbers at that moment. The section asks for a review when a
+  phase ends (weekly without phases).
 - **Finish** grades each criterion, records a retrospective, freezes the numbers and releases the
-  sessions that did not happen (archived, so off the to-do list and the calendar). **Reopen** brings
+  tasks that did not happen (archived, so off the to-do list and the calendar). **Reopen** brings
   them back where they were; **Log accomplishment** records something achieved without a plan in
-  Avery. A finished session is never changed or removed by anything a plan does.
+  Avery. A finished task is never changed or removed by anything a plan does.
 
 ### Accounts
 
@@ -353,7 +355,7 @@ you an Avery approval link, cancel it.
 | `avery_reports` | list, run, get, delete |
 | `avery_calendar` | week, month |
 | `avery_analytics` | evaluate |
-| `avery_plans` | list, get, create, update, delete, schedule, check_in, update_check_in, delete_check_in, finish, reopen |
+| `avery_plans` | list, get, create, update, delete, start, check_in (log or review), update_check_in, delete_check_in, finish, reopen |
 | `avery_plan_tasks` | create, update, delete |
 
 `avery_tasks` `fields` is read-only: it lists your non-hidden custom field definitions (id, name,
@@ -585,8 +587,8 @@ documents (`/.well-known/*`) sit outside `/api` and are on only when `PUBLIC_BAS
 | `/api/integrations` | Provider status, calendar authorize/disconnect, sync |
 | `/api/jobs` | Token-guarded roll-week / sweep-reminders for an external scheduler |
 | `/api/seed` | Idempotent per-user starter data |
-| `/api/plans` | CRUD + `/schedule`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/checkins` |
-| `/api/plan-tasks`, `/api/plan-checkins` | Update and delete one plan session (by task id) or check-in |
+| `/api/plans` | CRUD + `/start`, `/finish`, `/reopen`; `POST /{id}/tasks`, `POST /{id}/checkins` (a workout log or a weekly review) |
+| `/api/plan-tasks`, `/api/plan-checkins` | Update and delete one plan task (by task id) or check-in |
 
 Interactive docs at `http://127.0.0.1:8001/docs` while signed in.
 

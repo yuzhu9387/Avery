@@ -1,18 +1,17 @@
 import type { PlanPatch, TaskPatch } from '../api/plans'
-import type { DayNote, GoalLevel, Plan, PlanDetail, PlanPhase, PlanTask } from '../api/types'
+import type { GoalLevel, Plan, PlanDetail, PlanPhase, PlanTask } from '../api/types'
 import { formatDate } from './datetime'
 
 export interface DayGroup {
-  /** `null` for the sessions whose day was cleared elsewhere. */
+  /** `null` for the tasks with no day. */
   day: string | null
-  notes: DayNote[]
   tasks: PlanTask[]
 }
 
-export interface SessionGroup {
+export interface TaskGroup {
   /** A phase id, or 'other' / 'undated' / 'all'. Stable, for React keys. */
   key: string
-  /** `null` for sessions outside every phase, or for a plan with no phases. */
+  /** `null` for tasks outside every phase, or for a plan with no phases. */
   phase: PlanPhase | null
   days: DayGroup[]
   done: number
@@ -20,27 +19,25 @@ export interface SessionGroup {
 }
 
 function byStartThenId(a: PlanTask, b: PlanTask): number {
-  if (a.effective_start !== b.effective_start) {
-    if (a.effective_start === null) return 1
-    if (b.effective_start === null) return -1
-    return a.effective_start < b.effective_start ? -1 : 1
+  if (a.start !== b.start) {
+    if (a.start === null) return 1
+    if (b.start === null) return -1
+    return a.start < b.start ? -1 : 1
   }
   return a.id - b.id
 }
 
-function toGroup(key: string, phase: PlanPhase | null, tasks: PlanTask[], notes: DayNote[]): SessionGroup {
+function toGroup(key: string, phase: PlanPhase | null, tasks: PlanTask[]): TaskGroup {
   const byDay = new Map<string, DayGroup>()
-  const dayOf = (day: string | null) => {
-    const k = day ?? ''
+  for (const t of tasks) {
+    const k = t.day ?? ''
     let group = byDay.get(k)
     if (!group) {
-      group = { day, notes: [], tasks: [] }
+      group = { day: t.day, tasks: [] }
       byDay.set(k, group)
     }
-    return group
+    group.tasks.push(t)
   }
-  for (const n of notes) dayOf(n.day).notes.push(n)
-  for (const t of tasks) dayOf(t.effective_day).tasks.push(t)
   const days = [...byDay.values()].sort((a, b) => ((a.day ?? '') < (b.day ?? '') ? -1 : 1))
   for (const d of days) d.tasks.sort(byStartThenId)
   const counted = tasks.filter((t) => t.state !== 'skipped')
@@ -56,65 +53,49 @@ function toGroup(key: string, phase: PlanPhase | null, tasks: PlanTask[], notes:
 const inside = (day: string | null, phase: PlanPhase) =>
   day !== null && day >= phase.start_date && day <= phase.end_date
 
-/** Sessions and day notes under their phases, by the day each actually sits on (a
- *  session moved on the calendar moves here too). Every phase appears, even an
- *  empty one, so there is somewhere to add the first session; dated sessions in no
- *  phase come next, undated ones last. */
-export function groupSessions(tasks: PlanTask[], phases: PlanPhase[], notes: DayNote[]): SessionGroup[] {
-  const dated = tasks.filter((t) => t.effective_day !== null)
-  const undated = tasks.filter((t) => t.effective_day === null)
-  const groups: SessionGroup[] = []
+/** Tasks under their phases, by the day each sits on (a task moved on the
+ *  calendar moves here too). Every phase appears, even an empty one, since tasks
+ *  are added inside a phase; dated tasks in no phase come next, undated ones last.
+ *  A plan with no phases has one plain group of whatever tasks it already has. */
+export function groupTasks(tasks: PlanTask[], phases: PlanPhase[]): TaskGroup[] {
+  const dated = tasks.filter((t) => t.day !== null)
+  const undated = tasks.filter((t) => t.day === null)
+  const groups: TaskGroup[] = []
   if (phases.length === 0) {
-    if (dated.length > 0 || notes.length > 0) groups.push(toGroup('all', null, dated, notes))
+    if (dated.length > 0) groups.push(toGroup('all', null, dated))
   } else {
     const ordered = [...phases].sort((a, b) => (a.start_date < b.start_date ? -1 : 1))
-    for (const p of ordered) {
-      groups.push(
-        toGroup(
-          p.id,
-          p,
-          dated.filter((t) => inside(t.effective_day, p)),
-          notes.filter((n) => inside(n.day, p)),
-        ),
-      )
-    }
-    const claimed = (day: string | null) => ordered.some((p) => inside(day, p))
-    const restTasks = dated.filter((t) => !claimed(t.effective_day))
-    const restNotes = notes.filter((n) => !claimed(n.day))
-    if (restTasks.length > 0 || restNotes.length > 0) groups.push(toGroup('other', null, restTasks, restNotes))
+    for (const p of ordered) groups.push(toGroup(p.id, p, dated.filter((t) => inside(t.day, p))))
+    const rest = dated.filter((t) => !ordered.some((p) => inside(t.day, p)))
+    if (rest.length > 0) groups.push(toGroup('other', null, rest))
   }
-  if (undated.length > 0) groups.push(toGroup('undated', null, undated, []))
+  if (undated.length > 0) groups.push(toGroup('undated', null, undated))
   return groups
 }
 
-export interface SchedulableRow {
-  task: PlanTask
-  /** Ticked by default: today or later. Placed with a time, a past session counts as time spent. */
-  checked: boolean
-}
-
-/** What Put on calendar can place — the server's rule: not on the calendar yet,
- *  not done, not skipped, and a day to put it on. */
-export function schedulable(tasks: PlanTask[], today: string): SchedulableRow[] {
-  return tasks
-    .filter((t) => !t.on_calendar && t.state !== 'done' && t.state !== 'skipped' && t.day !== null)
-    .sort((a, b) => (a.day! < b.day! ? -1 : a.day! > b.day! ? 1 : a.id - b.id))
-    .map((t) => ({ task: t, checked: t.day! >= today }))
+/** Where the phase's add row starts: the first day in the phase with no task on
+ *  it (skipped ones leave their day free), from today on while the phase is
+ *  under way. A phase with every day taken offers that first day again. */
+export function nextFreeDay(phase: PlanPhase, tasks: PlanTask[], today: string): string {
+  const taken = new Set(tasks.filter((t) => t.state !== 'skipped' && t.day !== null).map((t) => t.day))
+  const from = today > phase.start_date && today <= phase.end_date ? today : phase.start_date
+  for (let day = from; day <= phase.end_date; day = nextDay(day)) {
+    if (!taken.has(day)) return day
+  }
+  return from
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16)
 
-/** "06:30–07:26" where it sits; before that, its time or length alone. */
+/** "06:30–07:26" where it sits; without a time, its length alone. */
 export function formatSlot(task: PlanTask): string {
-  if (task.effective_start && task.effective_end) {
-    return `${hhmm(task.effective_start)}–${hhmm(task.effective_end)}`
-  }
-  if (task.time) return task.time.slice(0, 5)
+  if (task.start && task.end) return `${hhmm(task.start)}–${hhmm(task.end)}`
   if (task.minutes) return `${task.minutes} min`
   return ''
 }
 
 export interface SlotDraft {
+  /** "YYYY-MM-DD", or '' for none. */
   day: string
   /** "HH:MM", or '' for none. */
   time: string
@@ -122,9 +103,8 @@ export interface SlotDraft {
   minutes: string
 }
 
-/** A session's day, time and length as the plan holds them — for a session on
- *  the calendar, where it actually sits there (moving it on the calendar moves it
- *  here too). */
+/** A task's day, time and length as they are — where it sits on the calendar
+ *  (moving it there moves it here too). */
 export function slotDraft(task: PlanTask): SlotDraft {
   return {
     day: task.day ?? '',
@@ -134,12 +114,13 @@ export function slotDraft(task: PlanTask): SlotDraft {
 }
 
 /** Only what the editor changed, compared against what it showed, so a length
- *  nobody touched is never written. */
+ *  nobody touched is never written. An emptied day takes the task off the
+ *  calendar; the server clears its time with it. */
 export function slotPatch(task: PlanTask, draft: SlotDraft): TaskPatch {
   const shown = slotDraft(task)
   const patch: TaskPatch = {}
-  if (draft.day && draft.day !== shown.day) patch.day = draft.day
-  if (draft.time !== shown.time) patch.time = draft.time ? `${draft.time}:00` : null
+  if (draft.day !== shown.day) patch.day = draft.day || null
+  if (draft.day && draft.time !== shown.time) patch.time = draft.time ? `${draft.time}:00` : null
   if (draft.minutes.trim() !== shown.minutes) patch.minutes = draft.minutes.trim() ? Number(draft.minutes) : null
   return patch
 }
@@ -154,31 +135,30 @@ const newId = () => `new-${Date.now().toString(36)}-${fresh++}`
  *  on stale data. */
 export function applyPlanPatch<P extends Plan>(plan: P, body: PlanPatch): P {
   const next: P = { ...plan }
-  const { goals, criteria, phases, day_notes, ...rest } = body
+  const { goals, criteria, phases, ...rest } = body
   Object.assign(next, rest)
   if (goals) next.goals = goals.map((g) => ({ ...g, id: g.id || newId() }))
   if (criteria) {
     next.criteria = criteria.map((c) => ({ result: null, actual: '', ...c, id: c.id || newId() }))
   }
   if (phases) next.phases = phases.map((p) => ({ ...p, id: p.id || newId() }))
-  if (day_notes) next.day_notes = day_notes.map((n) => ({ ...n, id: n.id || newId() }))
   return next
 }
 
-/** What deleting the plan does to its sessions, for the confirmation. A
- *  finished plan's sessions were settled when it closed. */
+/** What deleting the plan does to its tasks, for the confirmation. A finished
+ *  plan's tasks were settled when it closed. */
 export function deleteSummary(plan: PlanDetail): string {
   const keeping = plan.tasks.filter((t) => t.state === 'done').length
   const kept =
     keeping === 0
       ? ''
-      : `${keeping} completed ${keeping === 1 ? 'session stays as an ordinary to-do' : 'sessions stay as ordinary to-dos'}.`
+      : `${keeping} completed ${keeping === 1 ? 'task stays as an ordinary to-do' : 'tasks stay as ordinary to-dos'}.`
   if (plan.status === 'done') return [kept, 'Nothing else changes.'].filter(Boolean).join(' ')
   const leaving = plan.tasks.filter((t) => t.state !== 'done' && t.state !== 'skipped').length
   const off =
     leaving === 0
       ? 'Nothing comes off your calendar.'
-      : `${leaving} ${leaving === 1 ? 'session that has not happened comes' : 'sessions that have not happened come'} off your calendar and to-do list.`
+      : `${leaving} ${leaving === 1 ? 'task that has not happened comes' : 'tasks that have not happened come'} off your calendar and to-do list.`
   return [off, kept].filter(Boolean).join(' ')
 }
 
@@ -226,7 +206,7 @@ function parseDay(day: string): Date {
   return new Date(y, m - 1, d)
 }
 
-/** Done and total sessions in the Monday-to-Sunday week holding `day`. */
+/** Done and total tasks in the Monday-to-Sunday week holding `day`. */
 export function weekProgress(tasks: PlanTask[], day: string): { done: number; total: number } {
   const date = parseDay(day)
   const monday = new Date(date)
@@ -234,9 +214,7 @@ export function weekProgress(tasks: PlanTask[], day: string): { done: number; to
   const sunday = new Date(monday)
   sunday.setDate(monday.getDate() + 6)
   const [from, to] = [formatDate(monday), formatDate(sunday)]
-  const inWeek = tasks.filter(
-    (t) => t.state !== 'skipped' && t.effective_day !== null && t.effective_day >= from && t.effective_day <= to,
-  )
+  const inWeek = tasks.filter((t) => t.state !== 'skipped' && t.day !== null && t.day >= from && t.day <= to)
   return { done: inWeek.filter((t) => t.state === 'done').length, total: inWeek.length }
 }
 

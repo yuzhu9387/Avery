@@ -31,7 +31,7 @@ export interface Task {
   updated_at: string
   sort_order: number
   custom_fields: Record<string, CustomFieldValue>
-  /** Set when the task is a session of a plan. */
+  /** Set when the task is part of a plan; its day is then both When and Due. */
   plan_id?: number | null
   /** Set on an occurrence of a repeating series (the rule, and the day it was made
    *  for); `repeat_detached` once it was edited on its own. */
@@ -447,9 +447,14 @@ export interface ReplaceBlocksResult {
 
 export type PlanStatus = 'draft' | 'active' | 'done'
 export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
-export type SessionState = 'done' | 'skipped' | 'missed' | 'scheduled' | 'planned'
+/** A plan task that is not done or skipped is missed once its day has passed in
+ *  a started plan, and simply planned otherwise. */
+export type PlanTaskState = 'done' | 'skipped' | 'missed' | 'planned'
 export type Health = 'on_track' | 'at_risk' | 'off_track'
 export type CheckinDecision = 'continue' | 'adjust' | 'drop'
+/** `log`: a dated record of a workout or what happened that day. `review`: the
+ *  weekly review, with a decision and the numbers frozen in. */
+export type CheckinKind = 'log' | 'review'
 export type GoalLevel = 1 | 2 | 3
 
 export interface PlanGoal {
@@ -474,13 +479,6 @@ export interface PlanPhase {
   end_date: string
 }
 
-/** A line of text on a day that is not a task — "Rest day". */
-export interface DayNote {
-  id: string
-  day: string
-  text: string
-}
-
 /** Counts over the plan's tasks; skipped ones are in no denominator. */
 export interface PlanProgress {
   total: number
@@ -496,26 +494,21 @@ export interface PlanProgress {
   current_phase_id: string | null
 }
 
-/** A plan session: an ordinary task, as the plan sees it. `id` is the task id. */
+/** A plan task: an ordinary task, as the plan sees it. `id` is the task id. */
 export interface PlanTask {
   id: number
   plan_id: number
   title: string
   notes: string
-  /** The day it sits on: its planned date once on the calendar, its due date before. */
+  /** Its day: the task's planned date and due date, kept together. null = undated. */
   day: string | null
-  /** "HH:MM:SS": its planned time once on the calendar, the time the plan holds before. */
+  /** "HH:MM:SS": its planned time. */
   time: string | null
   minutes: number | null
-  result: string
-  /** Has a planned date and is not archived, so the calendar shows it. */
-  on_calendar: boolean
-  state: SessionState
-  /** Same as `day`; with `effective_start`/`effective_end`, the slot it occupies
-   *  (before it is placed, using the plan's default time). */
-  effective_day: string | null
-  effective_start: string | null
-  effective_end: string | null
+  state: PlanTaskState
+  /** The slot it takes on the calendar, when it has a day and a time. */
+  start: string | null
+  end: string | null
   completed_at: string | null
 }
 
@@ -532,10 +525,13 @@ export interface PlanSnapshot {
 export interface PlanCheckin {
   id: number
   plan_id: number
+  kind: CheckinKind
   day: string
   note: string
-  decision: CheckinDecision
-  snapshot: PlanSnapshot
+  /** A weekly review's decision; null on a log entry. */
+  decision: CheckinDecision | null
+  /** A weekly review's numbers when it was made; empty on a log entry. */
+  snapshot: Partial<PlanSnapshot>
   created_at: string
 }
 
@@ -549,12 +545,9 @@ export interface Plan {
   end_date: string | null
   closed_on: string | null
   tag_ids: number[]
-  default_start_time: string | null
-  default_minutes: number | null
   goals: PlanGoal[]
   criteria: PlanCriterion[]
   phases: PlanPhase[]
-  day_notes: DayNote[]
   retro: string
   /** The numbers frozen at finish. */
   final: PlanSnapshot | null

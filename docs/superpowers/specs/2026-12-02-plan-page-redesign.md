@@ -4,6 +4,10 @@ Supersedes parts of `2026-12-01-plan-page-design.md` (the PR #2 design): the
 session model, the plan's goal fields, Shift, and the plan page layout. What is
 not mentioned here is unchanged.
 
+> **Simplified (2026-12-02)** — the section of that name at the end of this
+> document replaces sessions, day notes, results, Put on calendar and the
+> check-in model described below. Where they disagree, it wins.
+
 ## Why
 
 The first plan page works but reads as a form: a header of buttons, an Edit
@@ -249,3 +253,78 @@ LOOKING BACK (finished plans)
   drafts keeps its per-session times until it is put on the calendar.
 - Phase-scoped scheduling is gone; the checklist covers it.
 - Item labels (Easy / Long chips) are gone; titles carry that.
+
+## Simplified (2026-12-02)
+
+The owner found the page confusing: what is a session next to a task, why add
+tasks before phases, why does a task have both a When and a Due (a task with
+only a Due is not on the calendar), and check-in notes should be their own
+section, not mixed with tasks. So the plan reuses the task as it is and drops
+everything that existed only to bridge the two.
+
+**A. Sessions are tasks, in name too.** Every user-facing "session" says
+"task": the plan page and Plans list, MCP descriptions, API errors ("a task
+needs a title"). `SessionList` is `PlanTaskList`, `groupSessions` is
+`groupTasks`. A task's notes field reads "Add details", so it is not mistaken
+for a check-in.
+
+**B. Phase first, then tasks.** An open plan with no phases shows "Add a phase
+to start — e.g. Base, Build, Taper" with the Add phase button. Tasks are added
+only inside a phase: each phase ends with an add row whose day is bounded to
+the phase and defaults to its next free day (from today on while it runs). The
+add row adds tasks only. Membership stays date-based (no `phase_id`); tasks
+outside every phase still show under "Other dates" / "No date", with no add
+row.
+
+**C. A plan task's day is its When and its Due.**
+
+- Its day is written to `planned_date` and `due_date` together, its time to
+  `planned_time`, its minutes to `est_minutes`; clearing the day clears both
+  and the time. Adding tasks does the same, so a task with a day is on the
+  calendar at once (at the top of its day without a time).
+- The general task update keeps them in step: when a task with a `plan_id` gets
+  a new `planned_date` and the same update does not set `due_date`, the due
+  date follows (also for re-plan). Dragging it on the calendar never leaves it
+  overdue on a day it has left.
+- Gone: `tasks.plan_time`, `plans.default_start_time`, `plans.default_minutes`,
+  the Put-on-calendar dialog, `POST /api/plans/{id}/schedule`, the MCP
+  schedule action, and `on_calendar` / `scheduled` / `effective_*`. A task in
+  a payload is `id, plan_id, title, notes, day, time, minutes, state, start,
+  end, completed_at`; `day` is the planned date (the due date if that is all it
+  has).
+- State: done, skipped, missed (not done or skipped, its day past, in an active
+  or finished plan), else planned. Progress numbers are unchanged.
+- `POST /api/plans/{id}/start` turns a draft active (409 otherwise); it is the
+  draft's primary action on the page. Finish stays for active plans. Reopen
+  makes a plan with tasks active, one without (a logged accomplishment) a
+  draft. Delete returns `{tasks_archived}`.
+- `plan_calendar` is `plan_tasks`: edit, skip (archive), remove, retag, finish
+  (release), reopen, delete — all task edits.
+
+**D. Check-ins are their own log.** `plan_checkins.kind` is `log` or `review`
+(not null, default `review`), and `decision` is nullable.
+
+- `log`: a dated free-text record of a workout or of what happened that day.
+  Needs a note; no decision; snapshot `{}`.
+- `review`: the weekly review — note, a required decision (continue / adjust /
+  drop) and frozen numbers. A drop still goes on to Finish. Only a review
+  answers a due check-in.
+- An entry's day, note (and a review's decision) can be edited.
+- One "Check-ins" section, apart from the task list, newest first, each entry
+  labelled Log or Weekly review, with "Log a workout" and "Weekly review"
+  buttons; the check-in-due prompt opens a weekly review. Shown for active and
+  finished plans, and for a draft that already has entries.
+- Gone with notes in the task list: `plans.day_notes` (note lines and the
+  Task/Note toggle), `tasks.result` (the inline Result) and the Results list.
+  Workout results go in log entries.
+
+**E. Migration.** `a7d3e9c15b24` (never shipped) is rewritten in place, still
+revising `f7c2a9e4b1d8`: `tasks` gains only `plan_id`; `plans` has no
+`day_notes` / `default_*`; `plan_checkins` has `kind` and a nullable
+`decision`.
+
+**F. MCP.** Still 13 tools. `avery_plans`: list, get, create, update, delete,
+start, check_in (`kind` log or review; a log takes a note and no decision),
+update_check_in (note, decision, day), delete_check_in, finish, reopen; no
+`day_notes`, `default_*` or `task_ids`. `avery_plan_tasks`: create, update,
+delete; no `result`; `day` sets planned and due together and can be cleared.

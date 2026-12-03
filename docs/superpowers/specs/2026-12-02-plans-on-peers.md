@@ -5,6 +5,9 @@ Ports `2026-12-02-plan-page-redesign.md` onto
 which the owner chose to land first. Everything in the redesign that is not
 about calendar cards is unchanged.
 
+> **Simplified (2026-12-02)** — see the section of that name at the end. It
+> replaces the two-stage model below (before and after Put on calendar).
+
 ## What changes
 
 The peers model removes task cards. A task is on the calendar when it has a
@@ -72,3 +75,29 @@ series' missed occurrences, with one entry per plan on today.
 - MCP descriptions say "planned date and time" instead of "calendar card".
 - The plan page toggles completion through the task, and the Put on calendar
   dialog says that sessions without a time go to the top of their day.
+
+## Simplified (2026-12-02)
+
+The two stages above are gone: a plan task (no longer called a session) is on
+the calendar from the moment it has a day. The full change is in the
+"Simplified (2026-12-02)" section of `2026-12-02-plan-page-redesign.md`; for
+this document it means:
+
+| Plan task value | Where it lives |
+|---|---|
+| day | `planned_date` **and** `due_date`, written together (cleared together) |
+| time | `planned_time` |
+| minutes | `est_minutes` |
+
+- `tasks.plan_time` is dropped; so are `plans.default_start_time` and
+  `default_minutes`, Put on calendar (`POST /api/plans/{id}/schedule`, the
+  dialog, the MCP action) and `on_calendar`. The plans migration adds only
+  `tasks.plan_id`.
+- Moving a plan task on the calendar (a task update that sets `planned_date`
+  without `due_date`) moves its due date too, so it never reads as past due
+  on a day it has left. Re-plan does the same.
+- State: done → skipped → missed → planned; "scheduled" is gone. The day is
+  the planned date (the due date only if that is all a task has).
+- A draft becomes active through `POST /api/plans/{id}/start` instead of by
+  placing its first task. Reopen makes a plan with tasks active.
+- Missed plan tasks still stay on their own days in the week view.

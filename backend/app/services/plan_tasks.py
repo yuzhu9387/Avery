@@ -1,15 +1,10 @@
-"""Where a plan meets the to-do list and the calendar.
+"""What a plan does to its tasks: edit, skip, remove and recategorize them, and
+release or restore them when the plan finishes, reopens or is deleted.
 
-A session is an ordinary task. It is on the calendar when it has a planned date
-(and on the time grid when it also has a planned time); an archived task is not
-shown there. So placing, moving, skipping and releasing sessions are all task
-edits, made through `task_service` — nothing here creates, moves or deletes an
-event. See docs/superpowers/specs/2026-12-02-plans-on-peers.md.
-
-Before a session is placed its day is the task's due date and its time is
-`task.plan_time`; Put on calendar moves them to its planned date and time and
-clears the due date, so a session later moved on the calendar never reads as
-past due on a day it has left.
+A plan task is an ordinary task. It is on the calendar when it has a day (its
+planned date, kept equal to its due date), and an archived task is shown
+nowhere. So every change here is a task edit made through `task_service` —
+nothing creates, moves or deletes an event.
 """
 
 from datetime import date, datetime
@@ -19,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Plan, Task
 from app.models.plan import PlanOutcome, PlanStatus
 from app.models.task import TaskStatus
-from app.schemas.plan import FinishIn, PlanTaskUpdate, ScheduleIn
+from app.schemas.plan import FinishIn, PlanTaskUpdate
 from app.schemas.task import TaskUpdate
 from app.services import plan_progress
 from app.services import tasks as task_service
@@ -28,12 +23,10 @@ from app.services.plans import (
     PlanClosed,
     compute_progress,
     is_archived_undone,
-    is_placed,
     list_plan_tasks,
     load_facts,
     require_open,
-    session_day,
-    session_time,
+    task_day,
 )
 
 
@@ -41,14 +34,14 @@ from app.services.plans import (
 
 
 async def let_go(session: AsyncSession, task: Task, user_id: int) -> bool:
-    """Take a session off the calendar and the to-do list: archive it. Returns
+    """Take a task off the calendar and the to-do list: archive it. Returns
     whether it was archived now.
 
     One rule for Skip, remove, Finish and plan delete. A done task is the record
-    that the session happened and is never touched. An archived task leaves the
-    calendar by itself and keeps its planned date, so Unskip or Reopen puts it
-    back where it was. It stays linked to its plan; callers that remove it from
-    the plan clear `plan_id` themselves.
+    that it happened and is never touched. An archived task leaves the calendar
+    by itself and keeps its day, so Unskip or Reopen puts it back where it was.
+    It stays linked to its plan; callers that remove it from the plan clear
+    `plan_id` themselves.
     """
     if task.completed_at is not None or task.status == TaskStatus.ARCHIVED:
         return False
@@ -59,18 +52,17 @@ async def let_go(session: AsyncSession, task: Task, user_id: int) -> bool:
 # ------------------------------------------------------------- editing a task
 
 
-_TIME_FIELDS = frozenset({"day", "time", "minutes"})
+_DAY_FIELDS = frozenset({"day", "time", "minutes"})
 
 
-def _shown(task: Task, plan: Plan, key: str):
+def _shown(task: Task, key: str):
     """The value the plan page shows, which an edit is compared against."""
     return {
         "title": task.name,
         "notes": task.notes,
-        "day": session_day(task),
-        "time": session_time(task, plan),
+        "day": task_day(task),
+        "time": task.planned_time,
         "minutes": task.est_minutes,
-        "result": task.result,
         "skipped": is_archived_undone(task),
     }[key]
 
@@ -78,39 +70,41 @@ def _shown(task: Task, plan: Plan, key: str):
 async def edit_task(
     session: AsyncSession, task: Task, plan: Plan, data: PlanTaskUpdate, user_id: int
 ) -> Task:
+    """Title and notes are the task's own. A new day is written to its planned date
+    and its due date together; a time to its planned time (a time needs a day,
+    and clearing the day clears the time); minutes to its length."""
     fields = data.model_dump(exclude_unset=True)
-    changed = {key for key, value in fields.items() if _shown(task, plan, key) != value}
+    changed = {key for key, value in fields.items() if _shown(task, key) != value}
 
     # Everything that can refuse the edit, before anything is written.
-    if plan.status == PlanStatus.DONE and changed - {"result"}:
+    if plan.status == PlanStatus.DONE and changed:
         raise PlanClosed()
     done = task.completed_at is not None
-    if done and changed & _TIME_FIELDS:
-        raise InvalidPlan("a finished session's time is fixed")
+    if done and changed & _DAY_FIELDS:
+        raise InvalidPlan("a finished task's day and time are fixed")
     if done and "skipped" in changed:
-        raise InvalidPlan("a finished session cannot be skipped")
+        raise InvalidPlan("a finished task cannot be skipped")
+    day = fields["day"] if "day" in changed else task_day(task)
+    start = fields["time"] if "time" in changed else task.planned_time
+    if day is None and start is not None:
+        if "time" in changed:
+            raise InvalidPlan("give the task a day before a time")
+        start = None
 
-    placed = is_placed(task)
     task_fields = {}
     if "title" in changed:
         task_fields["name"] = fields["title"]
     if "notes" in changed:
         task_fields["notes"] = fields["notes"]
     if "day" in changed:
-        task_fields["planned_date" if placed else "due_date"] = fields["day"]
-    if "time" in changed and placed:
-        task_fields["planned_time"] = fields["time"]
+        # One day for the calendar and the deadline.
+        task_fields.update(planned_date=day, due_date=day, planned_time=start)
+    elif "time" in changed:
+        task_fields.update(planned_date=day, planned_time=start)
     if "minutes" in changed:
         task_fields["est_minutes"] = fields["minutes"]
     if task_fields:
         task = await task_service.update_task(session, task.id, TaskUpdate(**task_fields), user_id)
-
-    if "time" in changed:
-        # Kept on the plan's side too, so a session taken off the calendar
-        # elsewhere still has the time the plan last gave it.
-        task.plan_time = fields["time"]
-    if "result" in changed:
-        task.result = fields["result"]
 
     if "skipped" in changed:
         if fields["skipped"]:
@@ -127,7 +121,7 @@ async def edit_task(
 
 
 async def remove_task(session: AsyncSession, task: Task, plan: Plan, user_id: int) -> None:
-    """Take a session out of the plan. One that happened stays on the Tasks page as
+    """Take a task out of the plan. One that happened stays on the Tasks page as
     an ordinary completed task; one that did not is let go of first."""
     require_open(plan)
     await let_go(session, task, user_id)
@@ -138,8 +132,8 @@ async def remove_task(session: AsyncSession, task: Task, plan: Plan, user_id: in
 
 
 async def retag(session: AsyncSession, plan: Plan, user_id: int) -> None:
-    """Carry a new category to every session that has not happened. Done tasks
-    keep theirs: they are history."""
+    """Carry a new category to every task that has not happened. Done tasks keep
+    theirs: they are history."""
     for task in await list_plan_tasks(session, plan):
         if task.completed_at is None and task.tag_ids != plan.tag_ids:
             await task_service.update_task(
@@ -147,76 +141,12 @@ async def retag(session: AsyncSession, plan: Plan, user_id: int) -> None:
             )
 
 
-# ------------------------------------------------------------------ schedule
-
-
-async def schedule(session: AsyncSession, plan: Plan, data: ScheduleIn) -> int:
-    """Put sessions on the calendar by giving them a planned date. Returns how
-    many were placed.
-
-    Idempotent: a session already on the calendar, done or skipped is left alone.
-    One with no time of its own and no default time goes to the top of its day.
-    """
-    require_open(plan)
-    tasks = await list_plan_tasks(session, plan)
-    if data.task_ids is not None:
-        foreign = sorted(set(data.task_ids) - {task.id for task in tasks})
-        if foreign:
-            raise InvalidPlan(f"tasks not in this plan: {foreign}")
-
-    fields = data.model_dump(exclude_unset=True)
-    default_start = fields.get("default_start_time", plan.default_start_time)
-    default_minutes = fields.get("default_minutes", plan.default_minutes)
-    if "default_start_time" in fields or "default_minutes" in fields:
-        plan.default_start_time = default_start
-        plan.default_minutes = default_minutes
-
-    today = date.today()
-    eligible = [
-        task
-        for task in tasks
-        if task.completed_at is None
-        and not is_archived_undone(task)
-        and not is_placed(task)
-        and task.due_date is not None
-    ]
-    if data.task_ids is not None:
-        wanted = set(data.task_ids)
-        todo = [task for task in eligible if task.id in wanted]
-    else:
-        # Sessions already past are placed only when asked for by name: a timed
-        # one would count as time spent in that past week.
-        todo = [task for task in eligible if task.due_date >= today]
-
-    for task in todo:
-        await task_service.update_task(
-            session,
-            task.id,
-            TaskUpdate(
-                planned_date=task.due_date,
-                planned_time=task.plan_time or default_start,
-                est_minutes=task.est_minutes or default_minutes,
-                # From here the planned date is the session's day. A due date left
-                # behind would read as past due once the session is moved.
-                due_date=None,
-            ),
-            plan.user_id,
-        )
-
-    if todo and plan.status == PlanStatus.DRAFT:
-        plan.status = PlanStatus.ACTIVE
-    plan.updated_at = datetime.now()
-    await session.commit()
-    await session.refresh(plan)
-    return len(todo)
-
-
 # ------------------------------------------------------ finish, reopen, delete
 
 
 async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
     """Close the plan: grade its criteria, freeze its numbers, and release every
-    session that did not happen so no overdue to-dos are left behind."""
+    task that did not happen so no overdue to-dos are left behind."""
     require_open(plan)
     known = {c["id"] for c in plan.criteria}
     graded = {grade.id: grade for grade in data.criteria}
@@ -267,8 +197,9 @@ async def finish(session: AsyncSession, plan: Plan, data: FinishIn) -> None:
 
 
 async def reopen(session: AsyncSession, plan: Plan) -> None:
-    """Undo a finish: the sessions it released come back as to-dos, on the
-    calendar where they were planned."""
+    """Undo a finish: the tasks it released come back as to-dos, on their days.
+    A plan with tasks runs again; one without (a logged accomplishment) goes
+    back to being a draft."""
     if plan.status != PlanStatus.DONE:
         raise InvalidPlan("only a finished plan can be reopened")
     released = set((plan.final or {}).get("released_ids", []))
@@ -278,7 +209,7 @@ async def reopen(session: AsyncSession, plan: Plan) -> None:
             await task_service.update_task(
                 session, task.id, TaskUpdate(status=TaskStatus.TODO), plan.user_id
             )
-    plan.status = PlanStatus.ACTIVE if any(is_placed(t) for t in tasks) else PlanStatus.DRAFT
+    plan.status = PlanStatus.ACTIVE if tasks else PlanStatus.DRAFT
     plan.outcome = None
     plan.closed_on = None
     plan.final = None
@@ -287,18 +218,15 @@ async def reopen(session: AsyncSession, plan: Plan) -> None:
     await session.refresh(plan)
 
 
-async def delete_plan(session: AsyncSession, plan: Plan) -> tuple[int, int]:
-    """Remove the plan. Sessions that did not happen are archived, which also
-    takes them off the calendar; every session that happened stays exactly where
-    it is, as an ordinary task. Returns (sessions taken off the calendar, archived)."""
-    off_calendar = archived = 0
+async def delete_plan(session: AsyncSession, plan: Plan) -> int:
+    """Remove the plan. Tasks that did not happen are archived, which also takes
+    them off the calendar; every task that happened stays exactly where it is,
+    as an ordinary task. Returns how many were archived."""
+    archived = 0
     for task in await list_plan_tasks(session, plan):
-        placed = is_placed(task)
-        if await let_go(session, task, plan.user_id):
-            archived += 1
-            off_calendar += placed
+        archived += await let_go(session, task, plan.user_id)
         task.plan_id = None
     await session.commit()
     await session.delete(plan)
     await session.commit()
-    return off_calendar, archived
+    return archived

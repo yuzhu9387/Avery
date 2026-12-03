@@ -12,31 +12,23 @@ import {
   getPlan,
   listPlans,
   reopenPlan,
-  schedulePlan,
+  startPlan,
   updateCheckin,
   updatePlan,
   updatePlanTask,
 } from '../api/plans'
-import type {
-  FinishInput,
-  PlanInput,
-  PlanPatch,
-  ScheduleInput,
-  TaskInput,
-  TaskPatch,
-} from '../api/plans'
-import type { CheckinDecision, PlanDetail } from '../api/types'
+import type { CheckinInput, FinishInput, PlanInput, PlanPatch, TaskInput, TaskPatch } from '../api/plans'
+import type { PlanDetail } from '../api/types'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
 import { applyPlanPatch } from '../lib/plans'
 
 interface PlanPatchArgs { id: number; body: PlanPatch }
-interface ScheduleArgs { id: number; body: ScheduleInput }
 interface FinishArgs { id: number; body: FinishInput }
 interface TaskPatchArgs { id: number; body: TaskPatch }
 interface CheckinInputArgs {
   planId: number
-  body: { note: string; decision: CheckinDecision; day?: string }
+  body: CheckinInput
 }
 
 export function usePlans() {
@@ -58,7 +50,7 @@ function usePlanWrite<A, R>(fn: (args: A) => Promise<R>) {
   return useMutation({ mutationFn: fn, onSettled: () => invalidatePlans(queryClient) })
 }
 
-/** A write that can also place, move or archive the plan's tasks.
+/** A write that can also add, move or archive the plan's tasks.
  *  `invalidateCalendar` already drops the plan queries too. */
 function useCalendarWrite<A, R>(fn: (args: A) => Promise<R>) {
   const queryClient = useQueryClient()
@@ -102,13 +94,13 @@ export function useUpdatePlan() {
 }
 
 export const useDeletePlan = () => useCalendarWrite((id: number) => deletePlan(id))
-export const useSchedulePlan = () =>
-  useCalendarWrite(({ id, body }: ScheduleArgs) => schedulePlan(id, body))
+export const useStartPlan = () => usePlanWrite((id: number) => startPlan(id))
 export const useFinishPlan = () =>
   useCalendarWrite(({ id, body }: FinishArgs) => finishPlan(id, body))
 export const useReopenPlan = () => useCalendarWrite((id: number) => reopenPlan(id))
 
-// Sessions are tasks, so adding one changes the Tasks page too.
+// Plan tasks are tasks, on the calendar from the day they get, so adding one
+// changes the Tasks page and the calendar too.
 export const useAddPlanTasks = () =>
   useCalendarWrite(({ planId, body }: { planId: number; body: TaskInput | TaskInput[] }) =>
     addPlanTasks(planId, body),

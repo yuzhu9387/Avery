@@ -247,6 +247,16 @@ async def update_task(
     if task is None:
         return None
     fields = data.model_dump(exclude_unset=True)
+    if (
+        task.plan_id is not None
+        and "planned_date" in fields
+        and "due_date" not in fields
+        and fields["planned_date"] != task.planned_date
+    ):
+        # A plan task's day is both its When and its Due: moving it (dragging it on
+        # the calendar, say) moves the due date too, so it never reads as overdue
+        # on a day it has left.
+        fields["due_date"] = fields["planned_date"]
     # Checked against the prospective row, before anything is assigned: a rejected
     # change must not leave the ORM object dirty for the next commit to flush.
     new_date = fields.get("planned_date", task.planned_date)
@@ -305,6 +315,8 @@ async def re_plan_tasks(session: AsyncSession, data: TaskRePlan, user_id: int) -
     for task in tasks:
         if task.repeat_rule_id is not None and task.planned_date != data.to_date:
             task.repeat_detached = True  # moved on its own, like any one-off edit
+        if task.plan_id is not None:
+            task.due_date = data.to_date  # a plan task's due date follows its day
         task.planned_date = data.to_date
         await reminder_service.recompute_for_task(session, task)
     await session.commit()

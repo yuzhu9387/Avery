@@ -63,7 +63,7 @@ export function ProgressBar({
       className={`flex overflow-hidden rounded-full ${size === 'lg' ? 'h-2.5' : 'h-1.5'}`}
       style={{ background: wash('var(--pale)', 70) }}
       role="progressbar"
-      aria-label="Sessions done"
+      aria-label="Tasks done"
       aria-valuemin={0}
       aria-valuemax={total}
       aria-valuenow={done}

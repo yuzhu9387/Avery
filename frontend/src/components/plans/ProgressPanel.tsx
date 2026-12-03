@@ -22,7 +22,7 @@ export function ProgressPanel({ plan, today }: { plan: PlanDetail; today: string
       <p className="mb-3 flex items-baseline gap-2">
         <span className="font-display text-3xl leading-none text-ink tabular-nums">{progress.done}</span>
         <span className="text-sm text-ink-muted">
-          of {progress.total} {progress.total === 1 ? 'session' : 'sessions'} done
+          of {progress.total} {progress.total === 1 ? 'task' : 'tasks'} done
         </span>
         {progress.total > 0 && (
           <span className="ml-auto text-sm text-ink-muted tabular-nums">

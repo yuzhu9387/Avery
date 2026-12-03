@@ -1,5 +1,5 @@
-"""Plans over HTTP: the plan row, its goals, criteria, phases and day notes, its
-sessions as tasks, check-ins, accomplishments, and who may see what."""
+"""Plans over HTTP: the plan row, its goals, criteria and phases, its tasks,
+check-ins, accomplishments, and who may see what."""
 
 from datetime import date, timedelta
 
@@ -42,7 +42,6 @@ async def test_create_a_whole_plan_in_one_call(client):
         goals=[{"text": "Sub-2:00 half", "level": 1}, {"text": "Run 3× a week", "level": 2}],
         criteria=[{"text": "Finish under 2:00:00"}],
         phases=[{"name": "Base", "start_date": d(0), "end_date": d(13)}],
-        day_notes=[{"day": d(1), "text": "Rest day"}],
         tasks=[
             {"title": "Easy run 8 km", "notes": "Conversational pace", "day": d(2), "time": "06:30", "minutes": 56},
             {"title": "Long run 14 km", "day": d(5)},
@@ -52,9 +51,9 @@ async def test_create_a_whole_plan_in_one_call(client):
     assert plan["description"] == "First half marathon, under two hours."
     assert [g["level"] for g in plan["goals"]] == [1, 2]
     assert all(g["id"] for g in plan["goals"])
-    assert plan["day_notes"][0]["text"] == "Rest day"
     assert plan["task_count"] == 2
-    assert "goal" not in plan and "why" not in plan
+    for gone in ("goal", "why", "day_notes", "default_start_time", "default_minutes"):
+        assert gone not in plan
 
     detail = await _detail(client, plan["id"])
     first = detail["tasks"][0]
@@ -64,10 +63,15 @@ async def test_create_a_whole_plan_in_one_call(client):
     assert first["time"] == "06:30:00"
     assert first["minutes"] == 56
     assert first["state"] == "planned"
-    assert first["on_calendar"] is False
+    assert (first["start"], first["end"]) == (f"{d(2)}T06:30:00", f"{d(2)}T07:26:00")
 
 
-async def test_sessions_are_real_tasks_with_the_plan_category(client):
+async def test_day_notes_are_gone(client):
+    plan = await _plan(client, day_notes=[{"day": d(1), "text": "Rest day"}])
+    assert "day_notes" not in plan
+
+
+async def test_plan_tasks_are_real_tasks_with_the_plan_category(client):
     tag_id = await _tag(client)
     plan = await _plan(client, tag_ids=[tag_id], tasks=[{"title": "Easy run", "day": d(2), "minutes": 40}])
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
@@ -75,19 +79,17 @@ async def test_sessions_are_real_tasks_with_the_plan_category(client):
     task = (await client.get(f"/api/tasks/{task_id}")).json()
     assert task["name"] == "Easy run"
     assert task["tag_ids"] == [tag_id]
-    assert task["due_date"] == d(2)
+    # Its day is both When and Due, so it is on the calendar straight away.
+    assert (task["planned_date"], task["due_date"]) == (d(2), d(2))
     assert task["est_minutes"] == 40
     assert task["plan_id"] == plan["id"]
     assert task["status"] == "todo"
 
-    # Nothing on the calendar yet.
-    events = (await client.get("/api/events", params={"start": f"{d(2)}T00:00:00", "end": f"{d(3)}T00:00:00"})).json()
-    assert [e for e in events if e.get("task_id") == task_id] == []
 
-
-async def test_a_session_needs_a_title(client):
+async def test_a_task_needs_a_title(client):
     response = await client.post("/api/plans", json={"title": "p", "tasks": [{"title": "  ", "day": d(1)}]})
     assert response.status_code == 422
+    assert "a task needs a title" in response.text
 
 
 async def test_a_goal_level_is_one_to_three(client):
@@ -141,19 +143,6 @@ async def test_a_made_up_goal_id_gets_a_fresh_one(client):
     assert goals[0]["id"] != "deadbeef"
 
 
-async def test_day_notes_are_edited_as_a_list(client):
-    plan = await _plan(client, day_notes=[{"day": d(1), "text": "Rest day"}])
-    note = plan["day_notes"][0]
-    response = await client.patch(
-        f"/api/plans/{plan['id']}",
-        json={"day_notes": [{**note, "text": "Rest, stretch"}, {"day": d(8), "text": "Rest day"}]},
-    )
-    notes = response.json()["day_notes"]
-    assert notes[0]["id"] == note["id"]
-    assert notes[0]["text"] == "Rest, stretch"
-    assert notes[1]["day"] == d(8)
-
-
 async def test_update_description_and_title(client):
     plan = await _plan(client)
     response = await client.patch(
@@ -186,15 +175,15 @@ async def test_add_one_or_many_tasks(client):
     assert (await _detail(client, plan["id"]))["task_count"] == 3
 
 
-async def test_edit_title_notes_and_result(client):
+async def test_edit_title_and_notes(client):
     plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1)}])
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
     response = await client.patch(
-        f"/api/plan-tasks/{task_id}", json={"title": "Easy run 8 km", "notes": "6:20/km", "result": "52:10"}
+        f"/api/plan-tasks/{task_id}", json={"title": "Easy run 8 km", "notes": "6:20/km"}
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["title"], body["notes"], body["result"]) == ("Easy run 8 km", "6:20/km", "52:10")
+    assert (body["title"], body["notes"]) == ("Easy run 8 km", "6:20/km")
     task = (await client.get(f"/api/tasks/{task_id}")).json()
     assert (task["name"], task["notes"]) == ("Easy run 8 km", "6:20/km")
 
@@ -204,7 +193,7 @@ async def test_edit_refuses_a_blank_or_null_title(client):
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
     assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"title": "  "})).status_code == 422
     assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"title": None})).status_code == 422
-    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"day": None})).status_code == 422
+    assert (await client.patch(f"/api/plan-tasks/{task_id}", json={"notes": None})).status_code == 422
 
 
 async def test_time_and_minutes_can_be_cleared(client):
@@ -221,7 +210,7 @@ async def test_a_task_in_no_plan_is_not_a_plan_task(client):
     assert (await client.delete(f"/api/plan-tasks/{task_id}")).status_code == 404
 
 
-async def test_archiving_on_the_tasks_page_skips_the_session(client):
+async def test_archiving_on_the_tasks_page_skips_the_task(client):
     plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(1)}])
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
     assert (await client.delete(f"/api/tasks/{task_id}")).status_code in (200, 204)
@@ -241,13 +230,15 @@ async def test_completing_on_the_tasks_page_marks_it_done(client):
     assert detail["progress"]["done"] == 1
 
 
-async def test_a_cleared_due_date_reads_as_undated(client):
+async def test_a_task_taken_off_the_calendar_reads_as_undated(client):
     plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(-3)}])
+    await client.post(f"/api/plans/{plan['id']}/start")
     task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
-    await client.patch(f"/api/tasks/{task_id}", json={"due_date": None})
+    # Its due date follows its planned date off the calendar.
+    await client.patch(f"/api/tasks/{task_id}", json={"planned_date": None})
+    assert (await client.get(f"/api/tasks/{task_id}")).json()["due_date"] is None
     task = (await _detail(client, plan["id"]))["tasks"][0]
     assert task["day"] is None
-    assert task["effective_day"] is None
     assert task["state"] == "planned"
 
 
@@ -282,7 +273,7 @@ async def test_a_finished_plan_keeps_its_structure_but_not_its_words(client):
     tag_id = await _tag(client)
     plan = await _plan(client, status="done", outcome="achieved", goals=[{"text": "Finish"}])
     pid = plan["id"]
-    assert (await client.patch(f"/api/plans/{pid}", json={"day_notes": [{"day": d(1), "text": "x"}]})).status_code == 409
+    assert (await client.patch(f"/api/plans/{pid}", json={"phases": []})).status_code == 409
     assert (await client.patch(f"/api/plans/{pid}", json={"tag_ids": [tag_id]})).status_code == 409
     assert (await client.patch(f"/api/plans/{pid}", json={"start_date": d(-9)})).status_code == 409
     words = await client.patch(
@@ -307,13 +298,15 @@ async def test_list_has_progress_and_newest_first(client):
 # --------------------------------------------------------------- check-ins
 
 
-async def test_check_in_freezes_the_numbers(client):
+async def test_a_weekly_review_freezes_the_numbers(client):
     plan = await _plan(client, tasks=[{"title": "x", "day": d(1)}])
     response = await client.post(
         f"/api/plans/{plan['id']}/checkins", json={"note": "Good week.", "decision": "continue"}
     )
     assert response.status_code == 201, response.text
     checkin = response.json()
+    # A check-in without a kind is a weekly review.
+    assert (checkin["kind"], checkin["decision"]) == ("review", "continue")
     assert checkin["snapshot"]["total"] == 1
 
     edited = await client.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "Better than I thought."})
@@ -322,6 +315,53 @@ async def test_check_in_freezes_the_numbers(client):
 
     assert (await client.delete(f"/api/plan-checkins/{checkin['id']}")).status_code == 204
     assert (await _detail(client, plan["id"]))["checkins"] == []
+
+
+async def test_a_log_entry_is_a_dated_note_without_a_decision(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(-1)}])
+    response = await client.post(
+        f"/api/plans/{plan['id']}/checkins",
+        json={"kind": "log", "note": "Easy run 8 km, 52:10, avg HR 148", "day": d(-1)},
+    )
+    assert response.status_code == 201, response.text
+    entry = response.json()
+    assert (entry["kind"], entry["day"], entry["decision"], entry["snapshot"]) == ("log", d(-1), None, {})
+
+    moved = await client.patch(f"/api/plan-checkins/{entry['id']}", json={"day": d(-2), "note": "8.2 km"})
+    assert (moved.json()["day"], moved.json()["note"]) == (d(-2), "8.2 km")
+    refused = await client.patch(f"/api/plan-checkins/{entry['id']}", json={"decision": "continue"})
+    assert refused.status_code == 422
+    assert (await client.patch(f"/api/plan-checkins/{entry['id']}", json={"note": " "})).status_code == 422
+
+
+async def test_log_and_review_each_take_their_own_fields(client):
+    plan = await _plan(client)
+    url = f"/api/plans/{plan['id']}/checkins"
+    assert (await client.post(url, json={"kind": "log", "note": "Ran", "decision": "continue"})).status_code == 422
+    assert (await client.post(url, json={"kind": "log", "note": "  "})).status_code == 422
+    assert (await client.post(url, json={"kind": "review", "note": "Week 1"})).status_code == 422
+    assert (await client.post(url, json={"kind": "note", "note": "x"})).status_code == 422
+
+
+async def test_entries_come_newest_first_with_their_kind(client):
+    plan = await _plan(client)
+    url = f"/api/plans/{plan['id']}/checkins"
+    await client.post(url, json={"kind": "log", "note": "Easy run", "day": d(-3)})
+    await client.post(url, json={"kind": "review", "decision": "adjust", "day": d(-1)})
+    await client.post(url, json={"kind": "log", "note": "Tempo"})
+    entries = (await _detail(client, plan["id"]))["checkins"]
+    assert [(e["day"], e["kind"]) for e in entries] == [(d(0), "log"), (d(-1), "review"), (d(-3), "log")]
+
+
+async def test_only_a_weekly_review_answers_a_due_check_in(client):
+    plan = await _plan(client, start_date=d(-10), tasks=[{"title": "Easy run", "day": d(-9)}])
+    await client.post(f"/api/plans/{plan['id']}/start")
+    url = f"/api/plans/{plan['id']}/checkins"
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is True
+    await client.post(url, json={"kind": "log", "note": "Easy run"})
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is True
+    await client.post(url, json={"kind": "review", "decision": "continue"})
+    assert (await _detail(client, plan["id"]))["progress"]["check_in_due"] is False
 
 
 async def test_shift_is_no_longer_a_decision(client):
@@ -354,6 +394,41 @@ async def test_another_users_plan_task_is_a_404(make_client):
     assert (await bob.patch(f"/api/plan-tasks/{task_id}", json={"title": "hijacked"})).status_code == 404
     assert (await bob.delete(f"/api/plan-tasks/{task_id}")).status_code == 404
     assert (await bob.post(f"/api/plans/{plan['id']}/tasks", json={"title": "x", "day": d(1)})).status_code == 404
-    assert (await bob.post(f"/api/plans/{plan['id']}/schedule", json={})).status_code == 404
+    assert (await bob.post(f"/api/plans/{plan['id']}/start")).status_code == 404
     assert (await bob.patch(f"/api/plan-checkins/{checkin['id']}", json={"note": "x"})).status_code == 404
     assert (await alice.get(f"/api/tasks/{task_id}")).json()["name"] == "Alice's run"
+
+
+# ------------------------------------------- the task API keeps Due in step
+
+
+async def test_moving_a_plan_task_moves_its_due_date(client):
+    plan = await _plan(client, tasks=[{"title": "Easy run", "day": d(3)}])
+    task_id = (await _detail(client, plan["id"]))["tasks"][0]["id"]
+
+    # Dragged on the calendar: a new planned date, no due date in the request.
+    moved = (await client.patch(f"/api/tasks/{task_id}", json={"planned_date": d(5)})).json()
+    assert (moved["planned_date"], moved["due_date"]) == (d(5), d(5))
+
+    # A due date sent with the move wins.
+    both = (
+        await client.patch(f"/api/tasks/{task_id}", json={"planned_date": d(6), "due_date": d(9)})
+    ).json()
+    assert (both["planned_date"], both["due_date"]) == (d(6), d(9))
+
+    # Re-planned onto another day, it follows too.
+    replanned = await client.post("/api/tasks/re-plan", json={"task_ids": [task_id], "to_date": d(7)})
+    assert replanned.status_code == 200, replanned.text
+    assert (replanned.json()[0]["planned_date"], replanned.json()[0]["due_date"]) == (d(7), d(7))
+
+
+async def test_moving_an_ordinary_task_keeps_its_due_date(client):
+    task = (
+        await client.post("/api/tasks", json={"name": "Taxes", "due_date": d(10), "planned_date": d(3)})
+    ).json()
+    moved = (await client.patch(f"/api/tasks/{task['id']}", json={"planned_date": d(5)})).json()
+    assert (moved["planned_date"], moved["due_date"]) == (d(5), d(10))
+    replanned = (
+        await client.post("/api/tasks/re-plan", json={"task_ids": [task["id"]], "to_date": d(6)})
+    ).json()
+    assert replanned[0]["due_date"] == d(10)

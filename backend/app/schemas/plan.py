@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.plan import CheckinDecision, PlanOutcome, PlanStatus
+from app.models.plan import CheckinDecision, CheckinKind, PlanOutcome, PlanStatus
 
 
 class CriterionIn(BaseModel):
@@ -31,16 +31,9 @@ class GoalIn(BaseModel):
     level: Literal[1, 2, 3] = 1
 
 
-class DayNoteIn(BaseModel):
-    """A line of text on a day that is not a task — "Rest day"."""
-
-    id: str | None = None
-    day: date
-    text: str = Field(min_length=1, max_length=200)
-
-
 class PlanTaskIn(BaseModel):
-    """A session to add to a plan. It becomes a task straight away."""
+    """A task to add to a plan. It becomes a task straight away, on the calendar
+    on its day: the day is its planned date and its due date."""
 
     title: str = Field(min_length=1, max_length=200)
     notes: str = ""
@@ -52,7 +45,7 @@ class PlanTaskIn(BaseModel):
     @classmethod
     def title_not_blank(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("a session needs a title")
+            raise ValueError("a task needs a title")
         return value
 
 
@@ -62,12 +55,9 @@ class PlanCreate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     tag_ids: list[int] = Field(default_factory=list)
-    default_start_time: TimeOfDay | None = None
-    default_minutes: int | None = Field(default=None, ge=1, le=1440)
     goals: list[GoalIn] = Field(default_factory=list)
     criteria: list[CriterionIn] = Field(default_factory=list)
     phases: list[PhaseIn] = Field(default_factory=list)
-    day_notes: list[DayNoteIn] = Field(default_factory=list)
     tasks: list[PlanTaskIn] = Field(default_factory=list)
     # "done" logs an accomplishment that never ran as a plan in Avery.
     status: Literal["draft", "done"] = "draft"
@@ -93,19 +83,14 @@ class PlanUpdate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     tag_ids: list[int] | None = None
-    default_start_time: TimeOfDay | None = None
-    default_minutes: int | None = Field(default=None, ge=1, le=1440)
     goals: list[GoalIn] | None = None
     criteria: list[CriterionIn] | None = None
     phases: list[PhaseIn] | None = None
-    day_notes: list[DayNoteIn] | None = None
     retro: str | None = None
 
-    # The four date/time defaults are omitted deliberately: their columns are
-    # nullable, so explicit null is how a client clears them.
-    @field_validator(
-        "title", "description", "tag_ids", "goals", "criteria", "phases", "day_notes", "retro"
-    )
+    # The two dates are omitted deliberately: their columns are nullable, so
+    # explicit null is how a client clears them.
+    @field_validator("title", "description", "tag_ids", "goals", "criteria", "phases", "retro")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -134,12 +119,6 @@ class GoalOut(BaseModel):
     level: Literal[1, 2, 3]
 
 
-class DayNoteOut(BaseModel):
-    id: str
-    day: date
-    text: str
-
-
 class PlanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -152,12 +131,9 @@ class PlanOut(BaseModel):
     end_date: date | None
     closed_on: date | None
     tag_ids: list[int]
-    default_start_time: TimeOfDay | None
-    default_minutes: int | None
     goals: list[GoalOut]
     criteria: list[CriterionOut]
     phases: list[PhaseOut]
-    day_notes: list[DayNoteOut]
     retro: str
     final: dict | None
     created_at: datetime
@@ -169,15 +145,16 @@ class PlanOut(BaseModel):
 class PlanTaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     notes: str | None = None
+    # Written to the task's planned date and due date together.
     day: date | None = None
     time: TimeOfDay | None = None
     minutes: int | None = Field(default=None, ge=1, le=1440)
-    result: str | None = None
     skipped: bool | None = None
 
-    # `time` and `minutes` are omitted deliberately: both columns are nullable,
-    # so explicit null is how a client clears them.
-    @field_validator("title", "notes", "day", "result", "skipped")
+    # `day`, `time` and `minutes` are omitted deliberately: their columns are
+    # nullable, so explicit null is how a client clears them. Clearing the day
+    # clears the time too (a time needs a day).
+    @field_validator("title", "notes", "skipped")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -188,44 +165,57 @@ class PlanTaskUpdate(BaseModel):
     @classmethod
     def title_not_blank(cls, value):
         if value is not None and not value.strip():
-            raise ValueError("a session needs a title")
+            raise ValueError("a task needs a title")
         return value
 
 
 class PlanTaskOut(BaseModel):
-    """A plan session — an ordinary task — as the plan sees it."""
+    """A plan task — an ordinary task — as the plan sees it."""
 
     id: int
     plan_id: int
     title: str
     notes: str
-    # The day it sits on: its planned date once on the calendar, its due date
-    # before; None if both were cleared elsewhere.
+    # Its planned date (its due date if that was all it had); None when undated.
     day: date | None
-    # Its planned time once on the calendar, the time the plan holds for it before.
+    # Its planned time.
     time: TimeOfDay | None
     minutes: int | None
-    result: str
-    # Has a planned date, so it shows on the calendar.
-    on_calendar: bool
-    state: Literal["done", "skipped", "missed", "scheduled", "planned"]
-    effective_day: date | None
-    effective_start: datetime | None
-    effective_end: datetime | None
+    state: Literal["done", "skipped", "missed", "planned"]
+    # The slot it takes on the calendar, when it has a day and a time.
+    start: datetime | None
+    end: datetime | None
     completed_at: datetime | None
 
 
 class CheckinIn(BaseModel):
+    """A log entry (what happened that day) or a weekly review (a decision too)."""
+
+    kind: CheckinKind = CheckinKind.REVIEW
     note: str = ""
-    decision: CheckinDecision
+    decision: CheckinDecision | None = None
+    # Defaults to today.
     day: date | None = None
+
+    @model_validator(mode="after")
+    def fits_its_kind(self) -> "CheckinIn":
+        if self.kind == CheckinKind.REVIEW and self.decision is None:
+            raise ValueError("a weekly review needs a decision")
+        if self.kind == CheckinKind.LOG:
+            if self.decision is not None:
+                raise ValueError("a log entry has no decision")
+            if not self.note.strip():
+                raise ValueError("a log entry needs a note")
+        return self
 
 
 class CheckinUpdate(BaseModel):
     note: str | None = None
+    # Only a weekly review has one.
     decision: CheckinDecision | None = None
+    day: date | None = None
 
-    @field_validator("note", "decision")
+    @field_validator("note", "decision", "day")
     @classmethod
     def reject_explicit_null(cls, value):
         if value is None:
@@ -238,9 +228,11 @@ class CheckinOut(BaseModel):
 
     id: int
     plan_id: int
+    kind: CheckinKind
     day: date
     note: str
-    decision: CheckinDecision
+    decision: CheckinDecision | None
+    # A review's numbers when it was made; empty for a log entry.
     snapshot: dict
     created_at: datetime
 
@@ -273,13 +265,6 @@ PlanOut.model_rebuild()
 PlanDetail.model_rebuild()
 
 
-class ScheduleIn(BaseModel):
-    # Without a list, every eligible task from today on; with one, exactly those.
-    task_ids: list[int] | None = None
-    default_start_time: TimeOfDay | None = None
-    default_minutes: int | None = Field(default=None, ge=1, le=1440)
-
-
 class CriterionGrade(BaseModel):
     id: str
     result: Literal["met", "missed"]
@@ -294,6 +279,5 @@ class FinishIn(BaseModel):
 
 
 class DeleteOut(BaseModel):
-    # Sessions that were on the calendar and came off it (archived tasks are not shown).
-    off_calendar: int
+    # Tasks that had not happened, archived (so off the calendar and the to-do list).
     tasks_archived: int

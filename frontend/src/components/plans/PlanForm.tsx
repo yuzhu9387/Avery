@@ -15,7 +15,7 @@ import { ErrorLine } from './ui'
 
 /**
  * Two uses, one form:
- * - `new` starts a draft plan; goals, criteria and sessions are added on its page;
+ * - `new` starts a draft plan; goals, criteria, phases and tasks are added on its page;
  * - `log` records something already achieved, straight into Accomplishments.
  */
 export function PlanForm({
