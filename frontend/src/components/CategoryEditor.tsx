@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import type { Tag } from '../api/types'
 import { listenEscape } from '../lib/escapeClose'
@@ -77,11 +78,15 @@ export function CategoryEditor({
   const left = Math.min(anchor?.left ?? 16, window.innerWidth - EDITOR_WIDTH - 16)
   const top = Math.min(anchor?.top ?? 16, window.innerHeight - 360)
 
-  return (
+  // Portalled to <body> and raised above every page layer: the editor opens from
+  // the sidebar, but pages (Plans, Tasks, …) open as an overlay at z-60 and the
+  // phone drawer sits at z-70. Rendered in place, it lived in the sidebar's own
+  // stacking context and those pages covered it.
+  return createPortal(
     <>
-      <div className="fixed inset-0 z-40" onPointerDown={onClose} />
+      <div className="fixed inset-0 z-[100]" onPointerDown={onClose} />
       <div
-        className="fixed z-50 p-4"
+        className="fixed z-[101] p-4"
         style={{
           left: Math.max(16, left),
           top: Math.max(16, top),
@@ -163,6 +168,7 @@ export function CategoryEditor({
           </button>
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   )
 }
