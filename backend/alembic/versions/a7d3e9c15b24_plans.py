@@ -6,7 +6,7 @@ own planned time needs a planned date, a1c4e7d2b9f0), and `result` is what
 happened. Goals, criteria, phases and day notes are small JSON lists on the plan.
 
 Revision ID: a7d3e9c15b24
-Revises: e5b9d3a7c1f2
+Revises: f7c2a9e4b1d8
 """
 
 import sqlalchemy as sa
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a7d3e9c15b24"
-down_revision = "e5b9d3a7c1f2"
+down_revision = "f7c2a9e4b1d8"
 branch_labels = None
 depends_on = None
 

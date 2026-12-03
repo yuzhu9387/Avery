@@ -49,7 +49,7 @@ def test_upgrade_downgrade_upgrade(tmp_path, monkeypatch):
     assert {"description", "goals", "day_notes"} <= plan_columns
     assert not ({"goal", "why"} & plan_columns)
 
-    command.downgrade(_config(), "e5b9d3a7c1f2")
+    command.downgrade(_config(), "f7c2a9e4b1d8")
     tables, task_columns, _ = _inspect(db_file)
     assert not (PLAN_TABLES & tables)
     assert not (TASK_COLUMNS & task_columns)
