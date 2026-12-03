@@ -15,6 +15,7 @@ import PlanDetailPage from './pages/PlanDetailPage'
 import PlansPage from './pages/PlansPage'
 import RoutinePage from './pages/RoutinePage'
 import RulesPage from './pages/RulesPage'
+import SchedulePage from './pages/SchedulePage'
 import TaskDetailPage from './pages/TaskDetailPage'
 import TasksPage from './pages/TasksPage'
 import WeekPage from './pages/WeekPage'
@@ -38,6 +39,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <WeekPage /> },
       { path: 'month', element: <MonthPage /> },
+      { path: 'schedule', element: <SchedulePage /> },
       // Every other page opens as a full-bleed sub-window over the calendar rather
       // than navigating away from it — see CalendarOverlayShell, which renders
       // WeekPage (sidebar included) as the base underneath and these routes as its

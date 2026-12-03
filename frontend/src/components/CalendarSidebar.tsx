@@ -71,7 +71,7 @@ export function CalendarSidebar({
    *  link opened from the month view dropped the user back onto the week grid, since
    *  the shell renders its base page from the path alone and the overlay paths say
    *  nothing about which calendar you came from. */
-  view: 'week' | 'month'
+  view: 'week' | 'month' | 'schedule'
   tags: Tag[]
   hidden: Set<number>
   onToggle: (id: number) => void
@@ -96,7 +96,7 @@ export function CalendarSidebar({
    *  today, the same way opening anything from the month view used to snap to the
    *  week grid. */
   const context: Record<string, string> =
-    view === 'month'
+    view !== 'week'
       ? { view }
       : selectedDate
         ? { week: formatDate(selectedWeekStart), date: formatDate(selectedDate) }

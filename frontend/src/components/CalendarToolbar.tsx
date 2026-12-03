@@ -10,10 +10,11 @@ const NAV_BUTTON =
 const VIEWS = [
   { to: '/', label: 'Week' },
   { to: '/month', label: 'Month' },
+  { to: '/schedule', label: 'Schedule' },
 ] as const
 
 /** The calendar's own header: `‹ Today ›` plus the current range/title on the left,
- *  a Week/Month switcher on the right. Lives inside the calendar column (WeekPage,
+ *  a Week/Month/Schedule switcher on the right. Lives inside the calendar column (WeekPage,
  *  MonthPage), not the shared app header — it no longer needs to travel through
  *  HeaderSlot since each page renders it directly above its own grid.
  *
@@ -41,9 +42,9 @@ export function CalendarToolbar({
   const navigate = useNavigate()
   const narrow = useIsNarrow()
   const [pickerOpen, setPickerOpen] = useState(false)
-  // Any path other than `/` and `/month` never renders this toolbar, but the
-  // fallback keeps the segmented control from claiming a view that isn't active.
-  const active = location.pathname === '/month' ? '/month' : '/'
+  // Any path other than `/`, `/month` and `/schedule` never renders this toolbar, but
+  // the fallback keeps the segmented control from claiming a view that isn't active.
+  const active = VIEWS.find((v) => v.to === location.pathname)?.to ?? '/'
 
   if (narrow) {
     return (

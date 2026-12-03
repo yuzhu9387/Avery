@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } f
 
 import type { HeaderSlot } from '../App'
 import MonthPage from '../pages/MonthPage'
+import SchedulePage from '../pages/SchedulePage'
 import WeekPage from '../pages/WeekPage'
 import { IconAccount, IconPlans, IconRoutine, IconRules, IconTasks } from './icons'
 
@@ -62,7 +63,8 @@ export function CalendarOverlayShell() {
   // /routine, /rules) say nothing about it, so the rail stamps `?view=month` onto
   // its links and this reads it back — without that, opening anything from the month
   // view swapped the backdrop to the week grid and threw the user out of the month.
-  const view = params.get('view') === 'month' ? 'month' : 'week'
+  const raw = params.get('view')
+  const view = raw === 'month' || raw === 'schedule' ? raw : 'week'
   const week = params.get('week')
   // The first day of a 1- or 3-day view, when the panel was opened from one.
   const date = params.get('date')
@@ -70,8 +72,8 @@ export function CalendarOverlayShell() {
   // (and days) — not to a default that quietly moves the user.
   const close = () =>
     navigate(
-      view === 'month'
-        ? '/month'
+      view !== 'week'
+        ? `/${view}`
         : week
           ? `/?${new URLSearchParams(date ? { week, date } : { week })}`
           : '/',
@@ -93,7 +95,7 @@ export function CalendarOverlayShell() {
 
   return (
     <div className="relative h-full min-h-0">
-      {view === 'month' ? <MonthPage /> : <WeekPage />}
+      {view === 'month' ? <MonthPage /> : view === 'schedule' ? <SchedulePage /> : <WeekPage />}
 
       <div
         // `z-[60]`, not `z-40`. WeekGrid's sticky chrome climbs to z-50 (its top-left

@@ -270,6 +270,14 @@ export function IconViewWeek(props: IconProps) {
 }
 
 /** Phone drawer view switch: the month. */
+export function IconViewSchedule(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M2.5 4h1.5M2.5 8h1.5M2.5 12h1.5M6.5 4h7M6.5 8h7M6.5 12h7" />
+    </svg>
+  )
+}
+
 export function IconViewMonth(props: IconProps) {
   return (
     <svg {...BASE} aria-hidden {...props}>

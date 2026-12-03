@@ -67,6 +67,10 @@ export default function MonthPage() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), [])
   const pickView = (view: CalendarView) => {
     if (view === 'month') return
+    if (view === 'schedule') {
+      navigate('/schedule')
+      return
+    }
     storeCalendarSpan(view)
     navigate('/')
   }

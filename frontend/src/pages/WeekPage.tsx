@@ -374,8 +374,8 @@ export default function WeekPage() {
   // the week of what they were looking at, or — going down to 1 or 3 days — today if
   // it is in that week, else its Monday.
   const pickView = (view: CalendarView) => {
-    if (view === 'month') {
-      navigate('/month')
+    if (view === 'month' || view === 'schedule') {
+      navigate(`/${view}`)
       return
     }
     setSpan(view)

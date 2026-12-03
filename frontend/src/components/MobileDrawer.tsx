@@ -3,16 +3,17 @@ import type { ReactNode } from 'react'
 
 import type { Span } from '../lib/calendarRange'
 import { listenEscape } from '../lib/escapeClose'
-import { IconView3Days, IconViewDay, IconViewMonth, IconViewWeek } from './icons'
+import { IconView3Days, IconViewDay, IconViewMonth, IconViewSchedule, IconViewWeek } from './icons'
 
-/** What the phone shows: a time grid of 1, 3 or 7 days, or the month. */
-export type CalendarView = Span | 'month'
+/** What the phone shows: a time grid of 1, 3 or 7 days, the month, or the schedule list. */
+export type CalendarView = Span | 'month' | 'schedule'
 
 const VIEWS: { value: CalendarView; label: string; Icon: typeof IconViewDay }[] = [
   { value: 1, label: 'Day', Icon: IconViewDay },
   { value: 3, label: '3 Days', Icon: IconView3Days },
   { value: 7, label: 'Week', Icon: IconViewWeek },
   { value: 'month', label: 'Month', Icon: IconViewMonth },
+  { value: 'schedule', label: 'Schedule', Icon: IconViewSchedule },
 ]
 
 /**
@@ -58,7 +59,7 @@ export function MobileDrawer({
           <span className="text-lg font-bold tracking-tight">Avery</span>
         </div>
 
-        <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-line p-2">
+        <div className="grid shrink-0 grid-cols-5 gap-1 border-b border-line p-2">
           {VIEWS.map(({ value, label, Icon }) => {
             const isActive = value === active
             return (
