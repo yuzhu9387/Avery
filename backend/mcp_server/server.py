@@ -1,6 +1,6 @@
 """Backwards-compatible surface for the MCP server.
 
-The FastMCP instance and shared helpers live in shared.py; the tools live in
+The MCPServer instance and shared helpers live in shared.py; the tools live in
 tools/. This module imports both so that `import mcp_server.server` still
 yields a fully-registered server, and re-exports the names __main__.py and the
 test-suite bind to.

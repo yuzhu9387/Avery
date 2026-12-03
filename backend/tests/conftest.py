@@ -113,10 +113,17 @@ def reset_mcp_client():
     module needs to redeclare it -- see tests/mcp_helpers.py for the matching
     mock-transport recorder these tests install into it. A no-op for every
     other test in the suite: nothing else reads or writes this attribute.
+
+    Also unsets the remote client factory, which importing app.main installs
+    process-wide: tool tests run as the stdio process does, where no factory
+    exists. The remote_mcp fixture puts it back for the tests that serve /mcp.
     """
+    remote_factory = mcp_shared_mod._remote_factory
     mcp_shared_mod._client = None
+    mcp_shared_mod._remote_factory = None
     yield
     mcp_shared_mod._client = None
+    mcp_shared_mod._remote_factory = remote_factory
 
 
 @pytest_asyncio.fixture(autouse=True)

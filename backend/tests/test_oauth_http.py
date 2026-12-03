@@ -106,6 +106,18 @@ async def test_full_flow_then_refresh(remote_mcp, kind):
     assert r.json()["refresh_token"] != tokens["refresh_token"]
 
 
+@pytest.mark.parametrize("auth_method", ["client_secret_post", "client_secret_basic"])
+async def test_dcr_client_with_a_secret_based_method_exchanges_and_refreshes(remote_mcp, auth_method):
+    """Design: a DCR client gets the secret it asked for, which is never stored
+    or checked; PKCE and the exact redirect URI protect the flow. Clients that
+    register this way (and present their secret at /oauth/token) must work."""
+    browser = await signed_in(remote_mcp)
+    tokens = await connect(remote_mcp, browser, cimd=False, auth_method=auth_method,
+                           redirect_uri="https://app.example/cb")
+    r = await refresh(remote_mcp, tokens)
+    assert r.status_code == 200, r.text
+
+
 async def test_refresh_succeeds_when_cimd_refetch_fails(remote_mcp):
     tokens = await connect(remote_mcp, await signed_in(remote_mcp))
     async with remote_mcp.session_factory() as s:

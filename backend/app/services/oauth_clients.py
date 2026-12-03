@@ -292,7 +292,14 @@ class ClientStore:
             info = row.client_info if row is not None else None
             fetched_at = row.fetched_at if row is not None else None
         if not client_id.startswith("https://"):
-            return AveryClientInfo.model_validate_json(info) if kind == "dcr" else None
+            if kind != "dcr":
+                return None
+            # The secret a DCR client was issued is never stored, so there is
+            # nothing to check it against: present the client as public, and
+            # the token endpoint ignores any secret it sends (as designed).
+            return AveryClientInfo.model_validate_json(info).model_copy(
+                update={"token_endpoint_auth_method": "none"}
+            )
 
         allowed = settings.mcp_client_metadata_host_list()
         if allowed and urlsplit(client_id).hostname not in allowed:

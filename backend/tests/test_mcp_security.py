@@ -56,8 +56,8 @@ async def test_no_tool_accepts_an_account_identifier():
     the first, so a failure names all of them at once.
 
     Positive control: also record every (tool, param) pair the walk actually
-    visits. `offenders == []` on its own can pass vacuously -- if FastMCP ever
-    changes inputSchema's shape, or a tool's `properties` comes back empty,
+    visits. `offenders == []` on its own can pass vacuously -- if MCPServer ever
+    changes input_schema's shape, or a tool's `properties` comes back empty,
     the inner loop simply never runs and this test goes green having
     inspected nothing. Asserting a non-trivial count, plus one specific pair
     that must be present, makes the walk itself part of what's under test.
@@ -65,7 +65,7 @@ async def test_no_tool_accepts_an_account_identifier():
     offenders = []
     seen = []
     for tool in await _tools():
-        props = (tool.inputSchema or {}).get("properties", {}) or {}
+        props = (tool.input_schema or {}).get("properties", {}) or {}
         for param in props:
             seen.append((tool.name, param))
             if param.lower() in FORBIDDEN_PARAM_NAMES:
