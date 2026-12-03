@@ -1,9 +1,10 @@
 """avery_plans and avery_plan_tasks: goals carried from a draft to an accomplishment.
 
-A plan holds leveled goals, success criteria, optional phases and day notes. Its
-sessions are ordinary to-dos (tasks) from the moment they are added; putting the
-plan on the calendar gives each one a planned date (and time). What happened
-lives on those tasks, and the plan reads it back.
+A plan holds leveled goals, success criteria, phases and tasks. Its tasks are
+ordinary to-dos from the moment they are added, and a task's day is both its
+planned date and its due date, so it is on the calendar straight away. What
+happened lives on those tasks and in the plan's check-in log, and the plan
+reads it back.
 
 Routes (see app/routers/plans.py): `/api/plans` for the plan and its actions,
 `/api/plans/{id}/tasks` and `/api/plans/{id}/checkins` to add to a plan, and
@@ -28,13 +29,14 @@ from mcp_server.shared import (
 )
 
 _PLAN_ACTIONS = (
-    "list", "get", "create", "update", "delete", "schedule",
+    "list", "get", "create", "update", "delete", "start",
     "check_in", "update_check_in", "delete_check_in", "finish", "reopen",
 )
 _TASK_ACTIONS = ("create", "update", "delete")
+_CHECKIN_KINDS = ("log", "review")
 
-_PLAN_CLEARABLE = frozenset({"start_date", "end_date", "default_start_time", "default_minutes"})
-_TASK_CLEARABLE = frozenset({"time", "minutes"})
+_PLAN_CLEARABLE = frozenset({"start_date", "end_date"})
+_TASK_CLEARABLE = frozenset({"day", "time", "minutes"})
 
 
 def _require(value: Any, name: str, action: str) -> Any:
@@ -72,11 +74,6 @@ def _check_task(task: dict, where: str) -> None:
         _require_hhmm(task["time"], f"{where}.time")
 
 
-def _check_note(note: dict, where: str) -> None:
-    if "day" in note:
-        _day(note["day"], f"{where}.day")
-
-
 def _check_phase(phase: dict, where: str) -> None:
     for key in ("start_date", "end_date"):
         if key in phase:
@@ -101,50 +98,51 @@ async def avery_plans(
     goals: Annotated[list[str | dict] | None, Field(description='[{"text", "level": 1|2|3}] in display order; a bare string is a level-1 goal. Send an existing goal\'s "id" to keep it. Level is a tag, not nesting.')] = None,
     start_date: Annotated[str | None, Field(description='First day, "YYYY-MM-DD".')] = None,
     end_date: Annotated[str | None, Field(description='Target day, "YYYY-MM-DD".')] = None,
-    tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags. Every session that is not done carries them; changing them retags those sessions.")] = None,
-    default_start_time: Annotated[str | None, Field(description='schedule: "HH:MM" for sessions that have no time of their own.')] = None,
-    default_minutes: Annotated[int | None, Field(description="schedule: length in minutes for sessions that have none of their own.")] = None,
+    tag_ids: Annotated[list[int] | None, Field(description="Category ids from avery_tags. Every task that is not done carries them; changing them retags those tasks.")] = None,
     criteria: Annotated[list[str | dict] | None, Field(description='create/update: success criteria, each a sentence (or {"id", "text"} to keep an existing one). finish: grades, [{"id", "result": "met"|"missed", "actual"}].')] = None,
-    phases: Annotated[list[dict] | None, Field(description='[{"name", "theme", "start_date", "end_date"}], days "YYYY-MM-DD", no overlaps. Send an existing phase\'s "id" to keep it.')] = None,
-    day_notes: Annotated[list[dict] | None, Field(description='[{"day" "YYYY-MM-DD", "text"}] — a line on a day that is not a to-do, e.g. "Rest day". Send an existing note\'s "id" to keep it.')] = None,
-    tasks: Annotated[list[dict] | None, Field(description='create only: the sessions, [{"title", "notes", "day" "YYYY-MM-DD", "time" "HH:MM", "minutes"}]. Each becomes a to-do at once (not yet on the calendar).')] = None,
+    phases: Annotated[list[dict] | None, Field(description='[{"name", "theme", "start_date", "end_date"}], days "YYYY-MM-DD", no overlaps — e.g. Base, Build, Taper. Send an existing phase\'s "id" to keep it.')] = None,
+    tasks: Annotated[list[dict] | None, Field(description='create only: the tasks, [{"title", "notes", "day" "YYYY-MM-DD", "time" "HH:MM", "minutes"}]. Each becomes a to-do on the calendar on its day at once.')] = None,
     status: Annotated[str | None, Field(description='create only: "done" logs an accomplishment that never ran as a plan here (needs outcome; no tasks).')] = None,
     outcome: Annotated[str | None, Field(description='"achieved", "partial", "missed" or "dropped". finish, or create with status="done".')] = None,
     retro: Annotated[str | None, Field(description="The retrospective.")] = None,
     closed_on: Annotated[str | None, Field(description='The day it finished, "YYYY-MM-DD". Defaults to today.')] = None,
-    task_ids: Annotated[list[int] | None, Field(description="schedule: only these sessions (the only way to place a past one). Without it, every session from today on.")] = None,
-    day: Annotated[str | None, Field(description='check_in: the check-in\'s day, "YYYY-MM-DD". Defaults to today.')] = None,
-    note: Annotated[str | None, Field(description="check_in / update_check_in: how it is going.")] = None,
-    decision: Annotated[str | None, Field(description='check_in / update_check_in: "continue", "adjust" or "drop". Required for check_in.')] = None,
-    clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: start_date, end_date, default_start_time, default_minutes.")] = None,
+    kind: Annotated[str | None, Field(description='check_in: "log" records what happened on a day (a workout: distance, time, how it felt) — note only; "review" (the default) is the weekly review — note and decision.')] = None,
+    day: Annotated[str | None, Field(description='check_in / update_check_in: the entry\'s day, "YYYY-MM-DD". Defaults to today.')] = None,
+    note: Annotated[str | None, Field(description="check_in / update_check_in: what happened (log; required) or how it is going (review).")] = None,
+    decision: Annotated[str | None, Field(description='check_in / update_check_in, reviews only: "continue", "adjust" or "drop". Required for a review; never sent with a log.')] = None,
+    clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: start_date, end_date.")] = None,
 ) -> object:
-    """Create, read, change, schedule, check in on, finish and delete plans.
+    """Create, read, change, start, check in on, finish and delete plans.
 
     A plan is a set of goals (each tagged level 1, 2 or 3), success criteria,
-    optional phases (named date ranges such as "W01 · build baseline"), day
-    notes ("Rest day") and sessions. Draft a whole plan in one create call with
-    goals, criteria, phases, day_notes and tasks inline.
+    phases (named date ranges such as "Base", "Build", "Taper") and tasks. Draft
+    a whole plan in one create call with goals, criteria, phases and tasks
+    inline; give every task a day inside one of the phases.
 
-    Each session in `tasks` becomes a to-do straight away, carrying the plan's
-    category, but NOTHING goes on the calendar until action="schedule". Call it
-    only when the user asks to put the plan (or some sessions) on the calendar;
-    it gives each session a planned date and time — its own time, else
-    default_start_time; with neither it sits at the top of its day. Sessions
-    dated before today are left off unless named in task_ids — placed with a
-    time, a past session counts as time spent that week.
+    Each task in `tasks` becomes a to-do straight away, carrying the plan's
+    category. Its day is both its planned date and its due date, so it shows
+    on the calendar on that day (at its time, or at the top of the day without
+    one) — there is no separate step to put it there. A new plan is a draft;
+    action="start" makes it active, after which a task left undone past its
+    day counts as missed and weekly reviews fall due.
 
-    Progress comes back on every read: per session a state (planned, scheduled,
-    done, missed, skipped) and per plan the counts, adherence and health.
-    Completing a session is done on its to-do (avery_tasks update
+    Progress comes back on every read: per task a state (planned, done,
+    missed, skipped) and per plan the counts, adherence and health.
+    Completing a task is done on its to-do (avery_tasks update
     status="done"), not here.
 
+    Check-ins are the plan's log, apart from its tasks: kind="log" records a
+    workout or what happened that day; kind="review" is the weekly review,
+    with a decision (a "drop" decision is followed by finish with outcome
+    "dropped").
+
     finish grades every criterion (unless outcome is "dropped"), freezes the
-    numbers and releases the sessions that did not happen; the plan then
+    numbers and releases the tasks that did not happen; the plan then
     appears among the user's accomplishments. reopen brings them back. delete
-    removes the plan but never a finished session.
+    removes the plan but never a finished task.
 
     Args:
-        action: One of list, get, create, update, delete, schedule, check_in,
+        action: One of list, get, create, update, delete, start, check_in,
             update_check_in, delete_check_in, finish, reopen.
         plan_id: Which plan.
         checkin_id: Which check-in, for update_check_in / delete_check_in.
@@ -154,20 +152,17 @@ async def avery_plans(
         start_date: First day.
         end_date: Target day.
         tag_ids: Category ids.
-        default_start_time: schedule, time for sessions without one.
-        default_minutes: schedule, length for sessions without one.
         criteria: Success criteria (create/update) or grades (finish).
         phases: Named date ranges.
-        day_notes: Lines on days that are not to-dos.
-        tasks: Sessions, create only.
+        tasks: Tasks, create only.
         status: "done" on create logs an accomplishment.
         outcome: How it ended.
         retro: The retrospective.
         closed_on: The day it finished.
-        task_ids: schedule only these sessions.
+        kind: check_in, "log" or "review".
         day: the check-in's day.
         note: check-in note.
-        decision: check-in decision.
+        decision: a review's decision.
         clear: fields to empty on update.
     """
     _check_action(action, _PLAN_ACTIONS, "avery_plans")
@@ -178,14 +173,12 @@ async def avery_plans(
     ):
         if value is not None:
             _require_bare_day(value, name)
-    if default_start_time is not None:
-        _require_hhmm(default_start_time, "default_start_time")
     for index, phase in enumerate(phases or ()):
         _check_phase(phase, f"phases[{index}]")
     for index, task in enumerate(tasks or ()):
         _check_task(task, f"tasks[{index}]")
-    for index, note_ in enumerate(day_notes or ()):
-        _check_note(note_, f"day_notes[{index}]")
+    if kind is not None and kind not in _CHECKIN_KINDS:
+        raise ValueError(f'kind={kind!r} is not a check-in kind. Use "log" or "review".')
 
     if action in ("update_check_in", "delete_check_in"):
         _require(checkin_id, "checkin_id", action)
@@ -206,9 +199,8 @@ async def avery_plans(
             "title": title, "description": description,
             "goals": _goals_body(goals) if goals is not None else None,
             "start_date": start_date, "end_date": end_date, "tag_ids": tag_ids,
-            "default_start_time": default_start_time, "default_minutes": default_minutes,
             "criteria": _criteria_body(criteria) if criteria is not None else None,
-            "phases": phases, "day_notes": day_notes, "tasks": tasks,
+            "phases": phases, "tasks": tasks,
             "status": status, "outcome": outcome, "retro": retro, "closed_on": closed_on,
         })
         return await client.post("/api/plans", json=body)
@@ -218,9 +210,8 @@ async def avery_plans(
             "title": title, "description": description,
             "goals": _goals_body(goals) if goals is not None else None,
             "start_date": start_date, "end_date": end_date, "tag_ids": tag_ids,
-            "default_start_time": default_start_time, "default_minutes": default_minutes,
             "criteria": _criteria_body(criteria) if criteria is not None else None,
-            "phases": phases, "day_notes": day_notes, "retro": retro,
+            "phases": phases, "retro": retro,
         })
         return await client.patch(
             f"/api/plans/{plan_id}", json=_apply_clear(body, clear, _PLAN_CLEARABLE)
@@ -229,20 +220,21 @@ async def avery_plans(
     if action == "delete":
         return await client.delete(f"/api/plans/{plan_id}")
 
-    if action == "schedule":
-        body = _omit_none({
-            "task_ids": task_ids,
-            "default_start_time": default_start_time, "default_minutes": default_minutes,
-        })
-        return await client.post(f"/api/plans/{plan_id}/schedule", json=body)
+    if action == "start":
+        return await client.post(f"/api/plans/{plan_id}/start")
 
     if action == "check_in":
-        _require(decision, "decision", action)
-        body = _omit_none({"note": note, "decision": decision, "day": day})
+        if kind == "log":
+            _require(note, "note", "check_in with kind='log'")
+            if decision is not None:
+                raise ValueError("a log entry has no decision; use kind='review' for the weekly review.")
+        else:
+            _require(decision, "decision", action)
+        body = _omit_none({"kind": kind, "note": note, "decision": decision, "day": day})
         return await client.post(f"/api/plans/{plan_id}/checkins", json=body)
 
     if action == "update_check_in":
-        body = _omit_none({"note": note, "decision": decision})
+        body = _omit_none({"note": note, "decision": decision, "day": day})
         return await client.patch(f"/api/plan-checkins/{checkin_id}", json=body)
 
     if action == "delete_check_in":
@@ -263,38 +255,39 @@ async def avery_plans(
 async def avery_plan_tasks(
     action: Annotated[str, Field(description=f"One of: {', '.join(_TASK_ACTIONS)}.")],
     plan_id: Annotated[int | None, Field(description="Which plan to add to. Required for create.")] = None,
-    task_id: Annotated[int | None, Field(description="Which session (its task id). Required for update, delete.")] = None,
-    tasks: Annotated[list[dict] | None, Field(description="create: several sessions at once, each shaped like the single-session fields below.")] = None,
-    title: Annotated[str | None, Field(description="What the session is. Required to create one.")] = None,
-    notes: Annotated[str | None, Field(description="The one-line target, e.g. \"conversational pace, about 6:20/km\".")] = None,
-    day: Annotated[str | None, Field(description='The planned day, "YYYY-MM-DD". Required to create one.')] = None,
-    time: Annotated[str | None, Field(description='"HH:MM", used when it is put on the calendar.')] = None,
+    task_id: Annotated[int | None, Field(description="Which task (its task id). Required for update, delete.")] = None,
+    tasks: Annotated[list[dict] | None, Field(description="create: several tasks at once, each shaped like the single-task fields below.")] = None,
+    title: Annotated[str | None, Field(description="What the task is. Required to create one.")] = None,
+    notes: Annotated[str | None, Field(description="Details, e.g. \"conversational pace, about 6:20/km\".")] = None,
+    day: Annotated[str | None, Field(description='The task\'s day, "YYYY-MM-DD" — its planned date and due date together. Required to create one.')] = None,
+    time: Annotated[str | None, Field(description='"HH:MM": its start time on the calendar.')] = None,
     minutes: Annotated[int | None, Field(description="Length in minutes.")] = None,
-    result: Annotated[str | None, Field(description='update: what actually happened, e.g. "21:40 · avg HR 152".')] = None,
-    skipped: Annotated[bool | None, Field(description="update: true skips the session (the to-do is archived, which also takes it off the calendar); false brings it back.")] = None,
-    clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: time, minutes.")] = None,
+    skipped: Annotated[bool | None, Field(description="update: true skips the task (the to-do is archived, which also takes it off the calendar); false brings it back.")] = None,
+    clear: Annotated[list[str] | None, Field(description="update only: fields to empty. Allowed: day (also clears the time), time, minutes.")] = None,
 ) -> object:
-    """Add, change and remove the sessions inside a plan. Each one is a to-do.
+    """Add, change and remove the tasks inside a plan. Each one is a to-do.
 
-    There is no list action: a plan's sessions come back in avery_plans get,
-    each with its state and where it actually sits on the calendar.
+    There is no list action: a plan's tasks come back in avery_plans get,
+    each with its state, day and time.
 
-    Editing a session that is already on the calendar moves it there too. A
-    finished session's day and time are fixed, but its
-    result can always be recorded. delete takes the session out of the plan; a
-    finished one stays on the user's to-do list as completed.
+    A task's day is its planned date and its due date at once, so setting or
+    moving the day moves it on the calendar and keeps its deadline in step;
+    its time is its start time there. Clearing the day takes it off the
+    calendar. A finished task's day and time are fixed. delete takes the task
+    out of the plan; a finished one stays on the user's to-do list as
+    completed. Record how a workout went with avery_plans check_in
+    kind="log", not on the task.
 
     Args:
         action: One of create, update, delete.
         plan_id: Which plan, for create.
-        task_id: Which session, for update and delete.
-        tasks: Several sessions to create at once.
-        title: What the session is.
-        notes: The target.
-        day: The planned day.
+        task_id: Which task, for update and delete.
+        tasks: Several tasks to create at once.
+        title: What the task is.
+        notes: Details.
+        day: The task's day.
         time: "HH:MM".
         minutes: Length in minutes.
-        result: What happened.
         skipped: Skip or unskip.
         clear: Fields to empty on update.
     """
@@ -322,7 +315,7 @@ async def avery_plan_tasks(
     _require(task_id, "task_id", action)
 
     if action == "update":
-        body = {**fields, **_omit_none({"result": result, "skipped": skipped})}
+        body = {**fields, **_omit_none({"skipped": skipped})}
         return await _get_client().patch(
             f"/api/plan-tasks/{task_id}", json=_apply_clear(body, clear, _TASK_CLEARABLE)
         )
