@@ -24,10 +24,14 @@ import {
   type Segment,
 } from '../lib/geometry'
 import { layoutSegments, type LaidOutSegment } from '../lib/overlap'
-import { EventCard, cardColumnStyle } from './EventCard'
+import { CARD_RIGHT_GUTTER_PX, EventCard, cardColumnStyle } from './EventCard'
+import { useIsNarrow } from '../hooks/useIsNarrow'
+import { useNow } from '../hooks/useNow'
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const GUTTER_PX = 56
+/** A card's free right-hand strip in the phone's seven-column week. */
+const TIGHT_RIGHT_GUTTER_PX = 3
 /** How long a new item starts out, and so how tall the placeholder block is. */
 const PLACEHOLDER_MINUTES = 60
 
@@ -55,6 +59,7 @@ function GridCard({
   onToggleComplete,
   onDragStart,
   onPointerDownResize,
+  rightGutterPx,
 }: {
   event: CalendarItem
   segment: Segment
@@ -73,6 +78,7 @@ function GridCard({
   onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
   onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onPointerDownResize?: (e: React.PointerEvent, edge: 'start' | 'end') => void
+  rightGutterPx: number
 }) {
   // Open and toggle-complete are deferred (up to DOUBLE_CLICK_MS after pointer-up),
   // and a long press waits LONG_PRESS_MS before it resolves — `invalidateCalendar`
@@ -107,7 +113,7 @@ function GridCard({
   // Resize handles are hit targets laid directly over the card's own top/bottom
   // edge, so they must track the same column slot the card itself occupies —
   // otherwise a handle would stretch across a sibling card sharing the row.
-  const handleStyle = cardColumnStyle(columnIndex, columnCount, columnSpan)
+  const handleStyle = cardColumnStyle(columnIndex, columnCount, columnSpan, rightGutterPx)
 
   return (
     // Neither the press nor the tap's trailing click belongs to the empty column:
@@ -129,6 +135,7 @@ function GridCard({
         onToggleComplete={onGlyphToggleComplete}
         isDragging={isDragging}
         dragOffset={dragOffset}
+        rightGutterPx={rightGutterPx}
       />
       {onPointerDownResize && segment.isStart && (
         <div
@@ -161,6 +168,15 @@ function GridCard({
 
 /** "6" -> "6 AM", "13" -> "1 PM", "24" (midnight, the grid's floor label for the next
  *  day) -> "12 AM". */
+/** The current time beside the now line: "11:38 AM", or "11:38" in a phone's
+ *  narrower gutter. */
+function nowLabel(now: Date, short: boolean): string {
+  const h = now.getHours()
+  const m = String(now.getMinutes()).padStart(2, '0')
+  if (short) return `${h}:${m}`
+  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 function hourLabel(hour: number): string {
   const h = hour % 24
   const period = h < 12 ? 'AM' : 'PM'
@@ -241,13 +257,16 @@ export function WeekGrid({
   // Every day gets the same strip height (or none), so the header row stays even.
   const showStrip = !!strip && strip.size > 0
   const days = Array.from({ length: dayCount }, (_, i) => addDays(weekStart, i))
-  const todayKey = formatDate(new Date())
+  const now = useNow()
+  const todayKey = formatDate(now)
   const todayIndex = days.findIndex((d) => formatDate(d) === todayKey)
+  // The phone's week is seven ~47px columns: cards there keep only a sliver free on
+  // their right instead of the usual 12px, which would leave no room for text.
+  const narrow = useIsNarrow()
+  const rightGutterPx = narrow && dayCount >= 5 ? TIGHT_RIGHT_GUTTER_PX : CARD_RIGHT_GUTTER_PX
 
-  const nowMinutes = (() => {
-    const now = new Date()
-    return now.getHours() * 60 + now.getMinutes() - GRID.startHour * 60
-  })()
+  const nowMinutes = now.getHours() * 60 + now.getMinutes() - GRID.startHour * 60
+  // Only when the days on screen include today — another week has no "now".
   const showNowLine = todayIndex >= 0 && nowMinutes >= 0 && nowMinutes <= GRID_MINUTES
 
   // Routine blocks are the allocation, not appointments: they render as full-width
@@ -381,7 +400,7 @@ export function WeekGrid({
           return (
             <div
               key={i}
-              className="sticky top-0 z-40 flex flex-col border-b border-l border-line bg-surface px-2 py-2 text-center"
+              className="@container sticky top-0 z-40 flex flex-col border-b border-l border-line bg-surface px-2 py-2 text-center @max-[64px]:px-0.5"
             >
               <div className="text-[11px] uppercase tracking-wide text-ink-faint">
                 {DAY_NAMES[(d.getDay() + 6) % 7]}
@@ -417,7 +436,7 @@ export function WeekGrid({
                   data-event-id={event.id}
                   data-panel-anchor=""
                   onClick={() => onOpen(event)}
-                  className="mt-0.5 block w-full truncate rounded-[4px] px-1 text-left text-[9px] font-medium leading-[14px] text-white"
+                  className="mt-0.5 block w-full truncate rounded-[4px] px-1 text-left text-[9px] font-medium leading-[14px] text-white @max-[64px]:line-clamp-2 @max-[64px]:whitespace-normal @max-[64px]:px-0.5 @max-[64px]:leading-[11px] @max-[64px]:[overflow-wrap:anywhere]"
                   style={{
                     background:
                       event.source === 'google'
@@ -447,6 +466,14 @@ export function WeekGrid({
           className="sticky left-0 z-30 bg-surface"
           style={{ height: heightPx }}
         >
+          {showNowLine && (
+            <div
+              className="absolute right-0 z-10 -translate-y-1/2 whitespace-nowrap bg-surface pr-1 pl-0.5 text-right text-[10px] font-bold tabular-nums"
+              style={{ top: minutesToPx(nowMinutes, pxPerHour), color: 'var(--now)' }}
+            >
+              {nowLabel(now, gutterPx < GUTTER_PX)}
+            </div>
+          )}
           {marks.map((h) => (
             <div
               key={h}
@@ -501,14 +528,25 @@ export function WeekGrid({
                     style={{ top: minutesToPx((h - GRID.startHour) * 60, pxPerHour) }}
                   />
                 ))}
-              {isToday && showNowLine && (
+              {showNowLine && (
+                // Across the whole week, like Google Calendar: strong in today's
+                // column, with a dot where today begins; lighter in the other days.
                 <div
-                  className="pointer-events-none absolute inset-x-0 z-10 h-px"
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 z-10"
                   style={{
-                    top: minutesToPx(nowMinutes, pxPerHour),
-                    background: 'var(--rose-deep)',
+                    top: minutesToPx(nowMinutes, pxPerHour) - (isToday ? 1 : 0.5),
+                    height: isToday ? 2 : 1,
+                    background: isToday ? 'var(--now)' : 'color-mix(in srgb, var(--now) 45%, transparent)',
                   }}
-                />
+                >
+                  {isToday && (
+                    <span
+                      className="absolute -left-[5px] -top-[4px] size-[10px] rounded-full"
+                      style={{ background: 'var(--now)' }}
+                    />
+                  )}
+                </div>
               )}
               {placeholder && formatDate(placeholder.day) === formatDate(days[dayIndex]) && (
                 <PlaceholderBlock
@@ -562,6 +600,7 @@ export function WeekGrid({
                     onToggleComplete={onToggleComplete}
                     onDragStart={onDragStart}
                     onPointerDownResize={onEventPointerDownResize?.(event)}
+                    rightGutterPx={rightGutterPx}
                   />
                 )
               })}
@@ -688,10 +727,12 @@ function RoutineBand({
   const bandStyle = bandColumnStyle(columnIndex, columnCount, columnSpan)
   return (
     <div
+      // Clipped to its own box (labels used to run into the next day), and a size
+      // container so a narrow band drops the caps and letter-spacing to fit.
       className={
         columnCount <= 1
-          ? 'pointer-events-none absolute inset-x-0'
-          : 'pointer-events-none absolute'
+          ? '@container pointer-events-none absolute inset-x-0 overflow-hidden'
+          : '@container pointer-events-none absolute overflow-hidden'
       }
       style={{
         top: segment.topPx,
@@ -709,13 +750,13 @@ function RoutineBand({
         // The band itself sits at 0.16 opacity, so the label must NOT inherit that
         // wash: it renders in the app ink with the tag colour as a leading dot,
         // which stays readable on any band colour.
-        <div className="flex items-center gap-1 px-1.5 pt-0.5">
+        <div className="flex items-center gap-1 px-1.5 pt-0.5 @max-[64px]:items-start @max-[64px]:px-1">
           <span
             aria-hidden
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            className="h-1.5 w-1.5 shrink-0 rounded-full @max-[64px]:hidden"
             style={{ background: color }}
           />
-          <span className="calendar-card-title break-words text-[10px] font-medium uppercase tracking-wide text-ink-muted">
+          <span className="calendar-card-title min-w-0 text-[10px] font-medium uppercase tracking-wide text-ink-muted [overflow-wrap:anywhere] @max-[64px]:text-[9px] @max-[64px]:leading-[1.2] @max-[64px]:normal-case @max-[64px]:tracking-normal">
             {event.title}
           </span>
         </div>

@@ -9,6 +9,13 @@ export const BUTTON_QUIET =
 /** The second of the two headline actions: outlined, as present as the primary. */
 export const BUTTON_STRONG =
   'rounded-[8px] border border-ink/25 px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-[var(--pale)]/50 disabled:opacity-50'
+/** The one main action of a page, in the accent colour, so it reads as a button
+ *  at a glance (a pale fill on a pale page did not). */
+export const BUTTON_SOLID =
+  'inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-[var(--rose-deep)] px-4 py-2.5 text-sm font-semibold text-[var(--surface-raised)] shadow-sm transition active:scale-[0.98] hover:opacity-90 disabled:opacity-50'
+/** Its companion: outlined, same size. */
+export const BUTTON_OUTLINE =
+  'inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-ink/20 bg-[var(--surface-raised)] px-4 py-2.5 text-sm font-semibold text-ink transition active:scale-[0.98] hover:bg-[var(--pale)]/40 disabled:opacity-50'
 export const BUTTON_ICON =
   'inline-flex size-8 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-[var(--pale)]/60 hover:text-ink disabled:opacity-50'
 /** A small control that appears on hover of its row or card. */

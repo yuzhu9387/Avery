@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { Plan, PlanCheckin, PlanPhase, PlanTask } from '../api/types'
 import {
+  currentPhase,
+  daysLeft,
   planResults,
   applyPlanPatch,
   currentPhaseLabel,
@@ -337,5 +339,28 @@ describe('planResults', () => {
       [log(10, '2026-11-18', 'Ran anyway')],
     )
     expect(rows[0]).toMatchObject({ day: '2026-11-18', logs: [{ note: 'Ran anyway' }] })
+  })
+})
+
+describe('daysLeft', () => {
+  it('counts whole days to the end date, across a year end and a DST change', () => {
+    expect(daysLeft('2027-02-07', '2026-12-03')).toBe(66)
+    expect(daysLeft('2026-11-02', '2026-10-31')).toBe(2)
+  })
+  it('is 0 on the last day and null once it has passed or without an end', () => {
+    expect(daysLeft('2026-12-03', '2026-12-03')).toBe(0)
+    expect(daysLeft('2026-12-02', '2026-12-03')).toBeNull()
+    expect(daysLeft(null, '2026-12-03')).toBeNull()
+  })
+})
+
+describe('currentPhase', () => {
+  it('names the current phase with its place in the plan', () => {
+    const plan = {
+      phases: [phase('a', '2026-11-30', '2026-12-20'), phase('b', '2026-12-21', '2027-01-17')],
+      progress: { current_phase_id: 'b' },
+    } as unknown as Plan
+    expect(currentPhase(plan)).toEqual({ name: 'b', index: 2, count: 2 })
+    expect(currentPhase({ ...plan, progress: { current_phase_id: null } } as unknown as Plan)).toBeNull()
   })
 })

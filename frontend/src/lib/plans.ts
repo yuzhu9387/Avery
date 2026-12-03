@@ -277,3 +277,17 @@ export function planResults(tasks: PlanTask[], checkins: PlanCheckin[]): ResultR
     })
     .sort((a, b) => (a.day ?? '').localeCompare(b.day ?? '') || a.task.id - b.task.id)
 }
+
+/** Where a running plan is: its current phase, which one, and of how many. */
+export function currentPhase(plan: Plan): { name: string; index: number; count: number } | null {
+  const index = plan.phases.findIndex((p) => p.id === plan.progress.current_phase_id)
+  return index < 0 ? null : { name: plan.phases[index].name, index: index + 1, count: plan.phases.length }
+}
+
+/** Whole days from `today` to the plan's end date: 0 on the last day, null with no
+ *  end date or once it has passed. */
+export function daysLeft(end: string | null, today: string): number | null {
+  if (!end) return null
+  const days = Math.round((parseDay(end).getTime() - parseDay(today).getTime()) / 86_400_000)
+  return days >= 0 ? days : null
+}
