@@ -208,7 +208,9 @@ and a **Due** date (the deadline); tasks without a When are listed as *Unschedul
 Make the plan, execute it, look back — all by hand in the app, or drafted by Claude over MCP.
 
 - **Plans page** — plans in progress (with drafts) and **Accomplishments** grouped by year, on one
-  page. Each plan has its own page, and everything on it is edited in place.
+  page. Each plan has its own page, and everything on it is edited in place. The page reads top to
+  bottom as **Goals → Progress & success criteria → Check-ins → Tasks → Results**, each under its
+  own heading.
 - **Goals** lead the page: one card per goal, tagged level 1, 2 or 3, dragged to reorder. Under them,
   **progress** (a done / missed bar with adherence and skips) sits next to the **success criteria**
   (sentences graded met / missed at the end).
@@ -224,18 +226,26 @@ Make the plan, execute it, look back — all by hand in the app, or drafted by C
 - **Start plan** turns a draft into a running plan: from then on a task left undone past its day is
   **missed**. **Progress** is read from the tasks: done, missed, skipped, adherence (done of what was
   due) and a health label (on track ≥ 80%, at risk ≥ 50%, off track below).
-- **Check-ins** are a log of their own, apart from the tasks: **Log a workout** records what you did on
-  a day ("Easy run 8 km · 52:10 · avg HR 148"), and the **Weekly review** ends in a decision — keep
-  going, adjust, drop — and freezes the numbers at that moment. The section asks for a review when a
-  phase ends (weekly without phases).
+- **Check-ins** are a log of their own, apart from the tasks, in one compact box: **Log a workout**
+  records what you did on a day ("Easy run 8 km · 52:10 · avg HR 148"), and the **Weekly review** ends
+  in a decision — keep going, adjust, drop — and freezes the numbers at that moment. Each saved entry
+  is a one- or two-line row; click it to open it in place for editing, and adding opens the same
+  form at the top of the box. The section asks for a review when a phase ends (weekly without
+  phases).
+- **Results** lists every finished task in day order, so a series reads as a trend, with its result:
+  the workout log of that day. Writing a result there adds the log, so it is recorded once and shows
+  in both places. A finished plan's look back sits here too.
 - **Finish** grades each criterion, records a retrospective, freezes the numbers and releases the
   tasks that did not happen (archived, so off the to-do list and the calendar). **Reopen** brings
   them back where they were; **Log accomplishment** records something achieved without a plan in
   Avery. A finished task is never changed or removed by anything a plan does.
 
 <p align="center">
+  <img src="docs/images/plan-checkins.png" alt="Check-ins: workout logs and a weekly review in one compact box" width="49%" />
   <img src="docs/images/plan-tasks.png" alt="A plan's tasks, grouped by phase and day" width="49%" />
-  <img src="docs/images/plan-checkins.png" alt="Check-ins: workout logs and a weekly review" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/images/plan-results.png" alt="Results: each finished task with its workout log" width="80%" />
 </p>
 <p align="center">
   <img src="docs/images/plans.png" alt="Plans page: in progress and accomplishments by year" width="80%" />
@@ -493,7 +503,7 @@ backend/          FastAPI + async SQLAlchemy + SQLite + Alembic
   seeds/          one-shot importer for a real routine/tags/rules snapshot
   tests/          pytest (1023 passing)
 frontend/         React 19 + TypeScript + Vite + Tailwind 4
-  src/            pages, components, hooks, pure-logic lib (501 vitest passing)
+  src/            pages, components, hooks, pure-logic lib (504 vitest passing)
 docs/             design specs, plans, backlog, OAuth setup
 data/             your SQLite database lives here (git-ignored)
 Dockerfile        single-container build: static frontend served by the backend
@@ -560,7 +570,7 @@ All optional unless you want OAuth. Names only — set values in `backend/.env`:
 
 ```bash
 cd backend  && arch -arm64 .venv/bin/pytest -q     # 1023 passing
-cd frontend && npx vitest run                       # 501 passing
+cd frontend && npx vitest run                       # 504 passing
 cd frontend && npx tsc -b                           # typecheck
 ```
 

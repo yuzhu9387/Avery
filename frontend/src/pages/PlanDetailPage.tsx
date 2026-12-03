@@ -15,9 +15,9 @@ import { GoalCards } from '../components/plans/GoalCards'
 import { PlanHero } from '../components/plans/PlanHero'
 import { ProgressPanel } from '../components/plans/ProgressPanel'
 import { PlanTaskList } from '../components/plans/PlanTaskList'
-import { RetroSection } from '../components/plans/RetroSection'
+import { ResultsSection } from '../components/plans/ResultsSection'
 import { BUTTON_QUIET, wash } from '../components/plans/styles'
-import { ErrorLine } from '../components/plans/ui'
+import { ErrorLine, SectionHeader } from '../components/plans/ui'
 import { useDeletePlan, usePlan, useReopenPlan, useStartPlan, useUpdatePlan } from '../hooks/usePlans'
 import { useTags } from '../hooks/useTags'
 import { formatDate } from '../lib/datetime'
@@ -92,22 +92,25 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
 
       <GoalCards goals={plan.goals} editable onSave={(edit) => patchFrom((p) => ({ goals: edit(p.goals) }))} />
 
-      <div className="mb-10 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <ProgressPanel plan={plan} today={today} />
-        <CriteriaPanel
-          criteria={plan.criteria}
-          finished={done}
-          onSave={(edit) =>
-            patchFrom((p) => ({ criteria: cleanCriteria(edit(p.criteria).map((c) => ({ result: null, actual: '', ...c }))) }))
-          }
-        />
-      </div>
-
-      <PlanTaskList plan={plan} today={today} onPatchPlan={patchFrom} />
+      <section aria-label="Progress and success criteria" className="mb-12">
+        <SectionHeader title="Progress & success criteria" hint="How it is going, and how you will know you got there." />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <ProgressPanel plan={plan} today={today} />
+          <CriteriaPanel
+            criteria={plan.criteria}
+            finished={done}
+            onSave={(edit) =>
+              patchFrom((p) => ({ criteria: cleanCriteria(edit(p.criteria).map((c) => ({ result: null, actual: '', ...c }))) }))
+            }
+          />
+        </div>
+      </section>
 
       <CheckinsSection plan={plan} today={today} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
 
-      {done && <RetroSection retro={plan.retro} onSave={(retro) => patch({ retro })} />}
+      <PlanTaskList plan={plan} today={today} onPatchPlan={patchFrom} />
+
+      <ResultsSection plan={plan} onSaveRetro={(retro) => patch({ retro })} />
 
       <Modal open={dialog?.kind === 'finish'} onClose={close} title="Finish plan">
         {dialog?.kind === 'finish' && (

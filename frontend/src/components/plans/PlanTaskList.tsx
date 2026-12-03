@@ -11,8 +11,8 @@ import { formatSlot, groupTasks, nextDay, nextFreeDay, shortDay, slotDraft, slot
 import type { TaskGroup } from '../../lib/plans'
 import { InlineText } from '../InlineText'
 import { InlineDate } from './inline'
-import { BUTTON_PRIMARY, HOVER_ACTION, INPUT, SECTION_HEADING, wash } from './styles'
-import { ErrorLine, Pill } from './ui'
+import { BUTTON_PRIMARY, HOVER_ACTION, INPUT, wash } from './styles'
+import { ErrorLine, Pill, SectionHeader } from './ui'
 
 /** Day column | content. Every row on the list uses it, so dates line up. */
 const DAY_ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] gap-x-3 sm:grid-cols-[3.5rem_minmax(0,1fr)] sm:gap-x-4'
@@ -69,13 +69,12 @@ export function PlanTaskList({
     })
 
   return (
-    <section className="mb-10" aria-label="Tasks">
-      <div className="mb-1 flex items-baseline justify-between">
-        <h2 className={SECTION_HEADING}>Tasks</h2>
-        <span className="text-xs text-ink-faint tabular-nums">
-          {plan.progress.total} {plan.progress.total === 1 ? 'task' : 'tasks'}
-        </span>
-      </div>
+    <section className="mb-12" aria-label="Tasks">
+      <SectionHeader
+        title="Tasks"
+        aside={`${plan.progress.total} ${plan.progress.total === 1 ? 'task' : 'tasks'}`}
+        hint="By phase and day. Each task is on your calendar on its day."
+      />
       <ErrorLine message={error} />
 
       {noPhases && open && (

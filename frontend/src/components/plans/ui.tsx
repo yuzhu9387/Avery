@@ -84,3 +84,33 @@ export function ErrorLine({ message }: { message: string | null }) {
     </p>
   )
 }
+
+/** The head of one of the plan page's sections: a title you can find at a glance,
+ *  a line on what the section holds, and the section's own actions on the right,
+ *  over a rule that marks where the section starts. */
+export function SectionHeader({
+  title,
+  hint,
+  aside,
+  children,
+}: {
+  title: string
+  hint?: string
+  /** A small count or status beside the title. */
+  aside?: ReactNode
+  /** The section's actions. */
+  children?: ReactNode
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-line pb-2">
+      <div className="min-w-0">
+        <h2 className="flex items-baseline gap-2 font-display text-xl leading-tight text-ink">
+          {title}
+          {aside !== undefined && <span className="font-sans text-xs text-ink-faint tabular-nums">{aside}</span>}
+        </h2>
+        {hint && <p className="mt-0.5 text-xs text-ink-muted">{hint}</p>}
+      </div>
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  )
+}

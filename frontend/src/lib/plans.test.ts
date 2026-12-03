@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Plan, PlanPhase, PlanTask } from '../api/types'
+import type { Plan, PlanCheckin, PlanPhase, PlanTask } from '../api/types'
 import {
+  planResults,
   applyPlanPatch,
   currentPhaseLabel,
   deleteSummary,
@@ -295,5 +296,46 @@ describe('deleteSummary', () => {
       checkins: [],
     }
     expect(deleteSummary(p)).toBe('1 completed task stays as an ordinary to-do. Nothing else changes.')
+  })
+})
+
+describe('planResults', () => {
+  const log = (id: number, day: string, note: string, created = `${day}T08:00:00`): PlanCheckin => ({
+    id, plan_id: 1, kind: 'log', day, note, decision: null, snapshot: {}, created_at: created,
+  })
+  const review = (id: number, day: string): PlanCheckin => ({
+    id, plan_id: 1, kind: 'review', day, note: 'week', decision: 'continue', snapshot: {}, created_at: `${day}T21:00:00`,
+  })
+
+  it('lists only finished tasks, in day order, each with the logs of its day', () => {
+    const rows = planResults(
+      [
+        task(2, '2026-11-21', { state: 'done' }),
+        task(1, '2026-11-17', { state: 'done' }),
+        task(3, '2026-11-19', { state: 'missed' }),
+        task(4, '2026-12-05', { state: 'planned' }),
+      ],
+      [log(10, '2026-11-17', 'Easy 4 km'), log(11, '2026-11-19', 'Skipped, sick'), review(12, '2026-11-21')],
+    )
+    expect(rows.map((r) => r.task.id)).toEqual([1, 2])
+    expect(rows[0].logs.map((l) => l.note)).toEqual(['Easy 4 km'])
+    // A weekly review is not a result.
+    expect(rows[1].logs).toEqual([])
+  })
+
+  it('keeps several logs of one day oldest first', () => {
+    const rows = planResults(
+      [task(1, '2026-11-17', { state: 'done' })],
+      [log(11, '2026-11-17', 'second', '2026-11-17T20:00:00'), log(10, '2026-11-17', 'first', '2026-11-17T07:50:00')],
+    )
+    expect(rows[0].logs.map((l) => l.note)).toEqual(['first', 'second'])
+  })
+
+  it('counts an undated finished task on the day it was finished', () => {
+    const rows = planResults(
+      [task(1, null, { state: 'done', completed_at: '2026-11-18T07:40:00' })],
+      [log(10, '2026-11-18', 'Ran anyway')],
+    )
+    expect(rows[0]).toMatchObject({ day: '2026-11-18', logs: [{ note: 'Ran anyway' }] })
   })
 })

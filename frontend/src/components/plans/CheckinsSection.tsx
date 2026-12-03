@@ -4,8 +4,7 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { CheckinDecision, CheckinKind, PlanCheckin, PlanDetail } from '../../api/types'
 import { useAddCheckin, useDeleteCheckin, useUpdateCheckin } from '../../hooks/usePlans'
-import { shortDay } from '../../lib/plans'
-import { InlineDate, InlineTextarea } from './inline'
+import { shortDay, weekdayShort } from '../../lib/plans'
 import {
   BUTTON_PRIMARY,
   BUTTON_QUIET,
@@ -13,24 +12,39 @@ import {
   DECISIONS,
   HOVER_ACTION,
   INPUT,
-  SECTION_HEADING,
+  PANEL,
   decisionLabel,
   percent,
   wash,
 } from './styles'
-import { ErrorLine, Pill } from './ui'
+import { ErrorLine, Pill, SectionHeader } from './ui'
 
-/** Fixed height for every note box: a long note scrolls inside it. */
-const NOTE_BOX = 'h-[4.5rem]'
-
-const KIND: Record<CheckinKind, { label: string; color: string }> = {
-  log: { label: 'Log', color: 'var(--sage)' },
-  review: { label: 'Weekly review', color: 'var(--clay)' },
+const KIND: Record<CheckinKind, { label: string; color: string; save: string }> = {
+  log: { label: 'Log', color: 'var(--sage)', save: 'Save log' },
+  review: { label: 'Weekly review', color: 'var(--clay)', save: 'Save review' },
 }
 
-/** The plan's check-in log, apart from its tasks: a record of each workout (or
- *  whatever happened that day) and the weekly reviews, newest first. Shown once
- *  the plan has started, and on a draft that already has entries. */
+/** What is open in the box: a new entry of a kind, or an existing entry by id. */
+type Open = { mode: 'new'; kind: CheckinKind } | { mode: 'edit'; id: number } | null
+
+type Draft = { day: string; note: string; decision: CheckinDecision | null }
+
+/** A weekly review's frozen numbers, in one short phrase. */
+function reviewNumbers(entry: PlanCheckin): string | null {
+  const { done, due, adherence } = entry.snapshot
+  if (due === undefined) return null
+  return due > 0 && done !== undefined && adherence !== undefined
+    ? `${done} of ${due} due done (${percent(adherence)})`
+    : 'nothing due yet'
+}
+
+/**
+ * The plan's check-ins, apart from its tasks: a log of each workout (or whatever
+ * happened that day) and the weekly reviews, newest first, in one box. Saved
+ * entries are compact rows; a row opens into a form to edit it, and adding an
+ * entry opens the same form at the top. Shown once the plan has started, and on a
+ * draft that already has entries.
+ */
 export function CheckinsSection({
   plan,
   today,
@@ -41,306 +55,300 @@ export function CheckinsSection({
   /** A weekly review that decides to drop the plan goes straight on to Finish. */
   onDrop: () => void
 }) {
-  const open = plan.status !== 'done'
-  const [composing, setComposing] = useState<CheckinKind | null>(null)
+  const editable = plan.status !== 'done'
+  const [open, setOpen] = useState<Open>(null)
   const add = useAddCheckin()
   const update = useUpdateCheckin()
   const remove = useDeleteCheckin()
 
   if (plan.status === 'draft' && plan.checkins.length === 0) return null
 
+  const close = () => {
+    setOpen(null)
+    add.reset()
+    update.reset()
+  }
   const compose = (kind: CheckinKind) => {
-    add.reset()
-    setComposing(kind)
+    close()
+    setOpen({ mode: 'new', kind })
   }
-  const stop = () => {
-    setComposing(null)
-    add.reset()
-  }
-  const due = open && plan.progress.check_in_due
+  const due = editable && plan.progress.check_in_due
+  const logs = plan.checkins.filter((c) => c.kind === 'log').length
+  const reviews = plan.checkins.length - logs
 
   return (
-    <section className="mb-10" aria-label="Check-ins">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 className={`${SECTION_HEADING} mb-0`}>Check-ins</h2>
-        {open && composing === null && (
-          <div className="flex gap-2">
+    <section className="mb-12" aria-label="Check-ins">
+      <SectionHeader
+        title="Check-ins"
+        aside={plan.checkins.length > 0 ? `${logs} ${logs === 1 ? 'log' : 'logs'} · ${reviews} ${reviews === 1 ? 'review' : 'reviews'}` : undefined}
+        hint="Log each workout, and look back once a week."
+      >
+        {editable && (
+          <>
             <button type="button" onClick={() => compose('log')} className={BUTTON_STRONG}>
               Log a workout
             </button>
             <button type="button" onClick={() => compose('review')} className={due ? BUTTON_PRIMARY : BUTTON_STRONG}>
               Weekly review
             </button>
-          </div>
+          </>
         )}
-      </div>
-      <ErrorLine message={errorMessage(update.error ?? remove.error)} />
+      </SectionHeader>
+      <ErrorLine message={errorMessage(remove.error)} />
 
-      {due && composing !== 'review' && (
+      {due && !(open?.mode === 'new' && open.kind === 'review') && (
         <button
           type="button"
           onClick={() => compose('review')}
-          className="mb-3 block w-full rounded-[12px] px-4 py-2.5 text-left text-sm text-ink transition-opacity hover:opacity-80"
+          className="mb-3 block w-full rounded-[12px] px-4 py-2 text-left text-sm text-ink transition-opacity hover:opacity-80"
           style={{ background: wash('var(--clay)', 30) }}
         >
           A stretch just ended. How did it go? <span className="font-medium underline">Write the weekly review</span>
         </button>
       )}
 
-      {composing === 'log' && (
-        <NewLog
-          today={today}
-          pending={add.isPending}
-          error={errorMessage(add.error)}
-          onCancel={stop}
-          onSave={(note, day) =>
-            add.mutate({ planId: plan.id, body: { kind: 'log', note, day } }, { onSuccess: () => setComposing(null) })
-          }
-        />
-      )}
-      {composing === 'review' && (
-        <NewReview
-          pending={add.isPending}
-          error={errorMessage(add.error)}
-          onCancel={stop}
-          onSave={(note, decision) =>
-            add.mutate(
-              { planId: plan.id, body: { kind: 'review', note, decision } },
-              {
-                onSuccess: () => {
-                  setComposing(null)
-                  if (decision === 'drop') onDrop()
-                },
-              },
-            )
-          }
-        />
-      )}
+      <div className={`${PANEL} overflow-hidden`}>
+        <ul className="max-h-[28rem] divide-y divide-line overflow-y-auto">
+          {open?.mode === 'new' && (
+            <li>
+              <EntryForm
+                kind={open.kind}
+                initial={{ day: today, note: '', decision: open.kind === 'review' ? 'continue' : null }}
+                today={today}
+                pending={add.isPending}
+                error={errorMessage(add.error)}
+                onCancel={close}
+                onSave={(draft) =>
+                  add.mutate(
+                    {
+                      planId: plan.id,
+                      body:
+                        open.kind === 'log'
+                          ? { kind: 'log', note: draft.note, day: draft.day }
+                          : { kind: 'review', note: draft.note, decision: draft.decision!, day: draft.day },
+                    },
+                    {
+                      onSuccess: () => {
+                        close()
+                        if (open.kind === 'review' && draft.decision === 'drop') onDrop()
+                      },
+                    },
+                  )
+                }
+              />
+            </li>
+          )}
 
-      {plan.checkins.length === 0 && composing === null && (
-        <p className="text-sm text-ink-faint">
-          {open ? 'Nothing logged yet. Log each workout here, and look back once a week.' : 'Nothing was logged.'}
-        </p>
-      )}
-      <ul className="flex flex-col gap-3">
-        {plan.checkins.map((c) => (
-          <Entry
-            key={c.id}
-            entry={c}
-            editable={open}
-            onChange={(body) => update.mutate({ id: c.id, body })}
-            onDelete={() => remove.mutate(c.id)}
-          />
-        ))}
-      </ul>
+          {plan.checkins.length === 0 && open?.mode !== 'new' && (
+            <li className="px-4 py-3 text-sm text-ink-faint">
+              {editable ? 'Nothing logged yet.' : 'Nothing was logged.'}
+            </li>
+          )}
+
+          {plan.checkins.map((entry) =>
+            open?.mode === 'edit' && open.id === entry.id ? (
+              <li key={entry.id}>
+                <EntryForm
+                  kind={entry.kind}
+                  initial={{ day: entry.day, note: entry.note, decision: entry.decision }}
+                  today={today}
+                  pending={update.isPending || remove.isPending}
+                  error={errorMessage(update.error)}
+                  onCancel={close}
+                  onDelete={() => remove.mutate(entry.id, { onSuccess: close })}
+                  onSave={(draft) => {
+                    const body: { day?: string; note?: string; decision?: CheckinDecision } = {}
+                    if (draft.day !== entry.day) body.day = draft.day
+                    if (draft.note !== entry.note) body.note = draft.note
+                    if (draft.decision && draft.decision !== entry.decision) body.decision = draft.decision
+                    if (Object.keys(body).length === 0) close()
+                    else update.mutate({ id: entry.id, body }, { onSuccess: close })
+                  }}
+                />
+              </li>
+            ) : (
+              <EntryRow
+                key={entry.id}
+                entry={entry}
+                editable={editable}
+                onEdit={() => {
+                  close()
+                  setOpen({ mode: 'edit', id: entry.id })
+                }}
+                onDelete={() => remove.mutate(entry.id)}
+              />
+            ),
+          )}
+        </ul>
+      </div>
     </section>
   )
 }
 
-function Entry({
+/** A saved entry, as small as it can be: kind, day, and the note in at most two
+ *  lines (a review also says its decision and numbers). Click to open it. */
+function EntryRow({
   entry,
   editable,
-  onChange,
+  onEdit,
   onDelete,
 }: {
   entry: PlanCheckin
   editable: boolean
-  onChange: (body: { note?: string; decision?: CheckinDecision; day?: string }) => void
+  onEdit: () => void
   onDelete: () => void
 }) {
   const { label, color } = KIND[entry.kind]
   const review = entry.kind === 'review'
-  const { done, due, adherence } = entry.snapshot
-  return (
-    <li className="group rounded-[12px] border border-line px-4 py-3">
-      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-        <Pill color={color} muted={!review}>
-          {label}
-        </Pill>
-        <InlineDate
-          value={entry.day}
-          onCommit={(day) => day && onChange({ day })}
-          ariaLabel={`Day of the ${label.toLowerCase()} of ${shortDay(entry.day)}`}
-          disabled={!editable}
-          className="-mx-1"
-        />
-        {review &&
-          (editable && entry.decision ? (
-            <select
-              value={entry.decision}
-              onChange={(e) => onChange({ decision: e.target.value as CheckinDecision })}
-              aria-label="Decision"
-              className="rounded-[6px] bg-transparent font-medium text-ink outline-none hover:bg-[var(--pale)]/50"
-            >
-              {DECISIONS.map((d) => (
-                <option key={d.value} value={d.value}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          ) : (
-            entry.decision && <span className="font-medium text-ink">{decisionLabel(entry.decision)}</span>
-          ))}
-        {review && due !== undefined && (
-          <span className="text-ink-faint">
-            {due > 0 && done !== undefined && adherence !== undefined
-              ? `${done} of ${due} due done (${percent(adherence)})`
-              : 'nothing due yet'}
+  const numbers = review ? reviewNumbers(entry) : null
+  // On a phone the kind and day share one line over a full-width note; from `sm`
+  // up they are two fixed columns, so notes line up down the box.
+  const body = (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-start sm:gap-3">
+      <span className="flex items-center gap-2 sm:contents">
+        <span className="shrink-0 sm:w-[6.25rem] sm:pt-px">
+          <Pill color={color} muted={!review}>
+            {label}
+          </Pill>
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-xs text-ink-muted tabular-nums sm:w-[4.25rem] sm:pt-0.5">
+          {shortDay(entry.day)} <span className="text-ink-faint">{weekdayShort(entry.day)}</span>
+        </span>
+      </span>
+      <span className="min-w-0 flex-1">
+        {review && (
+          <span className="block text-xs text-ink-muted">
+            <span className="font-medium text-ink">{entry.decision ? decisionLabel(entry.decision) : ''}</span>
+            {numbers && ` · ${numbers}`}
           </span>
         )}
-        <span className="flex-1" />
-        {editable && (
-          <button
-            type="button"
-            aria-label={`Delete the ${label.toLowerCase()} of ${shortDay(entry.day)}`}
-            onClick={onDelete}
-            className={HOVER_ACTION}
-          >
-            ✕
-          </button>
-        )}
-      </div>
-      <InlineTextarea
-        value={entry.note}
-        onCommit={(note) => onChange({ note })}
-        ariaLabel={`${label} note of ${shortDay(entry.day)}`}
-        placeholder={editable ? 'Add a note' : ''}
-        rows={3}
-        // A log entry is its note; a review can do without one.
-        allowEmpty={review}
-        disabled={!editable}
-        className={`-mx-1.5 ${NOTE_BOX} text-sm text-ink`}
-      />
+        {entry.note && <span className="line-clamp-2 whitespace-pre-line text-sm text-ink">{entry.note}</span>}
+      </span>
+    </span>
+  )
+
+  if (!editable) return <li className="flex items-start px-4 py-2">{body}</li>
+
+  return (
+    <li className="group flex items-start gap-1 px-4 py-2 transition-colors hover:bg-[var(--pale)]/25">
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`Edit the ${label.toLowerCase()} of ${shortDay(entry.day)}`}
+        className="flex min-w-0 flex-1 text-left"
+      >
+        {body}
+      </button>
+      <button
+        type="button"
+        aria-label={`Delete the ${label.toLowerCase()} of ${shortDay(entry.day)}`}
+        onClick={onDelete}
+        className={HOVER_ACTION}
+      >
+        ✕
+      </button>
     </li>
   )
 }
 
-function ComposerFooter({ pending, label, disabled, onCancel }: {
-  pending: boolean
-  label: string
-  disabled?: boolean
-  onCancel: () => void
-}) {
-  return (
-    <>
-      <span className="flex-1" />
-      <button type="button" onClick={onCancel} className={BUTTON_QUIET}>
-        Cancel
-      </button>
-      <button type="submit" disabled={pending || disabled} className={BUTTON_PRIMARY}>
-        {pending ? 'Saving…' : label}
-      </button>
-    </>
-  )
-}
-
-/** A workout, or whatever happened that day: a day (today unless changed) and
- *  what was done. */
-function NewLog({
+/** The one form for adding and editing an entry: it opens in place, in the box,
+ *  and closes back to a compact row on Save or Cancel. */
+function EntryForm({
+  kind,
+  initial,
   today,
   pending,
   error,
   onSave,
   onCancel,
+  onDelete,
 }: {
+  kind: CheckinKind
+  initial: Draft
   today: string
   pending: boolean
   error: string | null
-  onSave: (note: string, day: string) => void
+  onSave: (draft: Draft) => void
   onCancel: () => void
+  /** Present when editing a saved entry. */
+  onDelete?: () => void
 }) {
-  const [note, setNote] = useState('')
-  const [day, setDay] = useState(today)
+  const [day, setDay] = useState(initial.day)
+  const [note, setNote] = useState(initial.note)
+  const [decision, setDecision] = useState(initial.decision)
+  const { label, color, save } = KIND[kind]
+  const review = kind === 'review'
+  // A log entry is its note; a review can do without one.
+  const ready = !!day && (review ? !!decision : !!note.trim())
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!note.trim() || !day) return
-    onSave(note.trim(), day)
+    if (ready) onSave({ day, note: note.trim(), decision })
   }
+
   return (
     <form
       onSubmit={submit}
       onKeyDown={(e) => e.key === 'Escape' && onCancel()}
-      className="mb-4 rounded-[12px] border border-line px-4 py-3"
+      className="px-4 py-3"
+      style={{ background: wash('var(--pale)', 22) }}
     >
       <ErrorLine message={error} />
-      <textarea
-        autoFocus
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        rows={3}
-        placeholder="What did you do? e.g. Easy run 8 km · 52:10 · avg HR 148"
-        aria-label="What did you do?"
-        className={`block w-full resize-none overflow-y-auto rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink outline-none ${NOTE_BOX}`}
-      />
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <Pill color={color} muted={!review}>
+          {label}
+        </Pill>
         <input
           type="date"
           value={day}
-          max={today}
+          max={review ? undefined : today}
           onChange={(e) => setDay(e.target.value)}
           aria-label="Day"
-          className={`${INPUT} py-1 text-xs`}
+          className={`${INPUT} py-0.5 text-xs`}
         />
-        <ComposerFooter pending={pending} label="Save log" disabled={!note.trim() || !day} onCancel={onCancel} />
+        {review && (
+          <div role="radiogroup" aria-label="Decision" className="flex flex-wrap gap-1">
+            {DECISIONS.map((d) => (
+              <button
+                key={d.value}
+                type="button"
+                role="radio"
+                aria-checked={decision === d.value}
+                onClick={() => setDecision(d.value)}
+                className="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                style={{
+                  borderColor: decision === d.value ? 'var(--ink)' : 'var(--line)',
+                  color: decision === d.value ? 'var(--ink)' : 'var(--ink-muted)',
+                }}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-    </form>
-  )
-}
-
-/** The weekly review: how it is going, and what to do about it. */
-function NewReview({
-  pending,
-  error,
-  onSave,
-  onCancel,
-}: {
-  pending: boolean
-  error: string | null
-  onSave: (note: string, decision: CheckinDecision) => void
-  onCancel: () => void
-}) {
-  const [note, setNote] = useState('')
-  const [decision, setDecision] = useState<CheckinDecision>('continue')
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    onSave(note.trim(), decision)
-  }
-  return (
-    <form
-      onSubmit={submit}
-      onKeyDown={(e) => e.key === 'Escape' && onCancel()}
-      className="mb-4 rounded-[12px] border border-line px-4 py-3"
-    >
-      <ErrorLine message={error} />
       <textarea
         autoFocus
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        rows={3}
-        placeholder="How did the week go? What got in the way?"
-        aria-label="How did the week go?"
-        className={`block w-full resize-none overflow-y-auto rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink outline-none ${NOTE_BOX}`}
+        rows={4}
+        placeholder={review ? 'How did the week go? What got in the way?' : 'What did you do? e.g. Easy run 8 km · 52:10 · avg HR 148'}
+        aria-label={review ? 'How did the week go?' : 'What did you do?'}
+        className="block h-24 w-full resize-y rounded-[8px] border border-line bg-surface px-2 py-1.5 text-sm text-ink outline-none"
       />
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label="Decision" className="flex flex-wrap gap-1">
-          {DECISIONS.map((d) => (
-            <button
-              key={d.value}
-              type="button"
-              role="radio"
-              aria-checked={decision === d.value}
-              onClick={() => setDecision(d.value)}
-              className="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
-              style={{
-                borderColor: decision === d.value ? 'var(--ink)' : 'var(--line)',
-                color: decision === d.value ? 'var(--ink)' : 'var(--ink-muted)',
-              }}
-            >
-              {d.label}
-            </button>
-          ))}
-        </div>
-        <ComposerFooter pending={pending} label="Save review" onCancel={onCancel} />
+      <div className="mt-2 flex items-center gap-2">
+        {onDelete && (
+          <button type="button" disabled={pending} onClick={onDelete} className={`${BUTTON_QUIET} text-[var(--over)]`}>
+            Delete
+          </button>
+        )}
+        <span className="flex-1" />
+        <button type="button" onClick={onCancel} className={BUTTON_QUIET}>
+          Cancel
+        </button>
+        <button type="submit" disabled={pending || !ready} className={BUTTON_PRIMARY}>
+          {pending ? 'Saving…' : save}
+        </button>
       </div>
     </form>
   )

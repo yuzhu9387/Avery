@@ -5,7 +5,8 @@ import type { GoalLevel, PlanGoal } from '../../api/types'
 import { levelLabel, moveItem } from '../../lib/plans'
 import { IconGrip } from '../icons'
 import { InlineTextarea } from './inline'
-import { HOVER_ACTION, LEVEL_COLOR, PANEL, SECTION_HEADING, wash } from './styles'
+import { BUTTON_LINK, HOVER_ACTION, LEVEL_COLOR, PANEL, wash } from './styles'
+import { SectionHeader } from './ui'
 
 const LEVELS: GoalLevel[] = [1, 2, 3]
 const CARD = `${PANEL} group relative flex min-h-[7.5rem] flex-col p-4`
@@ -59,15 +60,14 @@ export function GoalCards({
   }
 
   return (
-    <section aria-label="Goals" className="mb-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className={`${SECTION_HEADING} mb-0`}>Goals</h2>
+    <section aria-label="Goals" className="mb-12">
+      <SectionHeader title="Goals" hint="Level 1 is the headline goal. Drag a card to reorder.">
         {editable && goals.length > 0 && !adding && (
-          <button type="button" onClick={startAdding} className="rounded-[6px] px-1 text-xs text-ink-muted hover:text-ink">
+          <button type="button" onClick={startAdding} className={BUTTON_LINK}>
             + Add goal
           </button>
         )}
-      </div>
+      </SectionHeader>
       <ol className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {goals.map((goal, i) => (
           <li

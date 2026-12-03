@@ -1,5 +1,5 @@
 import type { PlanPatch, TaskPatch } from '../api/plans'
-import type { GoalLevel, Plan, PlanDetail, PlanPhase, PlanTask } from '../api/types'
+import type { GoalLevel, Plan, PlanCheckin, PlanDetail, PlanPhase, PlanTask } from '../api/types'
 import { formatDate } from './datetime'
 
 export interface DayGroup {
@@ -247,4 +247,33 @@ export function nextDay(day: string): string {
   const date = parseDay(day)
   date.setDate(date.getDate() + 1)
   return formatDate(date)
+}
+
+export interface ResultRow {
+  task: PlanTask
+  /** The day it counts for: its own, or the day it was finished when it has none. */
+  day: string | null
+  /** The workout logs written on that day: its result, oldest first. */
+  logs: PlanCheckin[]
+}
+
+/**
+ * The Results list: every finished task, in day order so a series reads as a
+ * trend, each with the workout logs of its day. A task's result is not a field
+ * of its own: it is what was logged that day, so it is written once and shows in
+ * both Check-ins and Results.
+ */
+export function planResults(tasks: PlanTask[], checkins: PlanCheckin[]): ResultRow[] {
+  const logsByDay = new Map<string, PlanCheckin[]>()
+  for (const c of checkins) {
+    if (c.kind === 'log') logsByDay.set(c.day, [...(logsByDay.get(c.day) ?? []), c])
+  }
+  for (const list of logsByDay.values()) list.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
+  return tasks
+    .filter((t) => t.state === 'done')
+    .map((task) => {
+      const day = task.day ?? task.completed_at?.slice(0, 10) ?? null
+      return { task, day, logs: day ? (logsByDay.get(day) ?? []) : [] }
+    })
+    .sort((a, b) => (a.day ?? '').localeCompare(b.day ?? '') || a.task.id - b.task.id)
 }
