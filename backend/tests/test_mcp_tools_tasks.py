@@ -11,7 +11,7 @@ def _task(**over) -> dict:
     base = {
         "id": 1, "name": "Renew passport", "tag_ids": [], "notes": "",
         "status": "todo", "due_date": None, "est_minutes": None,
-        "is_floating": False, "priority": "normal",
+        "priority": "normal",
     }
     base.update(over)
     return base
@@ -21,14 +21,21 @@ async def test_list_defaults_to_excluding_archived():
     calls = _install(lambda r: httpx.Response(200, json=[_task()]))
     await avery_tasks(action="list")
     assert calls[0][:2] == ("GET", "/api/tasks")
-    assert calls[0][2] == {}
+    # A repeating to-do lists once by default.
+    assert calls[0][2] == {"collapse_series": "true"}
 
 
 async def test_list_passes_include_archived_as_params():
     calls = _install(lambda r: httpx.Response(200, json=[_task()]))
     await avery_tasks(action="list", include_archived=True)
     assert calls[0][:2] == ("GET", "/api/tasks")
-    assert calls[0][2] == {"include_archived": "true"}
+    assert calls[0][2] == {"include_archived": "true", "collapse_series": "true"}
+
+
+async def test_list_all_occurrences_turns_off_series_collapsing():
+    calls = _install(lambda r: httpx.Response(200, json=[_task()]))
+    await avery_tasks(action="list", all_occurrences=True)
+    assert calls[0][2] == {"collapse_series": "false"}
 
 
 async def test_get_hits_the_task_route():

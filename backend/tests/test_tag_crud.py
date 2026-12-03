@@ -131,3 +131,14 @@ async def test_archived_unused_tag_can_be_deleted(client):
     await client.post(f"/api/tags/{tag['id']}/archive")
     assert (await client.delete(f"/api/tags/{tag['id']}")).status_code == 204
     assert (await client.get(f"/api/tags/{tag['id']}")).status_code == 404
+
+
+async def test_tag_used_only_by_a_plan_refuses_deletion(client):
+    tag_id = (await client.post("/api/tags", json={"name": "Marathon", "color": "#8FA8A2"})).json()["id"]
+    plan = await client.post("/api/plans", json={"title": "马拉松备赛", "tag_ids": [tag_id]})
+    assert plan.status_code == 201
+
+    refused = await client.delete(f"/api/tags/{tag_id}")
+    assert refused.status_code == 409
+    assert "plan" in refused.json()["detail"]
+    assert (await client.get(f"/api/tags/{tag_id}")).status_code == 200

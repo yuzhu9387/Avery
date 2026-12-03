@@ -2,10 +2,11 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import type { Task } from '../../api/types'
 import { useToggleDone } from '../../hooks/useToggleDone'
-import { dueDate, isOverdue, type BoardContext } from '../../lib/taskBoard/derive'
+import { dueDate, isPastDue, type BoardContext } from '../../lib/taskBoard/derive'
 import { formatShortDay } from '../../lib/taskBoard/display'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import { CompletionCircle } from './CompletionCircle'
+import { PlanChip } from '../plans/PlanChip'
 import { FieldValue } from './fieldDisplay'
 import { FieldError } from './FieldError'
 import { InsertionLine } from './InsertionLine'
@@ -19,7 +20,7 @@ function CardLines({ task, fields, ctx }: { task: Task; fields: BoardField[]; ct
           const due = dueDate(task, ctx)
           if (!due) return null
           return (
-            <p key={field.key} className="truncate text-xs text-ink-muted" style={isOverdue(task, ctx) ? { color: 'var(--over)' } : undefined}>
+            <p key={field.key} className="truncate text-xs text-ink-muted" style={isPastDue(task, ctx) ? { color: 'var(--over)' } : undefined}>
               Due: {formatShortDay(due)}
             </p>
           )
@@ -93,6 +94,7 @@ export function TaskCard({
         </Link>
       </div>
       <div className={`mt-1 space-y-0.5 pl-7 ${done ? 'opacity-60' : ''}`}>
+        <PlanChip planId={task.plan_id} />
         <CardLines task={task} fields={fields} ctx={ctx} />
       </div>
       <FieldError message={toggle.error ?? dropError ?? null} />

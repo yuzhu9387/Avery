@@ -3,13 +3,15 @@ import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } f
 
 import type { HeaderSlot } from '../App'
 import MonthPage from '../pages/MonthPage'
+import SchedulePage from '../pages/SchedulePage'
 import WeekPage from '../pages/WeekPage'
-import { IconAccount, IconRoutine, IconRules, IconTasks } from './icons'
+import { IconAccount, IconPlans, IconRoutine, IconRules, IconTasks } from './icons'
 
 type IconComponent = typeof IconTasks
 
 const TITLES: Record<string, { Icon: IconComponent | null; label: string }> = {
   '/tasks': { Icon: IconTasks, label: 'Tasks' },
+  '/plans': { Icon: IconPlans, label: 'Plans' },
   '/routine': { Icon: IconRoutine, label: 'Routine' },
   '/rules': { Icon: IconRules, label: 'Rules' },
   '/account': { Icon: IconAccount, label: 'Account' },
@@ -24,6 +26,7 @@ function metaFor(pathname: string): { Icon: IconComponent | null; label: string 
   if (pathname === '/events') return { Icon: null, label: 'Events' }
   if (pathname.startsWith('/events/')) return { Icon: null, label: 'Event' }
   if (pathname.startsWith('/tasks/')) return { Icon: null, label: 'Task' }
+  if (pathname.startsWith('/plans/')) return { Icon: IconPlans, label: 'Plan' }
   return { Icon: null, label: '' }
 }
 
@@ -60,12 +63,21 @@ export function CalendarOverlayShell() {
   // /routine, /rules) say nothing about it, so the rail stamps `?view=month` onto
   // its links and this reads it back — without that, opening anything from the month
   // view swapped the backdrop to the week grid and threw the user out of the month.
-  const view = params.get('view') === 'month' ? 'month' : 'week'
+  const raw = params.get('view')
+  const view = raw === 'month' || raw === 'schedule' ? raw : 'week'
   const week = params.get('week')
-  // Closing returns to the calendar the panel was opened from, on the same week —
-  // not to a default that quietly moves the user.
+  // The first day of a 1- or 3-day view, when the panel was opened from one.
+  const date = params.get('date')
+  // Closing returns to the calendar the panel was opened from, on the same week
+  // (and days) — not to a default that quietly moves the user.
   const close = () =>
-    navigate(view === 'month' ? '/month' : week ? `/?week=${week}` : '/')
+    navigate(
+      view !== 'week'
+        ? `/${view}`
+        : week
+          ? `/?${new URLSearchParams(date ? { week, date } : { week })}`
+          : '/',
+    )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -83,7 +95,7 @@ export function CalendarOverlayShell() {
 
   return (
     <div className="relative h-full min-h-0">
-      {view === 'month' ? <MonthPage /> : <WeekPage />}
+      {view === 'month' ? <MonthPage /> : view === 'schedule' ? <SchedulePage /> : <WeekPage />}
 
       <div
         // `z-[60]`, not `z-40`. WeekGrid's sticky chrome climbs to z-50 (its top-left
@@ -93,9 +105,11 @@ export function CalendarOverlayShell() {
         // every page opened on top of the calendar. The overlay is the modal surface,
         // so it is the thing that must be raised; lowering the grid's sticky layers
         // would put dragged cards back on top of the header they scroll under.
-        className={['absolute inset-0 z-[60] flex flex-col', railOpen ? 'left-64' : 'left-0'].join(
-          ' ',
-        )}
+        // On a phone the rail lives in a drawer, so the panel takes the whole width.
+        className={[
+          'absolute inset-0 z-[60] flex flex-col',
+          railOpen ? 'left-0 md:left-64' : 'left-0',
+        ].join(' ')}
         style={{ background: 'var(--surface)' }}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3">

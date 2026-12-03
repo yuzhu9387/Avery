@@ -1,17 +1,26 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 
 import type { HeaderSlot } from '../App'
 import { listEvents } from '../api/events'
 import { qk } from '../api/keys'
-import type { AveryEvent, MonthDay } from '../api/types'
+import type { MonthDay } from '../api/types'
+import type { CalendarItem } from '../lib/calendarItems'
+import { eventItem, monthTasksByDay } from '../lib/calendarItems'
+import { useTasks, useUpdateTask } from '../hooks/useTasks'
 import { CalendarSidebar } from '../components/CalendarSidebar'
 import { CalendarToolbar } from '../components/CalendarToolbar'
 import { Confetti, type Burst } from '../components/Confetti'
 import { DayTagBar } from '../components/DayTagBar'
 import { MonthChip } from '../components/MonthChip'
+import { CardPopover } from '../components/CardPopover'
+import { MiniMonth } from '../components/MiniMonth'
+import { MobileDrawer, type CalendarView } from '../components/MobileDrawer'
 import { TagChip } from '../components/TagChip'
+import { storeCalendarSpan } from '../hooks/useCalendarSpan'
+import { useIsNarrow } from '../hooks/useIsNarrow'
+import { dayLink } from '../lib/calendarRange'
 import { useEventMutations } from '../hooks/useEventMutations'
 import { useHideRoutine } from '../hooks/useHideRoutine'
 import { useMonth } from '../hooks/useMonth'
@@ -52,6 +61,19 @@ export default function MonthPage() {
   const [burst, setBurst] = useState<Burst | null>(null)
   const clearBurst = useCallback(() => setBurst(null), [])
   const navigate = useNavigate()
+  // On a phone the rail lives in the drawer, opened from the toolbar's ☰.
+  const isNarrow = useIsNarrow()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+  const pickView = (view: CalendarView) => {
+    if (view === 'month') return
+    if (view === 'schedule') {
+      navigate('/schedule')
+      return
+    }
+    storeCalendarSpan(view)
+    navigate('/')
+  }
 
   // The sidebar's mini-month/ratios/categories are the same regardless of which
   // month the grid is browsing — they always describe the *actual* current week,
@@ -112,7 +134,7 @@ export default function MonthPage() {
         // taxonomy yet, and hiding them would make freshly synced events vanish.
         if ((!external || e.tag_ids.length > 0) && !isEventVisible(e.tag_ids, hidden)) return false
         return !(hideRoutine && e.source === 'routine')
-      }),
+      }).map(eventItem),
     [eventsQuery.data, hidden, hideRoutine, hiddenSources],
   )
 
@@ -121,7 +143,7 @@ export default function MonthPage() {
    *  a routine day is occupied — a card that appeared in two cells would be counted
    *  twice by eye and read as a duplicate. */
   const eventsByDay = useMemo(() => {
-    const map = new Map<string, AveryEvent[]>()
+    const map = new Map<string, CalendarItem[]>()
     for (const event of visibleEvents) {
       // `start_at` is a naive local `YYYY-MM-DDTHH:MM:SS`, so the date is its prefix.
       // Going through Date here would reintroduce the timezone shift that this
@@ -135,6 +157,15 @@ export default function MonthPage() {
     return map
   }, [visibleEvents])
 
+  // Tasks are placed by the same rules as the week (overdue on today, finished-late
+  // on the day finished); all non-archived tasks are few enough to place client-side.
+  const tasksQuery = useTasks()
+  const updateTask = useUpdateTask()
+  const tasksByDay = useMemo(
+    () => monthTasksByDay(tasksQuery.data ?? [], cells.map((c) => c.date), formatDate(new Date())),
+    [tasksQuery.data, cells],
+  )
+
   const aggregates = useMemo(() => {
     const map = new Map<string, MonthDay>()
     for (const day of month.data?.days ?? []) map.set(day.date, day)
@@ -144,10 +175,33 @@ export default function MonthPage() {
   const todayKey = formatDate(new Date())
   const selectedDay = selected ? aggregates.get(selected) ?? null : null
 
-  const onOpen = useCallback((event: AveryEvent) => navigate(`/events/${event.id}`), [navigate])
+  // A single click opens the chip's popover (see WeekPage); same chip closes it.
+  const [popoverId, setPopoverId] = useState<number | null>(null)
+  const closePopover = useCallback(() => setPopoverId(null), [])
+  const onOpen = useCallback(
+    (item: CalendarItem) => setPopoverId((current) => (current === item.id ? null : item.id)),
+    [],
+  )
+  const popoverItem = useMemo(() => {
+    if (popoverId === null) return null
+    for (const list of [...eventsByDay.values(), ...tasksByDay.values()]) {
+      const found = list.find((i) => i.id === popoverId)
+      if (found) return found
+    }
+    return null
+  }, [popoverId, eventsByDay, tasksByDay])
+  useEffect(() => {
+    if (popoverId !== null && eventsQuery.isSuccess && !popoverItem) setPopoverId(null)
+  }, [popoverId, popoverItem, eventsQuery.isSuccess])
 
   const onToggleComplete = useCallback(
-    (event: AveryEvent, point: { x: number; y: number }) => {
+    (event: CalendarItem, point: { x: number; y: number }) => {
+      if (event.kind === 'task' && event.taskId !== null) {
+        const done = event.completed_at !== null
+        updateTask.mutate({ id: event.taskId, body: { status: done ? 'todo' : 'done' } })
+        if (!done) setBurst({ id: Date.now(), x: point.x, y: point.y })
+        return
+      }
       if (event.completed_at) {
         uncomplete.mutate(event.id)
         return
@@ -156,18 +210,17 @@ export default function MonthPage() {
       // Only on completion. Reopening a card is a correction, not an achievement.
       setBurst({ id: Date.now(), x: point.x, y: point.y })
     },
-    [complete, uncomplete],
+    [complete, uncomplete, updateTask],
   )
 
-  return (
-    <div className="flex h-full min-h-0">
-      {railOpen && (
+  const sidebar = (variant: 'rail' | 'drawer') => (
         <CalendarSidebar
+          variant={variant}
           selectedWeekStart={thisWeekMonday}
           // A real push (not replace) so Back returns to the month view. WeekPage reads
-          // `?week` as the week it shows, which is what lets this carry the chosen day
-          // instead of landing on whatever week that page last had.
-          onPickDay={(day) => navigate(`/?week=${formatDate(mondayOf(day))}`)}
+          // `?week` (and, on 1 or 3 days, `?date`) as what it shows, which is what lets
+          // this carry the chosen day instead of landing on whatever that page last had.
+          onPickDay={(day) => navigate(dayLink(day))}
           ratios={ratios}
           view="month"
           periodLabel="This month"
@@ -186,6 +239,15 @@ export default function MonthPage() {
             )
           }
         />
+  )
+
+  return (
+    <div className="flex h-full min-h-0">
+      {!isNarrow && railOpen && sidebar('rail')}
+      {isNarrow && (
+        <MobileDrawer open={drawerOpen} onClose={closeDrawer} active="month" onPickView={pickView}>
+          {sidebar('drawer')}
+        </MobileDrawer>
       )}
 
       {/* Below `lg`, the grid and the day panel stack and the whole column scrolls
@@ -199,9 +261,20 @@ export default function MonthPage() {
             onPrev={() => setViewMonth((m) => addMonths(m, -1))}
             onNext={() => setViewMonth((m) => addMonths(m, 1))}
             onToday={() => setViewMonth(startOfMonth(new Date()))}
+            onOpenMenu={() => setDrawerOpen(true)}
+            picker={(close) => (
+              <MiniMonth
+                selectedWeekStart={mondayOf(viewMonth)}
+                initialMonth={viewMonth}
+                onPick={(day) => {
+                  setViewMonth(startOfMonth(day))
+                  close()
+                }}
+              />
+            )}
           />
           <div className="border-b border-line px-4 py-1.5 text-right text-xs text-ink-faint">
-            Double-click a card to mark it done
+            {isNarrow ? 'Double-tap a card to mark it done' : 'Double-click a card to mark it done'}
           </div>
 
           {(complete.isError || uncomplete.isError) && (
@@ -231,7 +304,7 @@ export default function MonthPage() {
                   key={cell.date}
                   cell={cell}
                   aggregate={aggregates.get(cell.date)}
-                  events={eventsByDay.get(cell.date) ?? []}
+                  events={[...(eventsByDay.get(cell.date) ?? []), ...(tasksByDay.get(cell.date) ?? [])]}
                   isToday={cell.date === todayKey}
                   isSelected={cell.date === selected}
                   tagMap={tagMap}
@@ -257,6 +330,7 @@ export default function MonthPage() {
         )}
       </div>
 
+      {popoverItem && <CardPopover item={popoverItem} onClose={closePopover} />}
       <Confetti burst={burst} onDone={clearBurst} />
     </div>
   )
@@ -275,13 +349,13 @@ function DayCell({
 }: {
   cell: MonthCell
   aggregate: MonthDay | undefined
-  events: AveryEvent[]
+  events: CalendarItem[]
   isToday: boolean
   isSelected: boolean
   tagMap: ReturnType<typeof useTagMap>
   onSelect: () => void
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
 }) {
   return (
     // A plain div, not a button: the cards inside are their own press targets, and
@@ -389,16 +463,12 @@ function DayPanel({
       {eventsQuery.isError && <p className="text-xs text-ink-faint">Couldn't load this day's events.</p>}
 
       <ul className="flex flex-col gap-3">
-        {events.map((event: AveryEvent) => (
+        {events.map((event) => (
           <li key={event.id} className="border-b border-line pb-2 last:border-b-0">
             <div className="text-xs text-ink-faint">{formatTimeRange(event.start_at, event.end_at)}</div>
-            {event.task_id !== null ? (
-              <Link to={`/tasks/${event.task_id}`} className="text-sm text-ink hover:underline">
-                {event.title}
-              </Link>
-            ) : (
-              <span className="text-sm text-ink">{event.title}</span>
-            )}
+            <Link to={`/events/${event.id}`} className="text-sm text-ink hover:underline">
+              {event.title}
+            </Link>
             {event.tag_ids.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {event.tag_ids.map((id) => (

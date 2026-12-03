@@ -90,6 +90,28 @@ describe('segmentsForEvent', () => {
     expect(s[1].heightPx).toBe(minutesToPx(24 * 60, PX))
   })
 
+  it('covers only the days it is asked for', () => {
+    // A 3-day grid starting Wednesday 2026-08-05: Wed, Thu, Fri.
+    const wed = new Date(2026, 7, 5)
+    const multi = segmentsForEvent(
+      parseLocal('2026-08-04T22:00:00'),
+      parseLocal('2026-08-09T08:00:00'),
+      wed,
+      PX,
+      3,
+    )
+    expect(multi.map((x) => x.dayIndex)).toEqual([0, 1, 2])
+    expect(multi[0].isStart).toBe(false)
+    expect(multi[2].isEnd).toBe(false)
+    expect(
+      segmentsForEvent(parseLocal('2026-08-08T09:00:00'), parseLocal('2026-08-08T10:00:00'), wed, PX, 3),
+    ).toEqual([])
+  })
+
+  it('still covers seven days when no count is given', () => {
+    expect(seg('2026-08-09T09:00:00', '2026-08-09T10:00:00')[0].dayIndex).toBe(6)
+  })
+
   it('gives a very short event the minimum legible height', () => {
     const s = seg('2026-08-03T09:00:00', '2026-08-03T09:05:00')
     expect(s[0].heightPx).toBe(GRID.minBlockPx)

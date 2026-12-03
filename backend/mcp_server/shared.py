@@ -8,7 +8,7 @@ registration -- importing both from here breaks the cycle.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from collections.abc import Callable
 
@@ -49,21 +49,20 @@ mcp = _AveryServer(
         "one entity and takes an `action` naming what to do with it. Start with "
         "avery_today for \"what's going on\"; use avery_events for anything with "
         "a time slot, avery_tasks for to-dos, and the remaining tools for "
-        "categories, routines, rules, reminders and reports. The calendar and "
-        "the to-do list are separate: booking time for something does not, by "
-        "itself, put it on the to-do list. The one link is a task card "
-        "(an event with kind=\"task\"): it is a to-do placed on the calendar, so "
-        "its title, notes and done-state are the to-do's own — renaming or "
-        "finishing either one changes both. A plain event that merely carries a "
-        "task_id is a separate work session and is not changed by its to-do."
+        "categories, routines, rules, reminders and reports, and avery_plans / "
+        "avery_plan_tasks for goals and multi-week plans. Tasks and events "
+        "are peers: a task is a thing to do, an event is time on the calendar. "
+        "Neither creates, renames or completes the other, and they are not linked. "
+        "To put a to-do "
+        "on the calendar, give it a planned_date (and planned_time for a slot) "
+        "with avery_tasks. A reminder (avery_reminders) is about either an event "
+        "or a to-do, and is delivered in-app only."
     ),
     # Avery publishes no change notifications: don't advertise any, and don't
     # hold open subscriptions/listen streams that would never carry one.
     subscriptions=False,
 )
 
-_KIND_EVENT = "event"
-_KIND_TASK = "task"
 _SOURCE_AGENT = "agent"
 _STATUS_DONE = "done"
 _OPEN_TASK_STATUSES = {"todo", "doing"}
@@ -149,6 +148,7 @@ def _require_naive_local(value: str, field_name: str) -> str:
 
 
 _MONTH_KEY_RE = re.compile(r"[0-9]{4}-[0-9]{2}")
+_HHMM_RE = re.compile(r"[0-9]{2}:[0-9]{2}")
 _DIGITS_RE = re.compile(r"[0-9]+")
 
 
@@ -170,6 +170,36 @@ def _require_bare_day(value: str, field_name: str) -> str:
             f"e.g. \"2026-08-13\"."
         ) from None
     return value
+
+
+def _require_hhmm(value: str, field_name: str) -> str:
+    """Reject anything that is not a real "HH:MM" wall-clock time.
+
+    Never part of a URL path, but a model that sends "8:00" or "08:00Z" should
+    hear about it here, in its own terms, rather than as a 422 from Avery.
+    """
+    if not isinstance(value, str) or not _HHMM_RE.fullmatch(value):
+        raise ValueError(f"{field_name}={value!r} is not a valid time. Use \"HH:MM\", e.g. \"08:15\".")
+    try:
+        time.fromisoformat(value)
+    except ValueError:
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid time. Use \"HH:MM\", e.g. \"08:15\"."
+        ) from None
+    return value
+
+
+_CLOCK_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?")
+
+
+def _require_clock_time(value: str, field_name: str) -> str:
+    """Accept "HH:MM" (or "HH:MM:SS") and return "HH:MM:SS" for Avery."""
+    if not _CLOCK_RE.fullmatch(value):
+        raise ValueError(
+            f"{field_name}={value!r} is not a valid time. Use 24-hour \"HH:MM\", "
+            f"e.g. \"14:30\"."
+        )
+    return value if len(value) == 8 else f"{value}:00"
 
 
 def _require_month_key(value: str, field_name: str) -> str:

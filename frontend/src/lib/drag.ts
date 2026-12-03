@@ -64,3 +64,31 @@ export function resolveDrag(
   const next = shift(start, minutes)
   return { kind: 'patch', body: { start_at: formatLocal(next > ceiling ? ceiling : next) } }
 }
+
+export interface TaskTimePatch {
+  planned_date?: string
+  planned_time?: string
+  est_minutes?: number
+}
+
+const MIN_TASK_MINUTES = GRID.slotMinutes
+
+/**
+ * The same gesture plan, said in a task's terms. A timed task stores a start
+ * (planned_date + planned_time) and a length (est_minutes), not an end:
+ * - a move changes the start only;
+ * - dragging the bottom edge changes the length only;
+ * - dragging the top edge moves the start and keeps the end where it was.
+ */
+export function taskPatchFromDrag(
+  item: { start_at: string; end_at: string },
+  plan: DragPlan,
+): TaskTimePatch {
+  const split = (iso: string) => ({ planned_date: iso.slice(0, 10), planned_time: iso.slice(11, 19) })
+  const minutesBetween = (a: string, b: string) =>
+    Math.max(MIN_TASK_MINUTES, Math.round((parseLocal(b).getTime() - parseLocal(a).getTime()) / 60000))
+  if (plan.kind === 'move') return split(plan.start_at)
+  if (plan.body.end_at) return { est_minutes: minutesBetween(item.start_at, plan.body.end_at) }
+  const start = plan.body.start_at ?? item.start_at
+  return { ...split(start), est_minutes: minutesBetween(start, item.end_at) }
+}

@@ -82,43 +82,54 @@ async def test_avery_today_shapes_a_summary_from_a_mixed_payload():
                     {
                         "id": 1, "task_id": None, "title": "Standup",
                         "start_at": "2026-08-13T09:00:00", "end_at": "2026-08-13T09:15:00",
-                        "tag_ids": [], "kind": "event", "completed_at": "2026-08-13T09:16:00",
+                        "tag_ids": [], "completed_at": "2026-08-13T09:16:00",
                         "source": "manual", "routine_block_id": None, "notes": "",
                     },
                     {
                         "id": 2, "task_id": 9, "title": "Finish report",
                         "start_at": "2026-08-13T14:00:00", "end_at": "2026-08-13T15:00:00",
-                        "tag_ids": [], "kind": "task", "completed_at": None,
+                        "tag_ids": [], "completed_at": None,
                         "source": "agent", "routine_block_id": None, "notes": "",
                     },
                 ],
             )
         assert request.url.path == "/api/tasks"
+        params = dict(request.url.params)
+        if "planned_from" in params:
+            return _json_response(200, [])
+        if params.get("overdue_on") == "2026-08-13":
+            # The server applies the planned-date rule; the tool passes it through.
+            return _json_response(200, [{
+                "id": 10, "name": "Overdue thing", "tag_ids": [], "notes": "",
+                "status": "doing", "due_date": "2026-08-01", "est_minutes": None,
+                "priority": "high", "planned_date": "2026-08-10", "planned_time": None,
+                "created_at": "2026-07-01T00:00:00", "completed_at": None,
+            }])
         return _json_response(
             200,
             [
                 {
                     "id": 9, "name": "Finish report", "tag_ids": [], "notes": "",
                     "status": "todo", "due_date": "2026-08-13", "est_minutes": None,
-                    "is_floating": False, "priority": "normal",
+                    "priority": "normal",
                     "created_at": "2026-08-01T00:00:00", "completed_at": None,
                 },
                 {
                     "id": 10, "name": "Overdue thing", "tag_ids": [], "notes": "",
                     "status": "doing", "due_date": "2026-08-01", "est_minutes": None,
-                    "is_floating": False, "priority": "high",
+                    "priority": "high",
                     "created_at": "2026-07-01T00:00:00", "completed_at": None,
                 },
                 {
                     "id": 11, "name": "Already done", "tag_ids": [], "notes": "",
                     "status": "done", "due_date": "2026-08-01", "est_minutes": None,
-                    "is_floating": False, "priority": "normal",
+                    "priority": "normal",
                     "created_at": "2026-07-01T00:00:00", "completed_at": "2026-08-10T00:00:00",
                 },
                 {
                     "id": 12, "name": "Floating, no due date", "tag_ids": [], "notes": "",
                     "status": "todo", "due_date": None, "est_minutes": None,
-                    "is_floating": True, "priority": "low",
+                    "priority": "low",
                     "created_at": "2026-07-01T00:00:00", "completed_at": None,
                 },
             ],
@@ -135,16 +146,16 @@ async def test_avery_today_shapes_a_summary_from_a_mixed_payload():
     assert standup["done"] is True
     report_block = next(e for e in summary["schedule"] if e["event_id"] == 2)
     assert report_block["done"] is False
-    assert report_block["task_id"] == 9
 
     # Done and archived-style tasks never show up as "open".
     open_ids = {t["task_id"] for t in summary["open_tasks"]}
     assert open_ids == {9, 10, 12}
     assert 11 not in open_ids
 
-    # Only the open task whose due date is before the requested day is overdue.
-    overdue_ids = {t["task_id"] for t in summary["overdue"]}
-    assert overdue_ids == {10}
+    # Overdue comes from the planned-date rule (server-side), with past_due flagged.
+    overdue = summary["overdue"]
+    assert [t["task_id"] for t in overdue] == [10]
+    assert overdue[0]["past_due"] is True
 
 
 async def test_avery_today_defaults_to_today(monkeypatch):

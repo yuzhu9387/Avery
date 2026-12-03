@@ -1,9 +1,15 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { AveryEvent, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+import type { CalendarItem, StripEntry } from '../lib/calendarItems'
+import type { Task } from '../api/types'
+import { TaskStrip } from './TaskStrip'
 import type { DragDraft } from '../hooks/useEventDrag'
 import type { GestureOrigin } from '../hooks/useCardGestures'
 import { useCardGestures } from '../hooks/useCardGestures'
+import { useSlotGesture } from '../hooks/useSlotGesture'
+import { isDragLocked, noteGridScroll } from '../lib/dragLock'
+import { isMousePointer } from '../lib/touchGesture'
 import { tint } from '../lib/color'
 import { addDays, formatDate, parseLocal } from '../lib/datetime'
 import {
@@ -22,6 +28,8 @@ import { EventCard, cardColumnStyle } from './EventCard'
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const GUTTER_PX = 56
+/** How long a new item starts out, and so how tall the placeholder block is. */
+const PLACEHOLDER_MINUTES = 60
 
 export interface SlotClick {
   day: Date
@@ -48,7 +56,7 @@ function GridCard({
   onDragStart,
   onPointerDownResize,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   tag: Tag | undefined
   title: string
@@ -61,9 +69,9 @@ function GridCard({
   columnSpan: number
   isDragging: boolean
   dragOffset?: { dx: number; dy: number }
-  onOpen: (event: AveryEvent) => void
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onOpen: (event: CalendarItem) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onPointerDownResize?: (e: React.PointerEvent, edge: 'start' | 'end') => void
 }) {
   // Open and toggle-complete are deferred (up to DOUBLE_CLICK_MS after pointer-up),
@@ -102,7 +110,13 @@ function GridCard({
   const handleStyle = cardColumnStyle(columnIndex, columnCount, columnSpan)
 
   return (
-    <div className="contents" onPointerDown={(e) => e.stopPropagation()}>
+    // Neither the press nor the tap's trailing click belongs to the empty column:
+    // the column's slot gesture must never see a card.
+    <div
+      className="contents"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
       <EventCard
         event={event}
         segment={segment}
@@ -122,7 +136,9 @@ function GridCard({
           style={{ top: segment.topPx, ...handleStyle }}
           onPointerDown={(e) => {
             e.stopPropagation()
-            onPointerDownResize(e, 'start')
+            // A 6px strip is no target for a finger, and a scroll that starts on
+            // one must not stretch the card.
+            if (isMousePointer(e.pointerType)) onPointerDownResize(e, 'start')
           }}
         />
       )}
@@ -135,7 +151,7 @@ function GridCard({
           }}
           onPointerDown={(e) => {
             e.stopPropagation()
-            onPointerDownResize(e, 'end')
+            if (isMousePointer(e.pointerType)) onPointerDownResize(e, 'end')
           }}
         />
       )}
@@ -154,6 +170,8 @@ function hourLabel(hour: number): string {
 
 export function WeekGrid({
   weekStart,
+  dayCount = 7,
+  gutterPx = GUTTER_PX,
   events,
   tagMap,
   onOpen,
@@ -161,27 +179,52 @@ export function WeekGrid({
   onDragStart,
   onEventPointerDownResize,
   onEmptyClick,
+  onSlotPlaceholder,
+  onSlotLongPress,
+  placeholder,
+  onPlaceholderTap,
   draft,
   pxPerHour,
   columnPx,
   scrollRef,
+  strip,
+  onStripToggle,
+  onStripOpen,
 }: {
+  /** The first day shown: a Monday for the week view, any day for 1 or 3 days. */
   weekStart: Date
-  events: AveryEvent[]
+  /** How many days, from `weekStart`. */
+  dayCount?: number
+  /** Width of the hour-label column. */
+  gutterPx?: number
+  events: CalendarItem[]
+  /** Untimed / overdue / late-finished tasks per day ("YYYY-MM-DD"), shown in a
+   *  fixed-height strip under the date. Omitted or empty: no strip at all. */
+  strip?: Map<string, StripEntry[]>
+  onStripToggle?: (task: Task, point: { x: number; y: number }) => void
+  onStripOpen?: (task: Task) => void
   tagMap: Map<number, Tag>
   /** Opens the detail page for a card after a single, un-repeated press. */
-  onOpen: (event: AveryEvent) => void
+  onOpen: (event: CalendarItem) => void
   /** Toggles completion; `point` is the viewport coordinate the confetti burst
    *  should originate from. */
-  onToggleComplete: (event: AveryEvent, point: { x: number; y: number }) => void
+  onToggleComplete: (event: CalendarItem, point: { x: number; y: number }) => void
   /** A press held past the long-press threshold — the card has lifted into a drag. */
-  onDragStart: (event: AveryEvent, origin: GestureOrigin) => void
+  onDragStart: (event: CalendarItem, origin: GestureOrigin) => void
   onEventPointerDownResize?: (
-    event: AveryEvent,
+    event: CalendarItem,
   ) => (e: React.PointerEvent, edge: 'start' | 'end') => void
-  /** A press that reached the empty column — including the gutter strip every card
-   *  leaves free down its right side — rather than a card or resize handle. */
+  /** A MOUSE press that reached the empty column — including the gutter strip every
+   *  card leaves free down its right side — rather than a card or resize handle. */
   onEmptyClick?: (slot: SlotClick) => void
+  /** A finger TAP on the empty column (never a press, never a scroll). */
+  onSlotPlaceholder?: (slot: SlotClick) => void
+  /** A finger held still on the empty column for the long-press time. */
+  onSlotLongPress?: (slot: SlotClick) => void
+  /** Where a tap left the "+ New" block, if anywhere. */
+  placeholder?: { day: Date; minutes: number } | null
+  /** The placeholder block itself was tapped. */
+  onPlaceholderTap?: () => void
   /** The event mid-drag, if any, and its live pixel offset. */
   draft?: DragDraft | null
   /** Pixels per hour at the current zoom. */
@@ -195,7 +238,9 @@ export function WeekGrid({
   scrollRef?: React.Ref<HTMLDivElement>
 }) {
   const marks = hourMarks()
-  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
+  // Every day gets the same strip height (or none), so the header row stays even.
+  const showStrip = !!strip && strip.size > 0
+  const days = Array.from({ length: dayCount }, (_, i) => addDays(weekStart, i))
   const todayKey = formatDate(new Date())
   const todayIndex = days.findIndex((d) => formatDate(d) === todayKey)
 
@@ -209,15 +254,15 @@ export function WeekGrid({
   // background bands and stay OUT of the overlap layout, so a real event placed on
   // top of "Work" does not split into columns against it — the band is the ground
   // the day is drawn on, the events are what actually happened.
-  const backgroundByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
-    { length: 7 },
+  const backgroundByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
+    { length: dayCount },
     () => [],
   )
-  const segmentsByDay: { event: AveryEvent; segment: Segment }[][] = Array.from(
-    { length: 7 },
+  const segmentsByDay: { event: CalendarItem; segment: Segment }[][] = Array.from(
+    { length: dayCount },
     () => [],
   )
-  const allDayByDay: AveryEvent[][] = Array.from({ length: 7 }, () => [])
+  const allDayByDay: CalendarItem[][] = Array.from({ length: dayCount }, () => [])
   for (const event of events) {
     if (event.all_day) {
       // A day marker, not allocated time: pin it as a banner instead of a block —
@@ -227,7 +272,7 @@ export function WeekGrid({
           new Date(weekStart).setHours(0, 0, 0, 0)) /
           86_400_000,
       )
-      if (dayIndex >= 0 && dayIndex < 7) allDayByDay[dayIndex].push(event)
+      if (dayIndex >= 0 && dayIndex < dayCount) allDayByDay[dayIndex].push(event)
       continue
     }
     const target = event.source === 'routine' ? backgroundByDay : segmentsByDay
@@ -236,6 +281,7 @@ export function WeekGrid({
       parseLocal(event.end_at),
       weekStart,
       pxPerHour,
+      dayCount,
     )
     for (const segment of segments) {
       target[segment.dayIndex].push({ event, segment })
@@ -247,7 +293,7 @@ export function WeekGrid({
   // it was given them, so this zips back onto `event` positionally rather than
   // by any id.
 
-  const laidOutByDay: { event: AveryEvent; segment: LaidOutSegment }[][] = segmentsByDay.map(
+  const laidOutByDay: { event: CalendarItem; segment: LaidOutSegment }[][] = segmentsByDay.map(
     (dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -260,7 +306,7 @@ export function WeekGrid({
   // a real event laid on top of a routine block still renders full-span — only two
   // routine blocks overlapping *each other* now split width instead of drawing on
   // top of one another.
-  const laidOutBackgroundByDay: { event: AveryEvent; segment: LaidOutSegment }[][] =
+  const laidOutBackgroundByDay: { event: CalendarItem; segment: LaidOutSegment }[][] =
     backgroundByDay.map((dayEntries) => {
       const laidOut = layoutSegments(dayEntries.map((entry) => entry.segment))
       return dayEntries.map((entry, i) => ({ event: entry.event, segment: laidOut[i] }))
@@ -268,15 +314,58 @@ export function WeekGrid({
 
   const heightPx = gridHeightPx(pxPerHour)
 
+  const slotGesture = useSlotGesture({
+    onCreateNow: (slot) => onEmptyClick?.(slot),
+    onPlaceholder: (slot) => onSlotPlaceholder?.(slot),
+    onLongPress: (slot) => onSlotLongPress?.(slot),
+  })
+
+  // The scroller is needed here too (for the touch-drag guard below) as well as by
+  // the page, which hands down a callback ref of its own.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
+  const setScrollRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      setScrollEl(node)
+      if (typeof scrollRef === 'function') scrollRef(node)
+      else if (scrollRef) (scrollRef as React.RefObject<HTMLDivElement | null>).current = node
+    },
+    [scrollRef],
+  )
+  // While a finger drags a card (after a long press) the page must not scroll under
+  // it, or the browser takes the gesture over and cancels the drag. Attached for the
+  // grid's whole life, not only during a drag: a listener added mid-gesture is not
+  // consulted for that gesture, so it could not cancel anything.
+  // Also: when the grid last moved, so a finger landing mid-fling is read as
+  // stopping the scroll rather than as a press (see `pressCatchesScroll`).
+  useEffect(() => {
+    if (!scrollEl) return
+    const guard = (e: TouchEvent) => {
+      if (isDragLocked() && e.cancelable) e.preventDefault()
+    }
+    const onScroll = () => noteGridScroll(performance.now())
+    scrollEl.addEventListener('touchmove', guard, { passive: false })
+    scrollEl.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      scrollEl.removeEventListener('touchmove', guard)
+      scrollEl.removeEventListener('scroll', onScroll)
+    }
+  }, [scrollEl])
+
   return (
-    <div ref={scrollRef} className="h-full min-h-0 overflow-auto">
+    <div
+      ref={setScrollRefs}
+      // `manipulation`: panning and pinching stay, double-tap-to-zoom goes (a double
+      // tap on a card means done). No text selection or iOS callout on a long press.
+      className="h-full min-h-0 select-none overflow-auto [-webkit-touch-callout:none]"
+      style={{ touchAction: 'manipulation' }}
+    >
       <div
         className="grid"
         style={{
-          gridTemplateColumns: `${GUTTER_PX}px repeat(7, minmax(0, 1fr))`,
+          gridTemplateColumns: `${gutterPx}px repeat(${dayCount}, minmax(0, 1fr))`,
           // When the columns' minimum exceeds the container the grid overflows and the
           // container scrolls horizontally; below that the 1fr columns just fill it.
-          minWidth: GUTTER_PX + 7 * columnPx,
+          minWidth: gutterPx + dayCount * columnPx,
         }}
       >
         {/* corner: sticky on both axes so it covers the gutter under the header.
@@ -295,7 +384,7 @@ export function WeekGrid({
               className="sticky top-0 z-40 flex flex-col border-b border-l border-line bg-surface px-2 py-2 text-center"
             >
               <div className="text-[11px] uppercase tracking-wide text-ink-faint">
-                {DAY_NAMES[i]}
+                {DAY_NAMES[(d.getDay() + 6) % 7]}
               </div>
               <div
                 className={
@@ -323,6 +412,10 @@ export function WeekGrid({
                 <button
                   key={`allday-${event.id}`}
                   type="button"
+                  // The popover anchors here, and a second click closes it rather
+                  // than counting as an outside click.
+                  data-event-id={event.id}
+                  data-panel-anchor=""
                   onClick={() => onOpen(event)}
                   className="mt-0.5 block w-full truncate rounded-[4px] px-1 text-left text-[9px] font-medium leading-[14px] text-white"
                   style={{
@@ -339,6 +432,13 @@ export function WeekGrid({
                 </button>
               ))}
               </div>
+              {showStrip && (
+                <TaskStrip
+                  entries={strip?.get(formatDate(d)) ?? []}
+                  onToggle={(task, point) => onStripToggle?.(task, point)}
+                  onOpen={(task) => onStripOpen?.(task)}
+                />
+              )}
             </div>
           )
         })}
@@ -374,16 +474,17 @@ export function WeekGrid({
               onPointerDown={(e) => {
                 // Cards and resize handles stop propagation, so reaching here means
                 // the press landed on empty column — including the gutter strip that
-                // every card deliberately leaves free down its right-hand side.
-                if (!onEmptyClick) return
+                // every card deliberately leaves free down its right-hand side. A
+                // mouse creates here at once; a finger only might (useSlotGesture).
                 const rect = e.currentTarget.getBoundingClientRect()
-                onEmptyClick({
+                slotGesture.onPointerDown(e, {
                   day: days[dayIndex],
                   minutes: snapMinutes(pxToMinutes(e.clientY - rect.top, pxPerHour)),
                   x: e.clientX,
                   y: e.clientY,
                 })
               }}
+              onClick={slotGesture.onClick}
             >
               {isToday && (
                 <div
@@ -407,6 +508,13 @@ export function WeekGrid({
                     top: minutesToPx(nowMinutes, pxPerHour),
                     background: 'var(--rose-deep)',
                   }}
+                />
+              )}
+              {placeholder && formatDate(placeholder.day) === formatDate(days[dayIndex]) && (
+                <PlaceholderBlock
+                  minutes={placeholder.minutes}
+                  pxPerHour={pxPerHour}
+                  onTap={() => onPlaceholderTap?.()}
                 />
               )}
               {laidOutBackgroundByDay[dayIndex].map(({ event, segment }, i) => (
@@ -465,6 +573,44 @@ export function WeekGrid({
   )
 }
 
+/** "+ New": where a finger tapped empty time. Tapping it again opens quick-create
+ *  there — a single tap only ever proposes, so a scroll can never create anything.
+ *  Its own press and click stop here and never reach the column's gesture. */
+function PlaceholderBlock({
+  minutes,
+  pxPerHour,
+  onTap,
+}: {
+  minutes: number
+  pxPerHour: number
+  onTap: () => void
+}) {
+  const hours = Math.floor(minutes / 60) % 24
+  const label = `${hours % 12 === 0 ? 12 : hours % 12}:${String(minutes % 60).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`
+  return (
+    <button
+      type="button"
+      aria-label={`New at ${label}`}
+      data-placeholder=""
+      className="absolute inset-x-0.5 z-10 flex flex-col items-start overflow-hidden rounded-[6px] px-1.5 py-0.5 text-left text-[11px] font-bold leading-tight"
+      style={{
+        top: minutesToPx(minutes, pxPerHour),
+        height: minutesToPx(PLACEHOLDER_MINUTES, pxPerHour),
+        border: '2px dashed var(--rose-deep)',
+        background: 'color-mix(in srgb, var(--rose) 18%, transparent)',
+        color: 'var(--rose-deep)',
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        onTap()
+      }}
+    >
+      <span>+ New</span>
+      <span className="font-medium">{label}</span>
+    </button>
+  )
+}
 
 /** Horizontal breathing room between two side-by-side overlapping routine bands, so
  *  two read as two rather than one wide one — the background-layer counterpart of
@@ -526,7 +672,7 @@ function RoutineBand({
   columnSpan,
   tagMap,
 }: {
-  event: AveryEvent
+  event: CalendarItem
   segment: Segment
   /** Which of `columnCount` side-by-side slots this band sits in, when it
    *  overlaps another routine block in time. */

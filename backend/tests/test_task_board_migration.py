@@ -102,27 +102,29 @@ async def test_renaming_a_task_bumps_updated_at(client, session):
     assert datetime.fromisoformat(r["updated_at"]) > LONG_AGO
 
 
-async def test_completing_a_task_card_bumps_its_tasks_updated_at(client, session):
-    card = (
+async def test_completing_a_linked_event_leaves_its_task_untouched(client, session):
+    """Tasks and events are peers: finishing time spent on a task is not editing the
+    task, so its updated_at (the board's "modified") must not move."""
+    task = (await client.post("/api/tasks", json={"name": "Form"})).json()
+    event = (
         await client.post(
             "/api/events",
             json={
-                "title": "card",
-                "kind": "task",
+                "title": "work on it",
+                "task_id": task["id"],
                 "start_at": "2026-08-03T09:00:00",
                 "end_at": "2026-08-03T10:00:00",
             },
         )
     ).json()
-    task_id = card["task_id"]
-    await _age_task(session, task_id)
+    await _age_task(session, task["id"])
 
-    r = await client.post(f"/api/events/{card['id']}/complete")
+    r = await client.post(f"/api/events/{event['id']}/complete")
     assert r.status_code == 200, r.text
 
-    task = next(t for t in (await client.get("/api/tasks")).json() if t["id"] == task_id)
-    assert task["status"] == "done"
-    assert datetime.fromisoformat(task["updated_at"]) > LONG_AGO
+    after = next(t for t in (await client.get("/api/tasks")).json() if t["id"] == task["id"])
+    assert after["status"] == "todo"
+    assert datetime.fromisoformat(after["updated_at"]) == LONG_AGO
 
 
 async def test_archiving_a_task_bumps_updated_at(client, session):

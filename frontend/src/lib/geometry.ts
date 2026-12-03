@@ -49,22 +49,25 @@ export interface Segment {
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
 
 /**
- * Break an event into the visible slices it occupies on a Mon-start week grid.
+ * Break an event into the visible slices it occupies on a grid of `dayCount` days
+ * starting at `weekStart` (a Monday for the week view; any day for the 1- and
+ * 3-day views).
  *
  * Two things make this non-trivial and are why it is tested rather than inlined:
  * an event can cross midnight into another column, and an event can lie entirely
- * outside the week, in which case it contributes nothing.
+ * outside the visible days, in which case it contributes nothing.
  */
 export function segmentsForEvent(
   start: Date,
   end: Date,
   weekStart: Date,
   pxPerHour: number,
+  dayCount = 7,
 ): Segment[] {
   const out: Segment[] = []
   const weekBegin = startOfDay(weekStart)
 
-  for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+  for (let dayIndex = 0; dayIndex < dayCount; dayIndex += 1) {
     const day = addDays(weekBegin, dayIndex)
     const visibleFrom = new Date(day)
     visibleFrom.setHours(GRID.startHour, 0, 0, 0)

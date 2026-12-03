@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { EventKind, Tag } from '../api/types'
+import type { Tag } from '../api/types'
+
+export type QuickCreateKind = 'event' | 'task'
 import type { SlotClick } from './WeekGrid'
 import { addDays, formatLocal } from '../lib/datetime'
+import { useIsNarrow } from '../hooks/useIsNarrow'
 
 const POPOVER_WIDTH = 320
 const DEFAULT_DURATION_MINUTES = 60
@@ -15,15 +18,12 @@ const fromTimeInput = (value: string) => {
 }
 
 export interface QuickCreateDraft {
-  /** The event's own display name — always sent, for both kinds. */
+  /** The event's title, or the task's name. */
   title: string
-  // The backend's EventCreate schema requires either `task_id` or `task_name`
-  // regardless of `kind` (see app/schemas/event.py's `check` validator); quick-create
-  // never sends `task_id`, so `task_name` must ride along even for a plain `event`,
-  // where it's used only to satisfy that check and never mints a Task. For a `task`
-  // card it also becomes the freshly-minted Task's own name.
-  task_name: string
-  kind: EventKind
+  /** An event is time; a task is a thing to do with its own planned day. */
+  kind: QuickCreateKind
+  /** Task only: planned for the day, with no time (it goes in the day's strip). */
+  untimed: boolean
   start_at: string
   end_at: string
   tag_ids: number[]
@@ -45,11 +45,14 @@ export function QuickCreatePopover({
   onSave: (draft: QuickCreateDraft) => void
 }) {
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<EventKind>('event')
+  const [kind, setKind] = useState<QuickCreateKind>('event')
+  const [untimed, setUntimed] = useState(false)
   const [startMinutes, setStartMinutes] = useState(slot.minutes)
   const [endMinutes, setEndMinutes] = useState(slot.minutes + DEFAULT_DURATION_MINUTES)
   const [tagId, setTagId] = useState<number | ''>('')
   const nameRef = useRef<HTMLInputElement>(null)
+  const narrow = useIsNarrow()
+  const pressedInside = useRef(false)
 
   useEffect(() => nameRef.current?.focus(), [])
 
@@ -73,8 +76,8 @@ export function QuickCreatePopover({
         : new Date(addDays(midnight, 1).getTime() + endMinutes * 60000)
     onSave({
       title: name.trim(),
-      task_name: name.trim(),
       kind,
+      untimed: kind === 'task' && untimed,
       start_at: formatLocal(start),
       end_at: formatLocal(end),
       tag_ids: tagId === '' ? [] : [tagId],
@@ -85,6 +88,12 @@ export function QuickCreatePopover({
   // when the click was near the right or bottom edge.
   const left = Math.min(slot.x + 8, window.innerWidth - POPOVER_WIDTH - 16)
   const top = Math.min(slot.y - 24, window.innerHeight - 340)
+  // On a phone: a full-width card near the top, where the keyboard cannot cover it,
+  // with 16px fields (iOS zooms the page into anything smaller on focus).
+  const placement = narrow
+    ? { left: 12, right: 12, top: 12 }
+    : { left: Math.max(16, left), top: Math.max(16, top), width: POPOVER_WIDTH }
+  const field = narrow ? 'text-base' : 'text-sm'
 
   return (
     <>
@@ -92,14 +101,25 @@ export function QuickCreatePopover({
       <div
         className="fixed z-50 p-4"
         style={{
-          left: Math.max(16, left),
-          top: Math.max(16, top),
-          width: POPOVER_WIDTH,
+          ...placement,
           background: 'var(--surface-raised)',
           borderRadius: 'var(--radius)',
           boxShadow: 'var(--shadow-card)',
         }}
-        onPointerDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          pressedInside.current = true
+        }}
+        onClickCapture={(e) => {
+          // A long press opens this under a finger that is still down; when it
+          // lifts, its click can land on whatever now sits there (Cancel, a toggle).
+          // A real click here always starts with a press here; a keyboard click
+          // (`detail` 0) has no press at all and is always real.
+          if (!pressedInside.current && e.detail !== 0) {
+            e.stopPropagation()
+            e.preventDefault()
+          }
+        }}
       >
         <input
           ref={nameRef}
@@ -134,7 +154,14 @@ export function QuickCreatePopover({
           ))}
         </div>
 
-        <div className="mb-3 flex items-center gap-2 text-sm">
+        {kind === 'task' && (
+          <label className="mb-2 flex items-center gap-2 text-xs text-ink-muted">
+            <input type="checkbox" checked={untimed} onChange={(e) => setUntimed(e.target.checked)} />
+            No time — just this day
+          </label>
+        )}
+
+        <div className={`mb-3 flex items-center gap-2 ${field}`} hidden={kind === 'task' && untimed}>
           <input
             type="time"
             step={900}
@@ -156,7 +183,7 @@ export function QuickCreatePopover({
 
         <select
           value={tagId}
-          className="mb-3 w-full rounded-[8px] px-2 py-1 text-sm"
+          className={`mb-3 w-full rounded-[8px] px-2 py-1 ${field}`}
           style={{ background: 'var(--surface)' }}
           onChange={(e) => setTagId(e.target.value === '' ? '' : Number(e.target.value))}
         >

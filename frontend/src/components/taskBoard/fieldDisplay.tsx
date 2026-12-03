@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import type { Task } from '../../api/types'
 import { useTagMap } from '../../hooks/useTags'
-import { dueDate, isOverdue, startTime, type BoardContext } from '../../lib/taskBoard/derive'
+import { dueDate, isPastDue, startTime, type BoardContext } from '../../lib/taskBoard/derive'
 import { formatDay, formatEstimate, formatStamp } from '../../lib/taskBoard/display'
 import type { BoardField } from '../../lib/taskBoard/fields'
 import { TagChip } from '../TagChip'
@@ -31,7 +31,7 @@ function displayValue(task: Task, field: BoardField, ctx: BoardContext, tagMap: 
     case 'due': {
       const d = dueDate(task, ctx)
       if (!d) return EMPTY
-      return <span style={isOverdue(task, ctx) ? { color: 'var(--over)' } : undefined}>{formatDay(d)}</span>
+      return <span style={isPastDue(task, ctx) ? { color: 'var(--over)' } : undefined}>{formatDay(d)}</span>
     }
     case 'category': {
       if (task.tag_ids.length === 0) return EMPTY

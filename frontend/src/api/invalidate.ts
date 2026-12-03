@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 /**
- * Everything a written event can be seen through.
+ * Everything a written event can be seen through — plans included.
  *
  * Four separate bugs in the previous wave came from invalidating a subset: staleTime
  * is 30s with no refetch on focus, so a wrong answer stays on screen rather than
@@ -15,4 +15,8 @@ export function invalidateCalendar(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: ['task'] })
   queryClient.invalidateQueries({ queryKey: ['tasks'] })
   queryClient.invalidateQueries({ queryKey: ['events'] })
+  // A plan reads its progress from its tasks and cards, so completing, moving
+  // or deleting one anywhere in the app changes what the plan shows.
+  queryClient.invalidateQueries({ queryKey: ['plans'] })
+  queryClient.invalidateQueries({ queryKey: ['plan'] })
 }

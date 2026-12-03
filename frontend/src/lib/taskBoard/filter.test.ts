@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { FilterCondition, TaskField } from '../../api/types'
 import { boardFields } from './fields'
 import { applyFilters, applyStatus, isActiveCondition, operatorsFor } from './filter'
-import { mkCtx, mkEvent, mkTask } from './helpers.testutil'
+import { mkCtx, mkTask } from './helpers.testutil'
 
 const customs: TaskField[] = (
   [
@@ -64,9 +64,9 @@ describe('date filters', () => {
     ]
     expect(run(ts, { field: 'created', op: 'is', value: { kind: 'relative', value: 'today' } })).toEqual([1])
   })
-  it('start uses the earliest event start date', () => {
-    const cx = mkCtx('2026-12-01', [mkEvent(1, '2026-12-01T08:00:00', '2026-12-01T09:00:00')])
-    const ts = [mkTask({ id: 1 }), mkTask({ id: 2 })]
+  it('start uses the planned date', () => {
+    const cx = mkCtx('2026-12-01')
+    const ts = [mkTask({ id: 1, planned_date: '2026-12-01', planned_time: '08:00:00' }), mkTask({ id: 2 })]
     expect(run(ts, { field: 'start', op: 'is', value: { kind: 'relative', value: 'today' } }, cx)).toEqual([1])
     expect(run(ts, { field: 'start', op: 'empty' }, cx)).toEqual([2])
   })

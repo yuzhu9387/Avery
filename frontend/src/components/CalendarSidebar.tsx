@@ -7,8 +7,9 @@ import { useMe } from '../hooks/useAuth'
 import { avatarColor, avatarInitial } from '../lib/avatar'
 import { formatDate } from '../lib/datetime'
 import { CategoryRail } from './CategoryRail'
-import { IconRoutine, IconRules, IconTasks } from './icons'
+import { IconPlans, IconRoutine, IconRules, IconTasks } from './icons'
 import { MiniMonth } from './MiniMonth'
+import { NotificationBell } from './NotificationBell'
 import { RatioBars } from './RatioBars'
 
 const FOOTER_LINK =
@@ -18,6 +19,7 @@ const FOOTER_LINK_INACTIVE = 'text-ink-muted hover:bg-[var(--pale)]/50 hover:tex
 
 const FOOTER_LINKS = [
   { to: '/tasks', Icon: IconTasks, label: 'Tasks' },
+  { to: '/plans', Icon: IconPlans, label: 'Plans' },
   { to: '/routine', Icon: IconRoutine, label: 'Routine' },
   { to: '/rules', Icon: IconRules, label: 'Rules' },
 ] as const
@@ -43,7 +45,15 @@ export function CalendarSidebar({
   externalCalendars,
   hiddenSources,
   onToggleSource,
+  variant = 'rail',
+  selectedDate,
 }: {
+  /** `rail`: the desktop's 256px left column. `drawer`: inside the phone's drawer —
+   *  full width, and no mini month (the phone's title drops one down instead). */
+  variant?: 'rail' | 'drawer'
+  /** The first day on screen in the 1- and 3-day views, carried on every link so a
+   *  panel closes back onto the same days. */
+  selectedDate?: Date
   selectedWeekStart: Date
   onPickDay: (day: Date) => void
   ratios: UseQueryResult<Evaluation, Error>
@@ -61,7 +71,7 @@ export function CalendarSidebar({
    *  link opened from the month view dropped the user back onto the week grid, since
    *  the shell renders its base page from the path alone and the overlay paths say
    *  nothing about which calendar you came from. */
-  view: 'week' | 'month'
+  view: 'week' | 'month' | 'schedule'
   tags: Tag[]
   hidden: Set<number>
   onToggle: (id: number) => void
@@ -86,19 +96,27 @@ export function CalendarSidebar({
    *  today, the same way opening anything from the month view used to snap to the
    *  week grid. */
   const context: Record<string, string> =
-    view === 'month'
+    view !== 'week'
       ? { view }
-      : { week: formatDate(selectedWeekStart) }
+      : selectedDate
+        ? { week: formatDate(selectedWeekStart), date: formatDate(selectedDate) }
+        : { week: formatDate(selectedWeekStart) }
 
   const linkTo = (to: string, params: Record<string, string> = {}) =>
     `${to}?${new URLSearchParams({ ...params, ...context })}`
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
+    <aside
+      className={
+        variant === 'drawer'
+          ? 'flex min-h-0 flex-1 flex-col bg-surface'
+          : 'flex w-64 shrink-0 flex-col border-r border-line bg-surface'
+      }
+    >
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <MiniMonth selectedWeekStart={selectedWeekStart} onPick={onPickDay} />
+        {variant === 'rail' && <MiniMonth selectedWeekStart={selectedWeekStart} onPick={onPickDay} />}
 
-        <div className="mt-4 border-t border-line pt-4">
+        <div className={variant === 'rail' ? 'mt-4 border-t border-line pt-4' : ''}>
           <h2 className="mb-3 text-xs font-bold uppercase tracking-wide text-ink-faint">
             {periodLabel}
           </h2>
@@ -210,12 +228,12 @@ export function CalendarSidebar({
          *  Account keeps the calendar behind the panel on the week/month the user
          *  was looking at instead of snapping back to today. */}
         {user && (
-          <div className="mt-2 border-t border-line pt-2">
+          <div className="relative mt-2 flex items-center gap-1 border-t border-line pt-2">
             <NavLink
               to={linkTo('/account')}
               className={({ isActive }) =>
                 [
-                  'flex items-center gap-2 rounded-full px-2 py-1.5 transition-colors',
+                  'flex min-w-0 flex-1 items-center gap-2 rounded-full px-2 py-1.5 transition-colors',
                   isActive ? 'bg-[var(--pale)]' : 'hover:bg-[var(--pale)]/50',
                 ].join(' ')
               }
@@ -232,6 +250,8 @@ export function CalendarSidebar({
                 <span className="truncate text-[11px] text-ink-faint">{user.email}</span>
               </span>
             </NavLink>
+            {/* Delivered reminders, beside the avatar. */}
+            <NotificationBell linkTo={(to) => linkTo(to)} />
           </div>
         )}
       </div>

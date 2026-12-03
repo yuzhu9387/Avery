@@ -7,6 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import User
 from app.schemas.event import EventOut
+from app.schemas.task import TaskOut
 from app.services import calendar as service
 from app.services.reports import InvalidMonthKey, parse_month_key
 
@@ -20,6 +21,9 @@ async def get_week(any_day: date, session: AsyncSession = Depends(get_session),
     payload = await service.get_week(session, any_day, user.id)
     payload["events"] = [
         EventOut.model_validate(e).model_dump(mode="json") for e in payload["events"]
+    ]
+    payload["tasks"] = [
+        TaskOut.model_validate(t).model_dump(mode="json") for t in payload["tasks"]
     ]
     return payload
 

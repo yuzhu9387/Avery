@@ -1,0 +1,185 @@
+"""The pure derivations behind every number and label the Plans pages show.
+
+No database and no clock: every case builds its facts by hand and passes the
+day it is "as of", so each rule in the spec's state table is pinned on its own.
+"""
+
+from datetime import date, datetime, time, timedelta
+
+from app.services.plan_progress import (
+    TaskFacts,
+    check_in_due,
+    health,
+    phase_for,
+    progress,
+    slot,
+    snapshot,
+    task_state,
+)
+
+AS_OF = date(2026, 12, 10)
+PAST = date(2026, 12, 3)
+FUTURE = date(2026, 12, 15)
+
+
+def _task(id=1, **over) -> TaskFacts:
+    base = dict(id=id, day=FUTURE, time=None, minutes=None, done=False, skipped=False)
+    base.update(over)
+    return TaskFacts(**base)
+
+
+def _timed(day: date, hour=8, minutes=60) -> dict:
+    """On `day` at `hour` for `minutes`."""
+    return dict(day=day, time=time(hour, 0), minutes=minutes)
+
+
+def _state(fact: TaskFacts, status="active", as_of=AS_OF) -> str:
+    return task_state(fact, status, as_of)
+
+
+# ---------------------------------------------------------------- task state
+
+
+def test_done_beats_everything():
+    assert _state(_task(done=True, skipped=True, **_timed(PAST))) == "done"
+
+
+def test_done_without_a_day_is_still_done():
+    assert _state(_task(day=None, done=True)) == "done"
+
+
+def test_skipped_beats_missed():
+    assert _state(_task(day=PAST, skipped=True)) == "skipped"
+
+
+def test_past_and_not_done_is_missed_in_an_active_plan():
+    assert _state(_task(day=PAST)) == "missed"
+    assert _state(_task(**_timed(PAST))) == "missed"
+
+
+def test_a_finished_plan_still_reads_missed():
+    assert _state(_task(day=PAST), status="done") == "missed"
+
+
+def test_a_draft_never_misses():
+    assert _state(_task(day=PAST), status="draft") == "planned"
+
+
+def test_an_undated_task_is_never_missed():
+    assert _state(_task(day=None)) == "planned"
+
+
+def test_ahead_is_planned_timed_or_not():
+    assert _state(_task(**_timed(FUTURE))) == "planned"
+    assert _state(_task()) == "planned"
+
+
+def test_today_is_not_missed():
+    assert _state(_task(day=AS_OF)) == "planned"
+
+
+# --------------------------------------------------------------------- slot
+
+
+def test_slot_of_a_timed_task():
+    start, end = slot(_task(**_timed(PAST, hour=7)))
+    assert start == datetime(2026, 12, 3, 7, 0)
+    assert end == datetime(2026, 12, 3, 8, 0)
+
+
+def test_slot_runs_its_minutes_else_the_calendars_default():
+    fact = _task(day=FUTURE, time=time(6, 30), minutes=45)
+    assert slot(fact) == (datetime(2026, 12, 15, 6, 30), datetime(2026, 12, 15, 7, 15))
+    assert slot(_task(day=FUTURE, time=time(6, 0)))[1] == datetime(2026, 12, 15, 6, 30)
+
+
+def test_an_untimed_or_undated_task_has_no_slot():
+    assert slot(_task(day=FUTURE)) == (None, None)
+    assert slot(_task(day=None, time=time(6, 0))) == (None, None)
+
+
+# ------------------------------------------------------------------ progress
+
+
+PHASES = [
+    {"id": "p1", "name": "Base", "start_date": "2026-12-01", "end_date": "2026-12-06"},
+    {"id": "p2", "name": "Build", "start_date": "2026-12-07", "end_date": "2026-12-20"},
+]
+
+
+def test_progress_counts():
+    facts = [
+        _task(1, day=PAST, done=True),
+        _task(2, day=PAST),  # missed
+        _task(3, day=PAST, skipped=True),
+        _task(4, **_timed(FUTURE)),
+        _task(5, day=None),
+    ]
+    prog = progress(facts, "active", AS_OF, PHASES)
+    assert prog["total"] == 4
+    assert prog["done"] == 1
+    assert prog["skipped"] == 1
+    assert prog["due"] == 2
+    assert prog["missed"] == 1
+    assert prog["adherence"] == 0.5
+    assert prog["current_phase_id"] == "p2"
+    assert {p["id"]: (p["done"], p["total"]) for p in prog["phases"]} == {
+        "p1": (1, 2),
+        "p2": (0, 1),
+    }
+
+
+def test_progress_of_a_draft_has_nothing_due():
+    prog = progress([_task(1, day=PAST), _task(2)], "draft", AS_OF, [])
+    assert prog["due"] == 0
+    assert prog["adherence"] == 1.0
+
+
+def test_phase_counts_follow_the_day_it_sits_on():
+    prog = progress([_task(1, **_timed(date(2026, 12, 8)))], "active", AS_OF, PHASES)
+    assert {p["id"]: p["total"] for p in prog["phases"]} == {"p1": 0, "p2": 1}
+
+
+def test_phase_for():
+    assert phase_for(date(2026, 12, 6), PHASES) == "p1"
+    assert phase_for(date(2026, 12, 7), PHASES) == "p2"
+    assert phase_for(date(2026, 12, 21), PHASES) is None
+    assert phase_for(None, PHASES) is None
+
+
+# -------------------------------------------------------- health, snapshot
+
+
+def test_health_thresholds():
+    assert health(0.8, "active") == "on_track"
+    assert health(0.79, "active") == "at_risk"
+    assert health(0.5, "active") == "at_risk"
+    assert health(0.49, "active") == "off_track"
+    assert health(0.1, "draft") is None
+    assert health(0.1, "done") is None
+
+
+def test_snapshot_keeps_the_numbers():
+    prog = progress([_task(1, day=PAST, done=True), _task(2, day=PAST)], "active", AS_OF, [])
+    assert snapshot(prog) == {
+        "done": 1, "due": 2, "missed": 1, "skipped": 0, "total": 2,
+        "adherence": 0.5, "health": "at_risk",
+    }
+
+
+# ----------------------------------------------------------- check-in due
+
+
+def test_check_in_due_after_a_phase_ends():
+    assert check_in_due("active", PHASES, [], None, AS_OF) is True
+    assert check_in_due("active", PHASES, [date(2026, 12, 8)], None, AS_OF) is False
+    assert check_in_due("active", PHASES, [date(2026, 12, 6)], None, AS_OF) is True
+    assert check_in_due("draft", PHASES, [], None, AS_OF) is False
+
+
+def test_check_in_due_weekly_without_phases():
+    start = AS_OF - timedelta(days=10)
+    assert check_in_due("active", [], [], start, AS_OF) is True
+    assert check_in_due("active", [], [AS_OF - timedelta(days=3)], start, AS_OF) is False
+    assert check_in_due("active", [], [], AS_OF - timedelta(days=3), AS_OF) is False
+

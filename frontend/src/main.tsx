@@ -11,8 +11,11 @@ import AccountPage from './pages/AccountPage'
 import EventDetailPage from './pages/EventDetailPage'
 import EventsListPage from './pages/EventsListPage'
 import MonthPage from './pages/MonthPage'
+import PlanDetailPage from './pages/PlanDetailPage'
+import PlansPage from './pages/PlansPage'
 import RoutinePage from './pages/RoutinePage'
 import RulesPage from './pages/RulesPage'
+import SchedulePage from './pages/SchedulePage'
 import TaskDetailPage from './pages/TaskDetailPage'
 import TasksPage from './pages/TasksPage'
 import WeekPage from './pages/WeekPage'
@@ -36,6 +39,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <WeekPage /> },
       { path: 'month', element: <MonthPage /> },
+      { path: 'schedule', element: <SchedulePage /> },
       // Every other page opens as a full-bleed sub-window over the calendar rather
       // than navigating away from it — see CalendarOverlayShell, which renders
       // WeekPage (sidebar included) as the base underneath and these routes as its
@@ -45,6 +49,8 @@ const router = createBrowserRouter([
         children: [
           { path: 'events', element: <EventsListPage /> },
           { path: 'tasks', element: <TasksPage /> },
+          { path: 'plans', element: <PlansPage /> },
+          { path: 'plans/:planId', element: <PlanDetailPage /> },
           { path: 'routine', element: <RoutinePage /> },
           { path: 'rules', element: <RulesPage /> },
           { path: 'account', element: <AccountPage /> },

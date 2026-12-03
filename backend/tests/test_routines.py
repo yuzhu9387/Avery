@@ -47,7 +47,9 @@ async def test_overnight_block_ends_next_morning(client):
     assert monday["end_at"] == "2026-08-04T07:00:00"
 
 
-async def test_materialize_skips_days_that_already_have_events(client):
+async def test_other_events_do_not_block_the_routine(client):
+    """The routine is a background layer: a dentist appointment (or a synced Google
+    event) on Wednesday must not wipe Wednesday's routine."""
     await _routine(client, [WEEKDAY_BLOCK])
     await client.post(
         "/api/events",
@@ -58,8 +60,18 @@ async def test_materialize_skips_days_that_already_have_events(client):
         },
     )
     result = await client.post("/api/weeks/2026-08-03/materialize")
-    assert result.json()["created"] == 4
-    assert result.json()["skipped_days"] == ["2026-08-05"]
+    assert result.json()["created"] == 5
+    assert result.json()["skipped_days"] == []
+
+
+async def test_rematerializing_skips_days_the_routine_already_filled(client):
+    await _routine(client, [WEEKDAY_BLOCK])
+    await client.post("/api/weeks/2026-08-03/materialize")
+    again = (await client.post("/api/weeks/2026-08-03/materialize")).json()
+    assert again["created"] == 0
+    assert again["skipped_days"] == [
+        "2026-08-03", "2026-08-04", "2026-08-05", "2026-08-06", "2026-08-07",
+    ]
 
 
 async def test_materialize_is_idempotent(client):
@@ -79,7 +91,7 @@ async def test_materialize_mints_no_tasks(client):
         )
     ).json()
     assert len(events) == 5
-    assert all(e["task_id"] is None for e in events)
+    assert all("task_id" not in e for e in events)
     assert all(e["title"] == "Work" for e in events)
 
     tasks = (await client.get("/api/tasks")).json()

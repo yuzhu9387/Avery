@@ -63,6 +63,17 @@ export function IconRules(props: IconProps) {
   )
 }
 
+/** A flag on a pole for Plans — a goal you are heading towards. Drawn to the same
+ *  1.75–14.25 optical box as its neighbours. */
+export function IconPlans(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <line x1="3.25" y1="1.75" x2="3.25" y2="14.25" />
+      <path d="M3.25 2.5h9.5l-2.25 3.25 2.25 3.25h-9.5" />
+    </svg>
+  )
+}
+
 /** A person glyph (head + shoulders) for Account — the overlay shell's title row
  *  and anywhere else the account area needs naming. */
 export function IconAccount(props: IconProps) {
@@ -70,6 +81,16 @@ export function IconAccount(props: IconProps) {
     <svg {...BASE} aria-hidden {...props}>
       <circle cx="8" cy="5.25" r="2.75" />
       <path d="M2.75 14.25a5.25 5.25 0 0 1 10.5 0" />
+    </svg>
+  )
+}
+
+/** A bell for the notification dropdown beside the avatar. */
+export function IconBell(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.25H2.75L4 11.25z" />
+      <path d="M6.5 14.25a1.6 1.6 0 0 0 3 0" />
     </svg>
   )
 }
@@ -214,6 +235,54 @@ export function IconSliders(props: IconProps) {
       <path d="M2 5h12M2 11h12" />
       <circle cx="5.5" cy="5" r="1.5" />
       <circle cx="10.5" cy="11" r="1.5" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: one day. */
+export function IconViewDay(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 5.5h11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: three days. */
+export function IconView3Days(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M6 2.5v11M10 2.5v11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: the week. */
+export function IconViewWeek(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+      <path d="M4.75 2.5v11M8 2.5v11M11.25 2.5v11" />
+    </svg>
+  )
+}
+
+/** Phone drawer view switch: the month. */
+export function IconViewSchedule(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <path d="M2.5 4h1.5M2.5 8h1.5M2.5 12h1.5M6.5 4h7M6.5 8h7M6.5 12h7" />
+    </svg>
+  )
+}
+
+export function IconViewMonth(props: IconProps) {
+  return (
+    <svg {...BASE} aria-hidden {...props}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M2 6.25h12M2 9.75h12M6 2.5v11M10 2.5v11" />
     </svg>
   )
 }

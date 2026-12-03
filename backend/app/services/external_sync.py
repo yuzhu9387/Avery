@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event
-from app.models.event import EventKind, EventSource
+from app.models.event import EventSource
 from app.services import calendar_links, google_calendar, lark_calendar
 
 
@@ -90,13 +90,11 @@ async def sync_window(
             session.add(
                 Event(
                     user_id=user_id,
-                    task_id=None,
                     title=item.title,
                     start_at=datetime.fromisoformat(item.start_at),
                     end_at=datetime.fromisoformat(item.end_at),
                     tag_ids=[],
                     source=provider,
-                    kind=EventKind.EVENT,
                     external_id=item.external_id,
                     all_day=item.all_day,
                     notes="",

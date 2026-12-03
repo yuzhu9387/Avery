@@ -97,6 +97,15 @@ async def _create_report(client: AsyncClient) -> int:
     return r.json()["id"]
 
 
+async def _create_plan(client: AsyncClient) -> int:
+    r = await client.post(
+        "/api/plans",
+        json={"title": "A's plan", "tasks": [{"day": "2026-12-02", "title": "A's run"}]},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
 @dataclass(frozen=True)
 class ResourceCase:
     key: str
@@ -127,6 +136,7 @@ RESOURCES = [
         {"channel": "lark"},
     ),
     ResourceCase("reports", _create_report, "/api/reports", "/api/reports/{id}", None),
+    ResourceCase("plans", _create_plan, "/api/plans", "/api/plans/{id}", {"title": "hijacked"}),
 ]
 
 
@@ -240,25 +250,6 @@ async def test_agent_token_does_not_cross_users(make_client):
 # create/update is happening in B's own account) while still trusting a
 # foreign-key-shaped id in the request body without checking who owns it.
 # Every field of this shape that the schemas actually accept is covered below.
-
-
-async def test_event_create_cannot_attach_to_another_users_task(make_client):
-    a, b = make_client(), make_client()
-    await _signup(a, SIGNUP_A)
-    await _signup(b, SIGNUP_B)
-    a_task_id = await _create_task(a)
-
-    resp = await b.post(
-        "/api/events",
-        json={
-            "task_id": a_task_id,
-            "start_at": "2026-01-05T09:00:00",
-            "end_at": "2026-01-05T10:00:00",
-        },
-    )
-    # Naming another user's task_id must read exactly like naming one that
-    # does not exist at all -- see services/events.py's TaskNotFound comment.
-    assert resp.status_code == 404
 
 
 async def test_reminder_create_cannot_attach_to_another_users_task(make_client):

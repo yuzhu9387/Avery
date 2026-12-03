@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBlocker, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '../api/client'
 import type { Routine, RoutineBlock, Tag } from '../api/types'
+import { AnchoredPanel } from '../components/AnchoredPanel'
 import { ApplyScopeDialog } from '../components/ApplyScopeDialog'
 import { BlockForm } from '../components/BlockForm'
 import { InlineText } from '../components/InlineText'
@@ -71,10 +72,18 @@ function formatUpdated(stamp: string): string {
 
 const LEAVE_PROMPT = 'Discard unsaved changes to this routine?'
 
-type ModalState =
-  | { mode: 'create'; initialDays: number[] }
-  | { mode: 'edit'; block: RoutineBlock }
-  | { mode: 'newRoutine' }
+type ModalState = { mode: 'newRoutine' }
+
+/** The block editor that opens beside a card. `anchor` is a selector for the card
+ *  (or the row's "+") it sits next to. A new block joins the draft only once it is
+ *  valid; from then on `id` names its temporary id and it is edited in place. */
+type BlockEdit = { routineId: number; anchor: string } & (
+  | { mode: 'create'; initialDays: number[]; id: number | null }
+  | { mode: 'edit'; id: number }
+)
+
+const blockAnchor = (id: number) => `[data-block-id="${id}"]`
+const addAnchor = (key: ColumnKey) => `[data-add-group="${key}"]`
 
 export default function RoutinePage() {
   // One query for everything on this page. `RoutineOut` embeds each version's
@@ -92,6 +101,7 @@ export default function RoutinePage() {
   const deleteRoutine = useDeleteRoutine()
 
   const [modal, setModal] = useState<ModalState | null>(null)
+  const [blockEdit, setBlockEdit] = useState<BlockEdit | null>(null)
   const [draft, setDraft] = useState<{ routineId: number; d: RoutineDraft } | null>(null)
   const [applyOpen, setApplyOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -128,7 +138,7 @@ export default function RoutinePage() {
     const block = owner?.blocks.find((b) => b.id === id)
     if (owner && block) {
       setSelectedId(owner.id)
-      setModal({ mode: 'edit', block })
+      setBlockEdit({ mode: 'edit', id: block.id, anchor: blockAnchor(block.id), routineId: owner.id })
     }
     // Consumed either way, including when the block has since been deleted. Leaving
     // it in the URL would re-open the modal the instant the user closed it, and a
@@ -222,18 +232,42 @@ export default function RoutinePage() {
     setDraft({ routineId: selected.id, d: next(current) })
   }
 
-  const handleSubmit = (body: Partial<RoutineBlock>) => {
-    if (!modal || !selected) return
-    if (modal.mode === 'create') {
-      // Blocks land on whichever version is on screen, not on the active one: the
-      // "+" the user clicked belongs to the version they are looking at.
-      updateDraft((d) => addBlock(d, body as BlockFields, selected.id))
-    } else if (modal.mode === 'edit') {
-      // BlockForm submits only the changed fields on edit; merge onto the block.
-      const block = modal.block
-      updateDraft((d) => editBlock(d, block.id, { ...block, ...body }))
+  const closeBlockEdit = useCallback(() => setBlockEdit(null), [])
+
+  // The block the editor is showing: `null` while a new block is not valid yet,
+  // `undefined` when there is nothing to show (no editor, the draft for its routine
+  // isn't on screen yet, or the block was deleted from under it).
+  const editedBlock: RoutineBlock | null | undefined =
+    !blockEdit || !current || draft?.routineId !== blockEdit.routineId
+      ? undefined
+      : blockEdit.id === null
+        ? null
+        : current.blocks.find((b) => b.id === blockEdit.id)
+
+  // Close the editor when its block is deleted (its "×") or another version is
+  // put on screen. While the draft for its routine is still loading (a deep link
+  // just switched versions) it stays open and waits.
+  useEffect(() => {
+    if (!blockEdit || !selected) return
+    if (selected.id !== blockEdit.routineId) setBlockEdit(null)
+    else if (current && draft?.routineId === blockEdit.routineId && blockEdit.id !== null
+      && !current.blocks.some((b) => b.id === blockEdit.id)) setBlockEdit(null)
+  }, [blockEdit, selected, current, draft])
+
+  // Every valid change in the block editor lands in the draft immediately — the
+  // editor has no Save of its own; the page's Save bar saves the routine.
+  const onBlockChange = (fields: BlockFields) => {
+    if (!blockEdit || !selected || !current) return
+    if (blockEdit.id !== null) {
+      const id = blockEdit.id
+      updateDraft((d) => editBlock(d, id, fields))
+      return
     }
-    closeModal()
+    // A new block: added on its first valid state. Blocks land on whichever version
+    // is on screen, not on the active one — the "+" belongs to the version shown.
+    const id = current.nextTempId
+    updateDraft((d) => addBlock(d, fields, selected.id))
+    setBlockEdit({ ...blockEdit, id })
   }
 
   const saveDraft = (choice: ScopeChoice | null) => {
@@ -349,8 +383,21 @@ export default function RoutinePage() {
         onActivate={() =>
           selected && updateRoutine.mutate({ id: selected.id, body: { is_active: true } })
         }
-        onAdd={(presetDays) => setModal({ mode: 'create', initialDays: presetDays })}
-        onEdit={(block) => setModal({ mode: 'edit', block })}
+        activeId={blockEdit?.id ?? null}
+        onAdd={(presetDays, key) =>
+          selected &&
+          setBlockEdit({
+            mode: 'create',
+            initialDays: presetDays,
+            anchor: addAnchor(key),
+            id: null,
+            routineId: selected.id,
+          })
+        }
+        onEdit={(block) =>
+          selected &&
+          setBlockEdit({ mode: 'edit', id: block.id, anchor: blockAnchor(block.id), routineId: selected.id })
+        }
         onDelete={(block) => updateDraft((d) => removeBlock(d, block.id))}
       />
 
@@ -395,17 +442,7 @@ export default function RoutinePage() {
         </ul>
       </section>
 
-      <Modal
-        open={modal !== null}
-        onClose={closeModal}
-        title={
-          modal?.mode === 'edit'
-            ? 'Edit block'
-            : modal?.mode === 'newRoutine'
-              ? 'New routine'
-              : 'New block'
-        }
-      >
+      <Modal open={modal !== null} onClose={closeModal} title="New routine">
         {modal?.mode === 'newRoutine' && (
           <NewRoutineForm
             submitting={createRoutine.isPending}
@@ -415,17 +452,40 @@ export default function RoutinePage() {
             onSubmit={(body) => createRoutine.mutate(body, { onSuccess: closeModal })}
           />
         )}
-        {(modal?.mode === 'create' || modal?.mode === 'edit') && (
-          <BlockForm
-            block={modal.mode === 'edit' ? modal.block : undefined}
-            initialDays={modal.mode === 'create' ? modal.initialDays : undefined}
-            submitting={false}
-            error={null}
-            onCancel={closeModal}
-            onSubmit={handleSubmit}
-          />
-        )}
       </Modal>
+
+      {blockEdit && editedBlock !== undefined && (
+        <AnchoredPanel
+          // A new block's anchor stays the row's "+" until it exists; then the panel
+          // moves beside the card it just became.
+          anchor={blockEdit.id !== null ? blockAnchor(blockEdit.id) : blockEdit.anchor}
+          label={blockEdit.mode === 'edit' ? 'Edit block' : 'New block'}
+          onClose={closeBlockEdit}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink">
+              {blockEdit.mode === 'edit' ? 'Edit block' : 'New block'}
+            </h2>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={closeBlockEdit}
+              className="rounded-[6px] px-1.5 text-base leading-none text-ink-faint transition-colors hover:text-ink"
+            >
+              ×
+            </button>
+          </div>
+          <BlockForm
+            key={blockEdit.mode === 'edit' ? `edit-${blockEdit.id}` : `create-${blockEdit.anchor}`}
+            block={editedBlock ?? undefined}
+            initialDays={blockEdit.mode === 'create' ? blockEdit.initialDays : undefined}
+            onChange={onBlockChange}
+          />
+          <p className="mt-1 text-[11px] text-ink-faint">
+            Changes go into the draft. Use Save at the top to keep them.
+          </p>
+        </AnchoredPanel>
+      )}
 
       {applyOpen && (
         <ApplyScopeDialog
@@ -459,6 +519,7 @@ function Screen({
   tagMap,
   noneActive,
   activating,
+  activeId,
   onActivate,
   onAdd,
   onEdit,
@@ -469,8 +530,10 @@ function Screen({
   tagMap: Map<number, Tag>
   noneActive: boolean
   activating: boolean
+  /** The block open in the editor, highlighted on its card. */
+  activeId: number | null
   onActivate: () => void
-  onAdd: (presetDays: number[]) => void
+  onAdd: (presetDays: number[], key: ColumnKey) => void
   onEdit: (block: RoutineBlock) => void
   onDelete: (block: RoutineBlock) => void
 }) {
@@ -546,10 +609,12 @@ function Screen({
           {GROUP_DEFS.map((group) => (
             <GroupRow
               key={group.key}
+              groupKey={group.key}
               title={group.title}
               blocks={grouped[group.key]}
               tagMap={tagMap}
-              onAdd={() => onAdd(group.presetDays)}
+              activeId={activeId}
+              onAdd={() => onAdd(group.presetDays, group.key)}
               onEdit={onEdit}
               onDelete={onDelete}
             />
@@ -563,13 +628,17 @@ function Screen({
 /** One day-group as a row: a fixed label, then its blocks flowing in time order.
  *  Rows rather than columns because the window is ~670px wide — see GROUP_DEFS. */
 function GroupRow({
+  groupKey,
   title,
   blocks,
   tagMap,
+  activeId,
   onAdd,
   onEdit,
   onDelete,
 }: {
+  groupKey: ColumnKey
+  activeId: number | null
   title: string
   blocks: RoutineBlock[]
   tagMap: Map<number, Tag>
@@ -596,6 +665,7 @@ function GroupRow({
             key={block.id}
             block={block}
             tagMap={tagMap}
+            active={block.id === activeId}
             onEdit={() => onEdit(block)}
             onDelete={() => onDelete(block)}
           />
@@ -603,6 +673,8 @@ function GroupRow({
         <button
           type="button"
           aria-label={`Add block to ${title}`}
+          data-add-group={groupKey}
+          data-panel-anchor=""
           onClick={onAdd}
           className="shrink-0 rounded-[7px] border border-dashed border-line px-2 py-1 text-[11px] leading-none text-ink-faint transition-colors hover:border-[var(--line-strong)] hover:text-ink"
         >
@@ -624,11 +696,13 @@ function GroupRow({
 function BlockPill({
   block,
   tagMap,
+  active,
   onEdit,
   onDelete,
 }: {
   block: RoutineBlock
   tagMap: Map<number, Tag>
+  active: boolean
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -641,8 +715,14 @@ function BlockPill({
 
   return (
     <span
-      className="group relative flex w-[196px] max-w-full shrink-0 flex-col gap-1 rounded-[10px] border border-line p-2 pr-5"
-      style={{ background: 'var(--surface-raised)' }}
+      data-block-id={block.id}
+      data-panel-anchor=""
+      className="group relative flex w-[196px] max-w-full shrink-0 flex-col gap-1 rounded-[10px] border p-2 pr-5"
+      style={{
+        background: 'var(--surface-raised)',
+        borderColor: active ? 'var(--ink-muted)' : 'var(--line)',
+        boxShadow: active ? '0 0 0 1px var(--ink-muted)' : undefined,
+      }}
     >
       <button type="button" onClick={onEdit} title={detail || undefined} className="flex min-w-0 flex-col gap-1 text-left">
         <span className="text-[11px] tabular-nums leading-none text-ink-faint">

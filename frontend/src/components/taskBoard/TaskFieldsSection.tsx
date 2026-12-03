@@ -5,7 +5,7 @@ import { boardFields } from '../../lib/taskBoard/fields'
 import { FieldCell } from './FieldCell'
 
 // Custom fields never read events or today, so an empty context is enough here.
-const NO_CONTEXT: BoardContext = { eventsByTask: new Map(), today: '' }
+const NO_CONTEXT: BoardContext = { today: '' }
 
 /** The task's non-hidden custom fields, each edited the way a List cell is. Renders nothing without any. */
 export function TaskFieldsSection({ task }: { task: Task }) {
