@@ -49,6 +49,16 @@ class PlanTaskIn(BaseModel):
         return value
 
 
+class PlanTaskLink(BaseModel):
+    """Existing to-dos to bring into a plan, or to let go of, by task id."""
+
+    task_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class PlanTaskUnlinkOut(BaseModel):
+    unlinked: list[int]
+
+
 class PlanCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = ""

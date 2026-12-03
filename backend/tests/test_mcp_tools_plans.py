@@ -261,3 +261,23 @@ async def test_plan_tasks_require_ids_and_valid_values():
     with pytest.raises(ValueError):
         await avery_plan_tasks(action="create", plan_id=3, tasks=[{"day": "2026-12-02", "time": "25:00"}])
     assert calls == []
+
+
+async def test_plan_tasks_link_and_unlink_existing_todos():
+    calls = _install(_ok([]))
+    await avery_plan_tasks(action="link", plan_id=4, task_ids=[67, 68, 116])
+    assert calls[-1][:2] == ("POST", "/api/plans/4/tasks/link")
+    assert calls[-1][3] == {"task_ids": [67, 68, 116]}
+
+    calls = _install(_ok({"unlinked": [68]}))
+    await avery_plan_tasks(action="unlink", plan_id=4, task_ids=[68])
+    assert calls[-1][:2] == ("POST", "/api/plans/4/tasks/unlink")
+    assert calls[-1][3] == {"task_ids": [68]}
+
+
+@pytest.mark.parametrize("kwargs", [{"task_ids": [1]}, {"plan_id": 4}])
+async def test_plan_tasks_link_needs_a_plan_and_task_ids(kwargs):
+    calls = _install(_ok())
+    with pytest.raises(ValueError):
+        await avery_plan_tasks(action="link", **kwargs)
+    assert calls == []
