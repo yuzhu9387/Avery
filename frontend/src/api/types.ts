@@ -452,6 +452,9 @@ export type PlanOutcome = 'achieved' | 'partial' | 'missed' | 'dropped'
 export type PlanTaskState = 'done' | 'skipped' | 'missed' | 'planned'
 export type Health = 'on_track' | 'at_risk' | 'off_track'
 export type CheckinDecision = 'continue' | 'adjust' | 'drop'
+/** `log`: a dated record of a workout or what happened that day. `review`: the
+ *  weekly review, with a decision and the numbers frozen in. */
+export type CheckinKind = 'log' | 'review'
 export type GoalLevel = 1 | 2 | 3
 
 export interface PlanGoal {
@@ -522,10 +525,13 @@ export interface PlanSnapshot {
 export interface PlanCheckin {
   id: number
   plan_id: number
+  kind: CheckinKind
   day: string
   note: string
-  decision: CheckinDecision
-  snapshot: PlanSnapshot
+  /** A weekly review's decision; null on a log entry. */
+  decision: CheckinDecision | null
+  /** A weekly review's numbers when it was made; empty on a log entry. */
+  snapshot: Partial<PlanSnapshot>
   created_at: string
 }
 

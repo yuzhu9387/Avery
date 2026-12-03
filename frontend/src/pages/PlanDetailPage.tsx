@@ -105,7 +105,7 @@ function PlanBody({ plan, search }: { plan: PlanDetail; search: string }) {
 
       <PlanTaskList plan={plan} today={today} onPatchPlan={patchFrom} />
 
-      <CheckinsSection plan={plan} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
+      <CheckinsSection plan={plan} today={today} onDrop={() => setDialog({ kind: 'finish', outcome: 'dropped' })} />
 
       {done && <RetroSection retro={plan.retro} onSave={(retro) => patch({ retro })} />}
 

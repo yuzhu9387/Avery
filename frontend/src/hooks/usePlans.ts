@@ -17,8 +17,8 @@ import {
   updatePlan,
   updatePlanTask,
 } from '../api/plans'
-import type { FinishInput, PlanInput, PlanPatch, TaskInput, TaskPatch } from '../api/plans'
-import type { CheckinDecision, PlanDetail } from '../api/types'
+import type { CheckinInput, FinishInput, PlanInput, PlanPatch, TaskInput, TaskPatch } from '../api/plans'
+import type { PlanDetail } from '../api/types'
 import { invalidateCalendar } from '../api/invalidate'
 import { qk } from '../api/keys'
 import { applyPlanPatch } from '../lib/plans'
@@ -28,7 +28,7 @@ interface FinishArgs { id: number; body: FinishInput }
 interface TaskPatchArgs { id: number; body: TaskPatch }
 interface CheckinInputArgs {
   planId: number
-  body: { note: string; decision: CheckinDecision; day?: string }
+  body: CheckinInput
 }
 
 export function usePlans() {

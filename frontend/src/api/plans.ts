@@ -49,6 +49,11 @@ export type PlanPatch = Partial<Omit<PlanInput, 'tasks' | 'status' | 'outcome' |
 /** `day: null` takes the task off the calendar (and clears its time). */
 export type TaskPatch = Partial<Omit<TaskInput, 'day'>> & { day?: string | null; skipped?: boolean }
 
+/** A log entry is its note on its day; a weekly review also takes a decision. */
+export type CheckinInput =
+  | { kind: 'log'; note: string; day?: string }
+  | { kind: 'review'; note: string; decision: CheckinDecision; day?: string }
+
 export interface FinishInput {
   outcome: PlanOutcome
   criteria: { id: string; result: 'met' | 'missed'; actual: string }[]
@@ -75,10 +80,9 @@ export const updatePlanTask = (id: number, body: TaskPatch) =>
   apiSend<PlanTask>('PATCH', `/plan-tasks/${id}`, body)
 export const deletePlanTask = (id: number) => apiSend<void>('DELETE', `/plan-tasks/${id}`)
 
-export const addCheckin = (
-  planId: number,
-  body: { note: string; decision: CheckinDecision; day?: string },
-) => apiSend<PlanCheckin>('POST', `/plans/${planId}/checkins`, body)
-export const updateCheckin = (id: number, body: { note?: string; decision?: CheckinDecision }) =>
+export const addCheckin = (planId: number, body: CheckinInput) =>
+  apiSend<PlanCheckin>('POST', `/plans/${planId}/checkins`, body)
+/** `decision` only on a weekly review. */
+export const updateCheckin = (id: number, body: { note?: string; decision?: CheckinDecision; day?: string }) =>
   apiSend<PlanCheckin>('PATCH', `/plan-checkins/${id}`, body)
 export const deleteCheckin = (id: number) => apiSend<void>('DELETE', `/plan-checkins/${id}`)
