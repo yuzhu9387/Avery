@@ -16,6 +16,10 @@ dependencies = [
     "apscheduler>=3.10",
     "httpx>=0.27.0",
     "mcp>=2.3,<2.4",
+    # FastAPI's built-in telemetry (0.165) calls opentelemetry's
+    # `get_logger(name, version, provider)` positionally; 1.46.0 made those
+    # keyword-only, so every request 500s. Lift once FastAPI catches up.
+    "opentelemetry-api<1.46",
 ]
 
 [project.optional-dependencies]
