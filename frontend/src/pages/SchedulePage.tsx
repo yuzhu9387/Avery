@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useOutletContext } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 
 import type { HeaderSlot } from '../App'
 import { listEvents } from '../api/events'
@@ -64,7 +64,12 @@ export default function SchedulePage() {
   }
 
   const today = formatDate(new Date())
-  const [start, setStart] = useState(today)
+  const location = useLocation()
+  const [params] = useSearchParams()
+  // `?from=` opens the list on a given day — how the mini month comes back here
+  // from a page opened over the schedule.
+  const from = params.get('from')
+  const [start, setStart] = useState(() => (from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : today))
   const [count, setCount] = useState(SCHEDULE_DAYS)
   const days = useMemo(() => scheduleRange(start, count), [start, count])
   const rangeStart = `${days[0]}T00:00:00`
@@ -141,7 +146,16 @@ export default function SchedulePage() {
     <CalendarSidebar
       variant={variant}
       selectedWeekStart={mondayOf(asDate(start))}
-      onPickDay={(day) => (variant === 'rail' ? jumpTo(day) : navigate(dayLink(day)))}
+      // On the schedule itself a day just moves the list. With a page open over it
+      // (Tasks, a plan, …) the pick also closes that page, as it does over the week
+      // and month — otherwise the list moved unseen behind the page.
+      onPickDay={(day) =>
+        variant !== 'rail'
+          ? navigate(dayLink(day))
+          : location.pathname === '/schedule'
+            ? jumpTo(day)
+            : navigate(`/schedule?${new URLSearchParams({ from: formatDate(day) })}`)
+      }
       ratios={ratios}
       view="schedule"
       periodLabel="This week"
