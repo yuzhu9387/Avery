@@ -56,6 +56,28 @@ arch -arm64 .venv/bin/python -m pytest -v
 .venv/bin/alembic upgrade head
 ```
 
+## Dependencies
+
+`pyproject.toml` says what Avery needs; `requirements.lock` is the exact, hashed set
+the Docker image installs (Python 3.12, linux x86_64), so a rebuild never picks up a
+release nobody has tested. The image installs the lock, then Avery with `--no-deps`,
+and `pip check` fails the build if the two disagree.
+
+After changing a dependency in `pyproject.toml`, or to take newer releases, refresh
+the lock and run the tests against it before merging:
+
+```bash
+uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-unknown-linux-gnu --generate-hashes -o requirements.lock          # keeps existing pins where it can
+uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-unknown-linux-gnu --generate-hashes --upgrade -o requirements.lock  # takes the newest releases
+```
+
+To run locally on the same versions as production:
+
+```bash
+.venv/bin/pip install -r requirements.lock
+.venv/bin/pip install -e ".[dev]"
+```
+
 ## Layout
 
 - `app/services/` — all business logic. Routers and (later) agent tools are thin

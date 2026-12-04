@@ -18,12 +18,20 @@ RUN groupadd --system avery && useradd --system --gid avery --create-home avery
 
 WORKDIR /app/backend
 
+# Dependencies come from the hashed lock, not from pyproject's open ranges, so
+# every build installs the exact set that was tested -- an unpinned rebuild once
+# pulled in a FastAPI/OpenTelemetry pair that 500'd every request. Its own layer,
+# so a source-only change reuses it. Refresh it as backend/README.md describes.
+COPY backend/requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+
 # setuptools' package-discovery needs app/ and mcp_server/ present to build the
-# wheel, so unlike a requirements.txt-based image this can't install
-# dependencies from pyproject.toml alone before the rest of the source lands
-# -- copy everything (app/, alembic/, alembic.ini, mcp_server/), then install.
+# wheel -- copy everything (app/, alembic/, alembic.ini, mcp_server/), then
+# install Avery itself without letting pip add or upgrade anything. `pip check`
+# fails the build if pyproject.toml needs something the lock doesn't provide.
 COPY backend/ ./
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir --no-deps . \
+    && pip check \
     && chmod +x docker-entrypoint.sh
 
 # Built frontend, placed as a sibling of backend/ -- app.config.FRONTEND_DIST_DIR
